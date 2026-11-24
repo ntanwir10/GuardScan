@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import { codeSmellDetector, CodeSmell } from '../../src/core/code-smells';
+import { analyzeSource } from '../../src/core/source-analysis';
 
 const dirs: string[] = [];
 function makeDir(files: Record<string, string>): string {
@@ -23,6 +24,95 @@ afterEach(() => {
   while (dirs.length > 0) {
     fs.rmSync(dirs.pop() as string, { recursive: true, force: true });
   }
+});
+
+describe('language accuracy follow-ups', () => {
+  it('keeps nested Python fields with the declaring class', () => {
+    const result = analyzeSource([
+      'class Outside:',
+      '    def __init__(self):',
+      '        self.outer = 1',
+      '    class Inside:',
+      '        def __init__(self):',
+      '            self.inner = 1',
+    ].join('\n'), 'example.py');
+    expect(result?.classes.map(({name, fieldCount}) => [name, fieldCount])).toEqual([['Outside', 1], ['Inside', 1]]);
+  });
+
+  it('counts Python case clauses in match suites only', () => {
+    const assignment = analyzeSource('case = 1\n', 'example.py');
+    const suite = analyzeSource('match value:\n    case 1:\n        pass\n', 'example.py');
+    expect([assignment?.cyclomatic, assignment?.cognitive]).toEqual([1, 0]);
+    expect([suite?.cyclomatic, suite?.cognitive]).toEqual([2, 1]);
+    const multiline = analyzeSource('match (\n    value\n):\n    case (\n        1\n    ):\n        pass\n', 'example.py');
+    expect([multiline?.cyclomatic, multiline?.cognitive]).toEqual([2, 1]);
+  });
+
+  it('handles C# expression bodies and comparisons in defaults', () => {
+    const result = analyzeSource('class Demo { int One() => 1; int Two() { return 2; } void F(bool x = 1 < 2, int y = 3) {} }', 'Demo.cs');
+    expect(result?.classes[0].methodCount).toBe(3);
+    expect(result?.functions.find(fn => fn.name === 'F')?.paramCount).toBe(2);
+  });
+
+  it('counts generic C# methods and methods returning an object initializer', () => {
+    const result = analyzeSource([
+      'class Demo {',
+      '  public T Get<T>() => default;',
+      '  public Demo Build() => new Demo { Value = 1 };',
+      '  public int Value;',
+      '}',
+    ].join('\n'), 'Demo.cs');
+    expect(result?.classes[0].methodCount).toBe(2);
+  });
+
+  it('keeps generic-call commas inside C++ defaults while counting later parameters', () => {
+    const result = analyzeSource('void f(int value = make<Pair, Key>(), bool ok = left < right) {}', 'demo.cpp');
+    expect(result?.functions[0].paramCount).toBe(2);
+  });
+
+  it('keeps C++ raw string contents out of the comment lexer', () => {
+    const result = analyzeSource('auto s = R"doc( " /* )doc";\nint after() { return 1; }', 'demo.cpp');
+    expect(result?.functions.map(fn => fn.name)).toContain('after');
+    expect(result?.comments.trim()).toBe('');
+  });
+
+  it('counts nested same-line branches and compound-literal ternaries', () => {
+    expect(analyzeSource('void f() { if (x) { if (y) { f(); } } }', 'demo.c')?.cognitive).toBe(3);
+    expect(analyzeSource('void f() { for (int i = 0; i < n; i++) { if (x) { f(); } } }', 'demo.c')?.cognitive).toBe(3);
+    const literal = analyzeSource('int f() { return choice ? (struct S){1}.n : 0; }', 'demo.c');
+    expect(literal?.cyclomatic).toBe(2);
+  });
+
+  it('does not treat JSX text containing comment markers as a comment', () => {
+    const result = analyzeSource('const banner = <p>literal /* text</p>;\n// actual comment\nconst rest = 3;', 'demo.js');
+    expect(result?.comments.trim()).toBe('// actual comment');
+    expect(result?.noComments).toContain('const rest = 3;');
+  });
+
+  it('keeps one constructor for multiple TypeScript overloads', () => {
+    const result = analyzeSource('class C { constructor(x: string); constructor(x: number); constructor(x: string | number) {} }', 'demo.ts');
+    expect(result?.classes[0].methodCount).toBe(1);
+  });
+
+  it('does not erase following PHP code after an unterminated quote', () => {
+    const result = analyzeSource('echo "unterminated\nfunction after() { return 1; }', 'demo.php');
+    expect(result?.functions.map(fn => fn.name)).toContain('after');
+    const escaped = analyzeSource('function f() {\n  $local = 1;\n  echo "\\$local";\n}', 'demo.php');
+    expect(escaped?.unusedVariables.map(variable => variable.name)).toContain('$local');
+  });
+
+  it('uses the configured TypeScript import elision when constructing cycles', async () => {
+    const files = {
+      'a.ts': 'import { B } from "./b"; export interface A extends B {}',
+      'b.ts': 'import "./a"; export interface B {}',
+    };
+    expect(ofType(await smellsOf(files), 'Circular Dependency')).toEqual([]);
+    expect(ofType(await smellsOf({
+      ...files,
+      'tsconfig.json': '{"extends":"./tsconfig.base.json"}',
+      'tsconfig.base.json': '{"compilerOptions":{"verbatimModuleSyntax":true}}',
+    }), 'Circular Dependency')).toHaveLength(1);
+  });
 });
 
 describe('Python structure', () => {

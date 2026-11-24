@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { analyzeSource, findSourceFiles, languageOf, SourceAnalysis } from './source-analysis';
+import { cycleVerbatimMode } from './js-analysis';
 
 export interface CodeSmell {
   type: string;
@@ -45,12 +46,14 @@ export class CodeSmellDetector {
     // Resolve once so file keys and import candidates share one absolute root.
     const repoPath = path.resolve(scanRoot);
     const files = findSourceFiles(repoPath, ['node_modules', '.git', 'vendor', 'dist'], name => languageOf(name) !== undefined);
+    if (files.length === 0) {return smells;}
 
     // Analyze every file once; both duplicate and per-file rules read the same result.
     const analyses = new Map<string, SourceAnalysis>();
+    const verbatim = cycleVerbatimMode(repoPath);
     for (const file of files) {
       try {
-        const analysis = analyzeSource(fs.readFileSync(file, 'utf-8'), file);
+        const analysis = analyzeSource(fs.readFileSync(file, 'utf-8'), file, languageOf(file) === 'typescript' && verbatim(file));
         if (analysis) {
           analyses.set(file, analysis);
         }

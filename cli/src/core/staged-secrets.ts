@@ -24,13 +24,16 @@ export interface StagedScanResult {
   excluded: StagedExclusion[];
 }
 
-interface StagedEntry {
+interface GitBlob {
   path: string;
+  oid: string;
+  size: number;
+}
+
+interface StagedEntry extends GitBlob {
   status: string;
   mode: string;
   oldOid: string;
-  oid: string;
-  size: number;
   /** Line numbers this commit adds, or `all` when there is no earlier text version to compare against. */
   added: readonly number[] | 'all';
 }
@@ -119,33 +122,7 @@ export function scanStagedChanges(root: string): StagedScanResult {
     else {readable.push(blob);}
   });
   assignAddedLines(root, readable);
-  // Read in byte-bounded batches, so many staged files never need one huge buffer.
-  for (let start = 0; start < readable.length;) {
-    let end = start;
-    let bytes = 0;
-    while (end < readable.length && (end === start || bytes + readable[end].size <= READ_BATCH_BYTES)) {
-      bytes += readable[end].size;
-      end++;
-    }
-    scanBlobBatch(root, readable.slice(start, end), result);
-    start = end;
-  }
-  return result;
-}
-
-function scanBlobBatch(root: string, batch: StagedEntry[], result: StagedScanResult): void {
-  const expectedBytes = batch.reduce((total, blob) => total + blob.oid.length + 32 + blob.size, 0);
-  const output = git(root, ['--no-replace-objects', 'cat-file', '--batch'], batch.map(blob => `${blob.oid}\n`).join(''), expectedBytes + 1024);
-  let offset = 0;
-  for (const blob of batch) {
-    const headerEnd = output.indexOf(0x0a, offset);
-    const contentEnd = headerEnd + 1 + blob.size;
-    if (headerEnd < 0 || output.toString('utf8', offset, headerEnd) !== `${blob.oid} blob ${blob.size}` ||
-      output[contentEnd] !== 0x0a) {
-      throw unexpectedGitOutput('cat-file --batch');
-    }
-    const content = output.subarray(headerEnd + 1, contentEnd);
-    offset = contentEnd + 1;
+  for (const {blob, content} of readGitBlobs(root, readable)) {
     if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
       result.excluded.push({path: blob.path, reason: 'binary'});
     } else {
@@ -155,10 +132,38 @@ function scanBlobBatch(root: string, batch: StagedEntry[], result: StagedScanRes
       for (const finding of lintStagedText(blob.path, text, blob.added)) {result.lint.push(finding);}
     }
   }
+  return result;
 }
 
-function blobSizes(root: string, oids: readonly string[]): number[] {
-  const lines = git(root, ['--no-replace-objects', 'cat-file', '--batch-check'], oids.map(oid => `${oid}\n`).join(''))
+export function* readGitBlobs<T extends GitBlob>(root: string, blobs: readonly T[], runGit = git): Generator<{blob: T; content: Buffer}> {
+  // Read in byte-bounded batches, so many staged files never need one huge buffer.
+  for (let start = 0; start < blobs.length;) {
+    let end = start;
+    let bytes = 0;
+    while (end < blobs.length && (end === start || bytes + blobs[end].size + 96 <= READ_BATCH_BYTES)) {
+      bytes += blobs[end].size + 96;
+      end++;
+    }
+    const batch = blobs.slice(start, end);
+    const output = runGit(root, ['--no-replace-objects', 'cat-file', '--batch'], batch.map(blob => `${blob.oid}\n`).join(''), bytes + 1024);
+    let offset = 0;
+    for (const blob of batch) {
+      const headerEnd = output.indexOf(0x0a, offset);
+      const contentEnd = headerEnd + 1 + blob.size;
+      if (headerEnd < 0 || output.toString('utf8', offset, headerEnd) !== `${blob.oid} blob ${blob.size}` ||
+          output[contentEnd] !== 0x0a) {
+        throw unexpectedGitOutput('cat-file --batch');
+      }
+      yield {blob, content: output.subarray(headerEnd + 1, contentEnd)};
+      offset = contentEnd + 1;
+    }
+    if (offset !== output.length) {throw unexpectedGitOutput('cat-file --batch');}
+    start = end;
+  }
+}
+
+export function blobSizes(root: string, oids: readonly string[], runGit = git): number[] {
+  const lines = runGit(root, ['--no-replace-objects', 'cat-file', '--batch-check'], oids.map(oid => `${oid}\n`).join(''))
     .toString('utf8')
     .split('\n');
   return oids.map((oid, index) => {

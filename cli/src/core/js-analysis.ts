@@ -6,7 +6,10 @@
  * findings (any same-named reference counts as a use).
  */
 import type * as TS from 'typescript';
+import * as fs from 'fs';
+import * as path from 'path';
 import type { SourceAnalysis, FnInfo, ClassInfo } from './source-analysis';
+import { isWithinRoot, readInventoryText } from './package-inventory';
 
 let tsModule: typeof TS | null = null;
 
@@ -22,7 +25,7 @@ function getTs(): typeof TS {
 const SAFE_NUMBERS = new Set(['0', '1', '100', '1000']);
 
 /** Split source into comment text and comment-free text with the TypeScript scanner. Regex literal starts come from the parser, not from guessing at the previous token. */
-function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<number>): { comments: string; noComments: string } {
+function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<number>, jsxRanges: Map<number, number>): { comments: string; noComments: string } {
   const scanner = ts.createScanner(
     ts.ScriptTarget.Latest,
     false,
@@ -35,8 +38,18 @@ function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<nu
   const blank = (t: string) => t.replace(/[^\r\n]/g, ' ');
   const templateDepth: number[] = [];
 
-  let kind = scanner.scan();
-  while (kind !== K.EndOfFileToken) {
+  for (;;) {
+    const start = scanner.getTextPos();
+    const jsxEnd = jsxRanges.get(start);
+    if (jsxEnd !== undefined) {
+      const text = content.slice(start, jsxEnd);
+      noComments.push(text);
+      comments.push(blank(text));
+      scanner.setTextPos(jsxEnd);
+      continue;
+    }
+    let kind = scanner.scan();
+    if (kind === K.EndOfFileToken) {break;}
     if ((kind === K.SlashToken || kind === K.SlashEqualsToken) && regexStarts.has(scanner.getTokenStart())) {
       kind = scanner.reScanSlashToken();
     } else if (kind === K.CloseBraceToken && templateDepth.length > 0 && templateDepth[templateDepth.length - 1] === 0) {
@@ -59,7 +72,6 @@ function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<nu
       comments.push(blank(text));
       noComments.push(text);
     }
-    kind = scanner.scan();
   }
   return { comments: comments.join(''), noComments: noComments.join('') };
 }
@@ -74,7 +86,44 @@ interface ClassRec {
   fields: Set<string>;
 }
 
-export function analyzeJs(content: string, filePath: string, language: 'javascript' | 'typescript'): SourceAnalysis {
+/** Resolve options for runtime cycle analysis once per directory. */
+export function cycleVerbatimMode(root: string): (file: string) => boolean {
+  const modes = new Map<string, boolean>();
+  const canonicalRoot = fs.realpathSync(root);
+  const inRoot = (file: string): string | undefined => {
+    try {
+      if (!isWithinRoot(root, file) && !isWithinRoot(canonicalRoot, file)) {return undefined;}
+      const real = fs.realpathSync(file);
+      return isWithinRoot(canonicalRoot, real) && fs.statSync(real).isFile() ? real : undefined;
+    } catch {return undefined;}
+  };
+  return function mode(file: string): boolean {
+    const directory = path.dirname(file);
+    const cached = modes.get(directory);
+    if (cached !== undefined) {return cached;}
+    if (!isWithinRoot(root, directory)) {return false;}
+    const config = inRoot(path.join(directory, 'tsconfig.json'));
+    const inherited = (): boolean => directory === root ? false : mode(directory);
+    const ts = config ? getTs() : undefined;
+    const settings = config && ts ? ts.getParsedCommandLineOfConfigFile(config, {}, {
+      ...ts.sys,
+      getCurrentDirectory: () => canonicalRoot,
+      readDirectory: () => [],
+      fileExists: file => inRoot(file) !== undefined,
+      readFile: file => {
+        const real = inRoot(file);
+        if (!real) {return undefined;}
+        try {return readInventoryText(real, {maxBytes: 2 * 1024 * 1024, noFollow: true});} catch {return undefined;}
+      },
+      onUnRecoverableConfigFileDiagnostic: () => {},
+    }) : undefined;
+    const verbatim = config ? (settings?.options.verbatimModuleSyntax ?? false) : inherited();
+    modes.set(directory, verbatim);
+    return verbatim;
+  };
+}
+
+export function analyzeJs(content: string, filePath: string, language: 'javascript' | 'typescript', verbatim = false): SourceAnalysis {
   const ts = getTs();
   const K = ts.SyntaxKind;
   const isTs = language === 'typescript';
@@ -93,26 +142,29 @@ export function analyzeJs(content: string, filePath: string, language: 'javascri
     cognitive: 0,
   };
 
+  const jsx = /\.[jt]sx$/i.test(filePath) || !isTs;
   const sf = ts.createSourceFile(
     filePath,
     content,
     ts.ScriptTarget.Latest,
     true,
-    isTs ? ts.ScriptKind.TS : ts.ScriptKind.JS
+    isTs ? (jsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS) : ts.ScriptKind.JSX
   );
   const lineOf = (pos: number) => sf.getLineAndCharacterOfPosition(pos).line + 1;
 
   // Iterative walk (hostile nesting must not overflow the stack) for the parser's own regex literal ranges.
   const regexStarts = new Set<number>();
+  const jsxRanges = new Map<number, number>();
   const pending: TS.Node[] = [sf];
   while (pending.length > 0) {
     const n = pending.pop() as TS.Node;
     if (n.kind === K.RegularExpressionLiteral) {
       regexStarts.add(n.getStart(sf));
     }
+    if (ts.isJsxText(n) && n.end > n.pos) {jsxRanges.set(n.pos, n.end);}
     ts.forEachChild(n, c => { pending.push(c); });
   }
-  const lexed = lexJs(ts, content, !isTs, regexStarts);
+  const lexed = lexJs(ts, content, jsx, regexStarts, jsxRanges);
   result.noComments = lexed.noComments;
   result.comments = lexed.comments;
 
@@ -124,7 +176,7 @@ export function analyzeJs(content: string, filePath: string, language: 'javascri
 
   const isTypeOnlyDeclaration = (n: TS.ImportDeclaration | TS.ExportDeclaration): boolean => {
     if (ts.isExportDeclaration(n)) {
-      return n.isTypeOnly || (!!n.exportClause && ts.isNamedExports(n.exportClause) && n.exportClause.elements.length > 0 &&
+      return n.isTypeOnly || (!verbatim && !!n.exportClause && ts.isNamedExports(n.exportClause) && n.exportClause.elements.length > 0 &&
         n.exportClause.elements.every(e => e.isTypeOnly));
     }
     const clause = n.importClause;
@@ -134,8 +186,27 @@ export function analyzeJs(content: string, filePath: string, language: 'javascri
     if (clause.isTypeOnly) {
       return true;
     }
-    return !clause.name && !!clause.namedBindings && ts.isNamedImports(clause.namedBindings) &&
+    return !verbatim && !clause.name && !!clause.namedBindings && ts.isNamedImports(clause.namedBindings) &&
       clause.namedBindings.elements.length > 0 && clause.namedBindings.elements.every(e => e.isTypeOnly);
+  };
+  // The isolated emitter removes bindings used only in type positions without loading project files.
+  let retainedImports: Set<string> | undefined;
+  const keepsRuntimeImport = (node: TS.ImportDeclaration, specifier: string): boolean => {
+    if (!isTs || verbatim || !node.importClause || !specifier.startsWith('.')) {return true;}
+    if (!retainedImports) {
+      const output = ts.transpileModule(content, {
+        fileName: filePath,
+        compilerOptions: {module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.Preserve},
+      }).outputText;
+      const emitted = ts.createSourceFile(filePath, output, ts.ScriptTarget.Latest, false, ts.ScriptKind.JSX);
+      retainedImports = new Set<string>();
+      for (const statement of emitted.statements) {
+        if (ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier)) {
+          retainedImports.add(statement.moduleSpecifier.text);
+        }
+      }
+    }
+    return retainedImports.has(specifier);
   };
 
   const isFunctionLike = (n: TS.Node): n is TS.FunctionLikeDeclaration =>
@@ -279,6 +350,7 @@ export function analyzeJs(content: string, filePath: string, language: 'javascri
         }
       }
       const bodyless = new Set<string>();
+      let hasConstructor = false;
       for (const m of node.members) {
         const cls = classStack[classStack.length - 1];
         if (ts.isMethodDeclaration(m) && !m.body) {
@@ -287,7 +359,10 @@ export function analyzeJs(content: string, filePath: string, language: 'javascri
             bodyless.add(key);
             cls.info.methodCount++;
           }
-        } else if (ts.isMethodDeclaration(m) || ts.isConstructorDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) {
+        } else if (ts.isConstructorDeclaration(m)) {
+          if (!hasConstructor) {cls.info.methodCount++;}
+          hasConstructor = true;
+        } else if (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) {
           cls.info.methodCount++;
         } else if (ts.isPropertyDeclaration(m) && !m.modifiers?.some(mod => mod.kind === K.StaticKeyword)) {
           cls.fields.add(m.name.getText(sf));
@@ -370,7 +445,8 @@ export function analyzeJs(content: string, filePath: string, language: 'javascri
       }
     } else if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
       // Type-only imports are erased at compile time, so they cannot form a runtime cycle.
-      if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && !isTypeOnlyDeclaration(node)) {
+      if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier) && !isTypeOnlyDeclaration(node) &&
+          (ts.isExportDeclaration(node) || keepsRuntimeImport(node, node.moduleSpecifier.text))) {
         result.imports.push(node.moduleSpecifier.text);
       }
     } else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference) &&

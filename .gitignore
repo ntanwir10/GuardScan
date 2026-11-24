@@ -78,6 +78,10 @@ cli/test_results.txt
 .env
 .claude/
 .cursor/
+.codex/
 .agents/
+.taskmaster/
 # graphify knowledge graph: regenerated locally by `graphify update .` and its git hooks
 graphify-out/
+
+tasks/

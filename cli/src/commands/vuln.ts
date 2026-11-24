@@ -8,7 +8,12 @@ import {
   DependencyVulnerability,
 } from '../core/dependency-scanner';
 import { configManager } from '../core/config';
+import { dependencyOccurrenceId } from '../core/finding-occurrence';
+import { normalizeRelativePathForPlatform } from '../core/loc-counter';
 import { filterPackageInventory, PackageEcosystem } from '../core/package-inventory';
+import {
+  applyReviewedSuppressions, loadReviewedSuppressions, ReviewedSuppressionOptions, SuppressionAnnotation, suppressionReportLines,
+} from '../core/reviewed-suppressions';
 import { snapshotCoversInventory } from '../core/vulnerability-cache';
 import { environmentDisablesCache, resolveExecutionPolicy } from '../utils/execution-policy';
 import { atomicReplaceText, prepareAtomicOutputTarget } from '../utils/private-state';
@@ -16,7 +21,7 @@ import { atomicReplaceText, prepareAtomicOutputTarget } from '../utils/private-s
 type VulnerabilityFormat = 'table' | 'json' | 'sarif';
 type FailureSeverity = 'critical' | 'high' | 'medium' | 'low';
 
-interface VulnerabilityOptions {
+interface VulnerabilityOptions extends ReviewedSuppressionOptions {
   ecosystem?: string[];
   scope?: string;
   offline?: boolean;
@@ -26,11 +31,14 @@ interface VulnerabilityOptions {
   concurrency?: string;
   format?: string;
   output?: string;
-  ci?: boolean;
   failOn?: string;
   maxVulnerabilities?: string;
   cache?: boolean;
 }
+
+type ReportedVulnerability = DependencyVulnerability & SuppressionAnnotation;
+type ReportedScan = Omit<DependencyScanResult, 'vulnerabilities'> & {vulnerabilities: ReportedVulnerability[]};
+type VulnerabilityReview = ReturnType<typeof applyReviewedSuppressions<DependencyVulnerability>>;
 
 const ECOSYSTEMS: PackageEcosystem[] = ['npm', 'pip', 'go', 'ruby', 'cargo', 'maven'];
 const SEVERITY_RANK: Record<FailureSeverity, number> = { low: 1, medium: 2, high: 3, critical: 4 };
@@ -50,6 +58,8 @@ export function createVulnerabilityCommand(scanner: DependencyScanner = dependen
     .option('--format <format>', 'Output format (table, json, or sarif)', 'table')
     .option('-o, --output <path>', 'Write output to a file')
     .option('--ci', 'Use CI failure defaults')
+    .option('--suppressions', 'Apply reviewed working-tree suppressions in local scans')
+    .option('--suppressions-ref <ref>', 'Read reviewed suppressions from a trusted Git ref')
     .option('--fail-on <severity>', 'Fail at or above critical, high, medium, or low')
     .option('--max-vulnerabilities <number>', 'Fail when the vulnerability count exceeds this value')
     .option('--no-cache', 'Disable vulnerability snapshot reads and writes')
@@ -78,6 +88,7 @@ export function createVulnerabilityCommand(scanner: DependencyScanner = dependen
         }
 
         const absoluteRepository = path.resolve(repoPath);
+        const reviewedPolicy = loadReviewedSuppressions(absoluteRepository, options);
         const results = await scanner.scan(absoluteRepository, {
           offline,
           refresh: options.refresh,
@@ -91,12 +102,23 @@ export function createVulnerabilityCommand(scanner: DependencyScanner = dependen
           maxSnapshotAgeDays: snapshotMaxAgeDays,
           enrichKnownExploited: config.vulnerabilities?.enrichKnownExploited !== false,
         });
-        const document = vulnerabilityDocument('.', results, offline, allowPartial);
+        const original = results.flatMap(result => result.vulnerabilities);
+        const reviewed = reviewedPolicy ? applyReviewedSuppressions(reviewedPolicy, original, value => ({
+          ids: [dependencyOccurrenceId(value.canonicalId, value.osvEcosystem || value.ecosystem, value.package, value.version)],
+          file: normalizeRelativePathForPlatform(value.lockfilePath),
+          ruleId: value.canonicalId,
+          requiresId: value.policySeverity === 'critical',
+        })) : undefined;
+        const annotations = reviewed && new Map(original.map((finding, index) => [finding, reviewed.findings[index]]));
+        const reported = annotations ? results.map(result => ({
+          ...result, vulnerabilities: result.vulnerabilities.map(value => annotations.get(value) ?? value),
+        })) : results;
+        const document = vulnerabilityDocument('.', reported, offline, allowPartial, reviewed);
         const rendered = parsed.format === 'json'
           ? JSON.stringify(document, null, 2)
           : parsed.format === 'sarif'
-            ? JSON.stringify(toSarif(results), null, 2)
-            : renderTable(results);
+            ? JSON.stringify(toSarif(reported, reviewed), null, 2)
+            : renderTable(reported, reviewed);
 
         if (options.output) {
           const target = prepareAtomicOutputTarget(path.resolve(options.output), repoPath);
@@ -106,8 +128,8 @@ export function createVulnerabilityCommand(scanner: DependencyScanner = dependen
           console.log(rendered);
         }
 
-        const vulnerabilities = results.flatMap(result => result.vulnerabilities);
-        if (!allowPartial && results.some(result => result.status === 'partial')) {
+        const vulnerabilities = reviewed ? reviewed.findings.filter(value => !value.suppression) : original;
+        if (reviewed?.error || (!allowPartial && results.some(result => result.status === 'partial'))) {
           process.exitCode = 2;
         }
         const policyFailed = vulnerabilities.some(value =>
@@ -299,7 +321,9 @@ function parseSnapshotMaxAge(value: unknown): number {
   return parsed;
 }
 
-function vulnerabilityDocument(repository: string, results: DependencyScanResult[], offline: boolean, allowPartial: boolean) {
+function vulnerabilityDocument(
+  repository: string, results: ReportedScan[], offline: boolean, allowPartial: boolean, reviewed?: VulnerabilityReview
+) {
   const vulnerabilities = results.flatMap(result => result.vulnerabilities);
   const snapshotPersistenceError = results.find(result => result.snapshotPersistenceError)?.snapshotPersistenceError;
   return {
@@ -308,7 +332,7 @@ function vulnerabilityDocument(repository: string, results: DependencyScanResult
       repository,
       offline,
       allowPartial,
-      status: results.some(result => result.status === 'partial') ? 'partial' : 'complete',
+      status: reviewed?.error || results.some(result => result.status === 'partial') ? 'partial' : 'complete',
     },
     summary: {
       queriedPackages: results.reduce((sum, result) => sum + result.queriedPackages, 0),
@@ -320,13 +344,14 @@ function vulnerabilityDocument(repository: string, results: DependencyScanResult
       low: vulnerabilities.filter(value => value.policySeverity === 'low').length,
     },
     enrichment: results[0]?.knownExploitedEnrichment,
+    ...(reviewed ? {suppressions: reviewed.summary} : {}),
     snapshotPersistenceError,
     ecosystems: results,
-    errors: results.flatMap(result => result.errors),
+    errors: [...results.flatMap(result => result.errors), ...(reviewed?.error ? [reviewed.error] : [])],
   };
 }
 
-function renderTable(results: DependencyScanResult[]): string {
+function renderTable(results: ReportedScan[], reviewed?: VulnerabilityReview): string {
   const vulnerabilities = results.flatMap(result => result.vulnerabilities);
   const lines = [chalk.cyan.bold('Dependency Vulnerabilities'), ''];
   if (vulnerabilities.length === 0) {
@@ -338,10 +363,14 @@ function renderTable(results: DependencyScanResult[]): string {
       lines.push(color(`${vulnerability.policySeverity.toUpperCase().padEnd(8)} ${vulnerability.canonicalId} ${vulnerability.package}@${vulnerability.version}`));
       lines.push(`  ${vulnerability.title}`);
       lines.push(`  ${vulnerability.recommendation} (${vulnerability.lockfilePath})`);
+      if (vulnerability.suppression) {lines.push(`  Suppressed by policy entries ${vulnerability.suppression.entries.join(', ')}`);}
+      if (vulnerability.occurrenceIds) {lines.push(`  Occurrence IDs ${vulnerability.occurrenceIds.join(', ')}`);}
     }
   }
   const packages = results.reduce((sum, result) => sum + result.queriedPackages, 0);
   lines.push('', `${packages} packages covered; ${vulnerabilities.length} affected package/advisory pairs`);
+  lines.push(...suppressionReportLines(reviewed?.summary));
+  if (reviewed?.error) {lines.push(chalk.red(reviewed.error.message));}
   for (const error of results.flatMap(result => result.errors)) {lines.push(chalk.yellow(`Partial coverage: ${error.message}`));}
   const enrichment = results[0]?.knownExploitedEnrichment;
   if (enrichment) {
@@ -355,7 +384,7 @@ function renderTable(results: DependencyScanResult[]): string {
   return lines.join('\n');
 }
 
-function toSarif(results: DependencyScanResult[]): Record<string, unknown> {
+function toSarif(results: ReportedScan[], reviewed?: VulnerabilityReview): Record<string, unknown> {
   const vulnerabilities = results.flatMap(result => result.vulnerabilities);
   const uniqueRules = new Map<string, DependencyVulnerability>();
   vulnerabilities.forEach(value => uniqueRules.set(value.canonicalId, value));
@@ -379,11 +408,15 @@ function toSarif(results: DependencyScanResult[]): Record<string, unknown> {
         },
       },
       invocations: [{
-        executionSuccessful: results.every(result => result.status === 'complete'),
+        executionSuccessful: !reviewed?.error && results.every(result => result.status === 'complete'),
+        ...(reviewed ? {properties: {suppressions: reviewed.summary}} : {}),
         toolExecutionNotifications: [
           ...results.flatMap(result => result.errors.map(error => ({
             level: 'error', message: { text: error.message }, descriptor: { id: error.code },
           }))),
+          ...(reviewed?.error ? [{
+            level: 'error', message: {text: reviewed.error.message}, descriptor: {id: reviewed.error.code},
+          }] : []),
           ...(enrichmentError ? [{
             level: 'warning',
             message: { text: enrichmentError.message },
@@ -401,6 +434,7 @@ function toSarif(results: DependencyScanResult[]): Record<string, unknown> {
         level: value.policySeverity === 'critical' || value.policySeverity === 'high' ? 'error' : value.policySeverity === 'medium' ? 'warning' : 'note',
         message: { text: `${value.package}@${value.version}: ${value.title}. ${value.recommendation}` },
         partialFingerprints: { 'guardscan/vulnerabilityFingerprint/v1': value.fingerprint },
+        suppressions: value.suppression ? [{kind: 'external', properties: value.suppression}] : undefined,
         locations: [{ physicalLocation: { artifactLocation: { uri: value.lockfilePath.replace(/\\/g, '/').split('/').map(encodeURIComponent).join('/') } } }],
         properties: {
           package: value.package,
@@ -410,6 +444,7 @@ function toSarif(results: DependencyScanResult[]): Record<string, unknown> {
           policySeverity: value.policySeverity,
           fixedVersions: value.fixedVersions,
           knownExploited: value.knownExploited,
+          ...(value.occurrenceIds ? {occurrenceIds: value.occurrenceIds} : {}),
         },
       })),
     }],

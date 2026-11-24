@@ -113,14 +113,14 @@ function emptyAnalysis(language: SourceLanguage, content: string): SourceAnalysi
 }
 
 /** Analyze one file. Never throws: a file that cannot be analyzed yields an empty analysis. */
-export function analyzeSource(content: string, file: string): SourceAnalysis | undefined {
+export function analyzeSource(content: string, file: string, verbatim = false): SourceAnalysis | undefined {
   const language = languageOf(file);
   if (!language) {
     return undefined;
   }
   try {
     if (language === 'javascript' || language === 'typescript') {
-      return analyzeJs(content, file, language);
+      return analyzeJs(content, file, language, verbatim);
     }
     return analyzeGeneric(content, language);
   } catch {
@@ -264,6 +264,7 @@ function countParams(list: string, language: LexLanguage): number {
   let count = 0;
   let fragStart = 0;
   const angle = language === 'java' || language === 'csharp' || language === 'cpp';
+  let inDefault = false;
   const flush = (end: number): void => {
     const frag = list.slice(fragStart, end).trim();
     // Python's `/` and bare `*` only separate parameter kinds.
@@ -274,16 +275,40 @@ function countParams(list: string, language: LexLanguage): number {
   };
   for (let i = 0; i < list.length; i++) {
     const ch = list[i];
-    if (ch === '(' || ch === '[' || ch === '{' || (angle && ch === '<')) {
+    if (angle && inDefault && depth === 0 && ch === '<' && isWordChar(list.charCodeAt(i - 1))) {
+      // A default can call a generic function, where its type-argument commas do not split the parameters.
+      const close = genericCallClose(list, i);
+      if (close !== undefined) {i = close; continue;}
+    }
+    if (ch === '(' || ch === '[' || ch === '{' || (angle && !inDefault && ch === '<')) {
       depth++;
-    } else if (ch === ')' || ch === ']' || ch === '}' || (angle && ch === '>' && list[i - 1] !== '-' && list[i - 1] !== '=')) {
+    } else if (ch === ')' || ch === ']' || ch === '}' || (angle && !inDefault && ch === '>' && list[i - 1] !== '-' && list[i - 1] !== '=')) {
       depth = Math.max(0, depth - 1);
     } else if (ch === ',' && depth === 0) {
       flush(i);
+      inDefault = false;
+    } else if (ch === '=' && depth === 0) {
+      inDefault = true;
     }
   }
   flush(list.length);
   return count;
+}
+
+function genericCallClose(list: string, open: number): number | undefined {
+  // shortcut: recognize nearby template calls, initializers, and qualifiers, upgrade if exact C++ syntax is needed.
+  let nesting = 1;
+  const end = Math.min(list.length, open + 256);
+  for (let i = open + 1; i < end; i++) {
+    const ch = list[i];
+    if (ch === '<') {nesting++;}
+    else if (ch === '>') {
+      if (--nesting === 0) {
+        return /^\s*(?:[({]|::)/.test(list.slice(i + 1, end)) ? i : undefined;
+      }
+    } else if (!/[\w\s,:.*&?[\]]/.test(ch)) {return undefined;}
+  }
+  return undefined;
 }
 
 function paramCountOf(list: string, language: LexLanguage): number {
@@ -664,6 +689,18 @@ function classes(ctx: Ctx, spans: Span[]): ClassInfo[] {
 
   // Owner of each function: the innermost class range containing it (one sorted sweep, not a scan per function).
   const byStart = [...ranges].sort((x, y) => x.start - y.start);
+  const children = new Map<number, typeof ranges>();
+  const classStack: typeof ranges = [];
+  for (const range of byStart) {
+    while (classStack.length && classStack[classStack.length - 1].end < range.start) {classStack.pop();}
+    const parent = classStack[classStack.length - 1];
+    if (parent) {
+      const siblings = children.get(parent.start) ?? [];
+      siblings.push(range);
+      children.set(parent.start, siblings);
+    }
+    classStack.push(range);
+  }
   const owners = new Map<Span, (typeof ranges)[number]>();
   const open: Array<(typeof ranges)[number]> = [];
   let next = 0;
@@ -694,15 +731,18 @@ function classes(ctx: Ctx, spans: Span[]): ClassInfo[] {
     if ((language === 'python' || language === 'ruby') && (ctx.budget -= r.end - r.start) < 0) {
       // Nested classes rescan the same text; stop once the shared budget is spent.
     } else if (language === 'python') {
-      const text = code.slice(r.start, r.end);
-      for (const m of text.matchAll(/\bself\.(\w+)\s*(?::[^=\n]+)?=(?!=)/g)) {
-        fields.add(m[1]);
-      }
-      for (const m of text.matchAll(/^([ \t]+)(\w+)[ \t]*(?::[^=\n]+)?=(?!=)/gm)) {
-        if (m[1].length === r.indent + 4 || m[1].length === r.indent + 2 || m[1].length === r.indent + 1) {
-          fields.add(m[2]);
+      const collectFields = (text: string): void => {
+        for (const m of text.matchAll(/\bself\.(\w+)\s*(?::[^=\n]+)?=(?!=)/g)) {fields.add(m[1]);}
+        for (const m of text.matchAll(/^([ \t]+)(\w+)[ \t]*(?::[^=\n]+)?=(?!=)/gm)) {
+          if ([1, 2, 4].includes(m[1].length - r.indent)) {fields.add(m[2]);}
         }
+      };
+      let start = r.start;
+      for (const child of children.get(r.start) ?? []) {
+        collectFields(code.slice(start, child.start));
+        start = child.end;
       }
+      collectFields(code.slice(start, r.end));
     } else if (language === 'ruby') {
       const text = code.slice(r.start, r.end);
       for (const m of text.matchAll(/@(\w+)\s*(?:\|\||\+|-)?=(?!=)/g)) {
@@ -718,7 +758,15 @@ function classes(ctx: Ctx, spans: Span[]): ClassInfo[] {
       let segStart = i;
       while (i < r.end) {
         const c = code[i];
-        if (c === '{' && ctx.match[i] !== -1) {
+        if (language === 'csharp' && c === '(' && ctx.match[i] > i) {
+          const close = ctx.match[i];
+          const signature = /^\s*(?:\[[^\]\n]*\]\s*)*(?:[\w<>,.?[\]]+\s+)+[\w.]+(?:<[\w ,]+>)?\s*$/;
+          if (/^\s*=>/.test(code.slice(close + 1, close + 160)) && signature.test(code.slice(segStart, i))) {
+            r.info.methodCount++;
+          }
+          i = close + 1;
+          continue;
+        } else if (c === '{' && ctx.match[i] !== -1) {
           i = ctx.match[i] + 1;
           segStart = i;
           continue;
@@ -1029,30 +1077,31 @@ function importsOf(ctx: Ctx): string[] {
  * nullable types add nothing. One pass; the pending-`?` stack per bracket frame keeps it linear.
  */
 function countTernaries(code: string, language: LexLanguage): number {
-  const frames: number[] = [0];
+  const frames = [{pending: 0, compound: false}];
   let count = 0;
   for (let i = 0; i < code.length; i++) {
     const c = code[i];
+    const frame = frames[frames.length - 1];
     if (c === '(' || c === '[' || c === '{') {
+      let compound = false;
       if (c === '{') {
         let b = i - 1;
         while (b >= 0 && (code[b] === ' ' || code[b] === '\t' || code[b] === '\n' || code[b] === '\r')) {
           b--;
         }
         if (code[b] === ')') {
-          frames[frames.length - 1] = 0;
+          compound = frame.pending > 0 && (language === 'c' || language === 'cpp');
+          if (!compound) {frame.pending = 0;}
         }
       }
-      frames.push(0);
+      frames.push({pending: 0, compound});
     } else if (c === ')' || c === ']' || c === '}') {
       if (frames.length > 1) {
         frames.pop();
       }
-      if (c === '}') {
-        frames[frames.length - 1] = 0;
-      }
+      if (c === '}' && !frame.compound) {frames[frames.length - 1].pending = 0;}
     } else if (c === ';') {
-      frames[frames.length - 1] = 0;
+      frame.pending = 0;
     } else if (c === '?') {
       const next = code[i + 1];
       if (next === '?') {
@@ -1064,13 +1113,13 @@ function countTernaries(code: string, language: LexLanguage): number {
                  (next === '-' && code[i + 2] === '>') || code[i - 1] === '<') {
         continue;
       } else {
-        frames[frames.length - 1]++;
+        frame.pending++;
       }
     } else if (c === ':') {
       if (code[i + 1] === ':') {
         i++;
-      } else if (frames[frames.length - 1] > 0) {
-        frames[frames.length - 1]--;
+      } else if (frame.pending > 0) {
+        frame.pending--;
         count++;
       }
     }
@@ -1078,12 +1127,47 @@ function countTernaries(code: string, language: LexLanguage): number {
   return count;
 }
 
-function cyclomaticOf(ctx: Ctx): number {
+function pythonCaseLines(ctx: Ctx): Set<number> {
+  const cases = new Set<number>();
+  const matches: {indent: number; caseIndent?: number}[] = [];
+  let header: {kind: 'match' | 'case'; index: number; indent: number} | undefined;
+  ctx.lines.forEach((line, index) => {
+    if (ctx.indents[index] < 0) {return;}
+    if (ctx.stringCont[index]) {
+      if (header && !ctx.stringCont[index + 1]) {
+        if (line.trimEnd().endsWith(':')) {
+          if (header.kind === 'match') {matches.push({indent: header.indent});}
+          else {cases.add(header.index);}
+        }
+        header = undefined;
+      }
+      return;
+    }
+    header = undefined;
+    const indent = ctx.indents[index];
+    while (matches.length && matches[matches.length - 1].indent >= indent) {matches.pop();}
+    const match = matches[matches.length - 1];
+    if (match) {
+      match.caseIndent ??= indent;
+      if (indent === match.caseIndent && /^\s*case\s+[^=]/.test(line)) {
+        if (ctx.stringCont[index + 1]) {header = {kind: 'case', index, indent};}
+        else if (line.includes(':')) {cases.add(index);}
+      }
+    }
+    if (/^\s*match\s+[^=]/.test(line)) {
+      if (ctx.stringCont[index + 1]) {header = {kind: 'match', index, indent};}
+      else if (line.trimEnd().endsWith(':')) {matches.push({indent});}
+    }
+  });
+  return cases;
+}
+
+function cyclomaticOf(ctx: Ctx, pythonCases: Set<number>): number {
   const { code, language } = ctx;
   let re: RegExp;
   const guard = '(?<![#.$@\\w])';
   if (language === 'python') {
-    re = new RegExp(`${guard}(?:if|elif|for|while|except|case|and|or)\\b`, 'g');
+    re = new RegExp(`${guard}(?:if|elif|for|while|except|and|or)\\b`, 'g');
   } else if (language === 'ruby') {
     re = new RegExp(`${guard}(?:if|elsif|unless|while|until|for|when|rescue|and|or)\\b|&&|\\|\\||\\s\\?\\s`, 'g');
   } else if (language === 'go') {
@@ -1092,10 +1176,11 @@ function cyclomaticOf(ctx: Ctx): number {
     re = new RegExp(`${guard}(?:if|for|foreach|while|case|catch|elseif)\\b|&&|\\|\\|`, 'g');
   }
   const matches = code.match(re);
-  return 1 + (matches ? matches.length : 0) + (language === 'ruby' || language === 'python' || language === 'go' ? 0 : countTernaries(code, language));
+  return 1 + (matches ? matches.length : 0) + pythonCases.size +
+    (language === 'ruby' || language === 'python' || language === 'go' ? 0 : countTernaries(code, language));
 }
 
-function cognitiveOf(ctx: Ctx): number {
+function cognitiveOf(ctx: Ctx, pythonCases: Set<number>): number {
   const { lines, language } = ctx;
   let total = 0;
   const logical = language === 'python' || language === 'ruby' || language === 'php' ? /&&|\|\||\band\b|\bor\b/g : /&&|\|\|/g;
@@ -1115,7 +1200,7 @@ function cognitiveOf(ctx: Ctx): number {
   if (language === 'python' || language === 'ruby') {
     const stack: number[] = [];
     const control = /^[ \t]*(if|elif|elsif|else|for|while|until|unless|case|when|except|rescue|try|with|finally)\b/;
-    for (const line of lines) {
+    for (const [index, line] of lines.entries()) {
       if (line.trim() === '') {
         continue;
       }
@@ -1130,7 +1215,7 @@ function cognitiveOf(ctx: Ctx): number {
           total += 1;
           stack.push(ind);
         } else if (kw === 'case') {
-          total += 1 + stack.length;
+          if (language === 'ruby' || pythonCases.has(index)) {total += 1 + stack.length;}
         } else if (kw !== 'when' && kw !== 'try' && kw !== 'with' && kw !== 'finally') {
           total += 1 + stack.length;
           stack.push(ind);
@@ -1143,39 +1228,32 @@ function cognitiveOf(ctx: Ctx): number {
 
   const stack: boolean[] = [];
   let nest = 0;
-  let pending = false;
-  const control = /(?<![#.\w$@])(else\s+if|elseif|else|if|for|foreach|while|switch|catch)\b/g;
+  let parentheses = 0;
+  let pendingDepth: number | undefined;
+  const control = /(?<![#.\w$@])(else\s+if|elseif|else|if|for|foreach|while|switch|catch)\b|[(){};]/g;
   for (const line of lines) {
-    let rest = line;
-    let lead = /^\s*/.exec(rest)?.[0].length ?? 0;
-    while (rest[lead] === '}') {
-      if (stack.length > 0 && stack.pop()) {
-        nest--;
-      }
-      lead++;
-      while (rest[lead] === ' ' || rest[lead] === '\t') {
-        lead++;
-      }
-    }
-    rest = rest.slice(lead);
-    for (const m of rest.matchAll(control)) {
-      pending = true;
-      total += m[1].startsWith('else') ? 1 : 1 + nest;
-    }
-    total += sequences(rest);
-    for (const ch of rest) {
-      if (ch === '{') {
-        stack.push(pending);
-        if (pending) {
+    total += sequences(line);
+    for (const [token, keyword] of line.matchAll(control)) {
+      if (keyword) {
+        pendingDepth = parentheses;
+        total += keyword.startsWith('else') ? 1 : 1 + nest;
+      } else if (token === '(') {
+        parentheses++;
+      } else if (token === ')') {
+        parentheses = Math.max(0, parentheses - 1);
+      } else if (token === '{') {
+        const opensControl = pendingDepth === parentheses;
+        stack.push(opensControl);
+        if (opensControl) {
           nest++;
+          pendingDepth = undefined;
         }
-        pending = false;
-      } else if (ch === '}') {
+      } else if (token === '}') {
         if (stack.length > 0 && stack.pop()) {
           nest--;
         }
-      } else if (ch === ';') {
-        pending = false;
+      } else if (token === ';' && pendingDepth === parentheses) {
+        pendingDepth = undefined;
       }
     }
   }
@@ -1186,6 +1264,7 @@ function analyzeGeneric(content: string, language: LexLanguage): SourceAnalysis 
   const ctx = buildCtx(content, language);
   const spans = BRACE_LANGS.has(language) ? braceFunctions(ctx) : indentFunctions(ctx);
   countReturns(ctx, spans);
+  const pythonCases = language === 'python' ? pythonCaseLines(ctx) : new Set<number>();
   return {
     language,
     noComments: ctx.noComments,
@@ -1197,7 +1276,7 @@ function analyzeGeneric(content: string, language: LexLanguage): SourceAnalysis 
     unusedVariables: unusedVariables(ctx, spans),
     magicNumbers: magicNumbers(ctx),
     imports: importsOf(ctx),
-    cyclomatic: cyclomaticOf(ctx),
-    cognitive: Math.round(cognitiveOf(ctx)),
+    cyclomatic: cyclomaticOf(ctx, pythonCases),
+    cognitive: Math.round(cognitiveOf(ctx, pythonCases)),
   };
 }

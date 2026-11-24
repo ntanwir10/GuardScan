@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { marked } from 'marked';
 import { LOCResult } from '../core/loc-counter';
+import type { SuppressionAnnotation } from '../core/reviewed-suppressions';
 import { RepositoryInfo } from '../core/repository';
 import type { SeveritySummary } from './chart-generator';
 import { atomicReplaceBuffer, atomicReplaceText, prepareAtomicOutputTarget } from './private-state';
@@ -13,13 +14,14 @@ export interface ReviewResult {
   metadata: ReviewMetadata;
 }
 
-export interface Finding {
+export interface Finding extends SuppressionAnnotation {
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info';
   category: string;
   file: string;
   line?: number;
   description: string;
   suggestion?: string;
+  baselineState?: import('../core/scan-baseline').BaselineFindingState;
 }
 
 export interface ReviewMetadata {
@@ -117,6 +119,15 @@ export class Reporter {
           }
           markdown += '\n\n';
           markdown += `${finding.description}\n\n`;
+          if (finding.baselineState) {
+            markdown += `**Baseline:** ${finding.baselineState}\n\n`;
+          }
+          if (finding.suppression) {
+            markdown += `**Suppressed by policy entries** ${finding.suppression.entries.join(', ')}\n\n`;
+          }
+          if (finding.occurrenceIds?.length) {
+            markdown += `**Occurrence IDs** ${finding.occurrenceIds.map(id => `\`${id}\``).join(', ')}\n\n`;
+          }
           if (finding.suggestion) {
             markdown += `**Suggestion:** ${finding.suggestion}\n\n`;
           }

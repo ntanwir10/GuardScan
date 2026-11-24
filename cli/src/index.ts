@@ -158,6 +158,9 @@ async function main(): Promise<void> {
     .option("--skip-perf", "Skip performance testing")
     .option("--skip-mutation", "Skip mutation testing")
     .option("--skip-ai", "Skip AI code review")
+    .option("--rules", "Scan repository rules from .guardscan/rules")
+    .option("--no-rules", "Disable configured custom rules")
+    .option("--require-rules", "Run custom rules and fail on incomplete rule coverage")
     .option("--run-project-code", "Run repository tests and linters (disabled by default)")
     .option("--isolate-project-network", "Run project code in an OS network sandbox (fails if unavailable)")
     .option("--coverage", "Include code coverage analysis")
@@ -174,6 +177,11 @@ async function main(): Promise<void> {
     .option("--format <format>", "Report format (markdown, json, sarif)")
     .option("-o, --output <path>", "Output file path")
     .option("--fail-on <severity>", "Fail when findings meet severity (critical, high, medium, low, info)")
+    .option("--baseline-ref <ref>", "Compare committed secrets at a trusted Git ref and HEAD")
+    .option("--baseline-file <path>", "Compare working-tree secrets with a trusted saved baseline outside the checkout")
+    .option("--write-baseline <path>", "Capture a redacted working-tree secrets baseline outside the checkout")
+    .option("--suppressions", "Apply reviewed working-tree suppressions in local scans")
+    .option("--suppressions-ref <ref>", "Read reviewed suppressions from a trusted Git ref")
     .option("--max-findings <number>", "Fail when finding count exceeds this number")
     .option("--no-dependency-insights", "Skip dependency hygiene and install-script checks")
     .action(scanCommand);
@@ -183,6 +191,11 @@ async function main(): Promise<void> {
     .description("Run local heuristic security checks")
     .option("-f, --files <patterns...>", "Specific files or patterns to scan")
     .option("--staged", "Scan only content staged for the next commit, for secrets, lint, and code patterns")
+    .option("--suppressions", "Apply reviewed working-tree suppressions in local scans")
+    .option("--suppressions-ref <ref>", "Read reviewed suppressions from a trusted Git ref")
+    .option("--rules", "Scan repository rules from .guardscan/rules")
+    .option("--no-rules", "Disable configured custom rules")
+    .option("--require-rules", "Run custom rules and fail on incomplete rule coverage")
     .option("--licenses", "Include license compliance scanning")
     .option("--cve", "Include exact-version dependency vulnerability scanning")
     .option("--no-cve", "Skip dependency vulnerability scanning")
@@ -252,8 +265,7 @@ async function main(): Promise<void> {
     .option("--timeout <ms>", "Timeout per test in milliseconds", "5000")
     .action(mutationCommand);
 
-  program
-    .command("rules")
+  const rules = program.command("rules")
     .description("Run custom rule engine with YAML-based rules")
     .option("--list", "List all available rules")
     .option("--run", "Run rules (default)", true)
@@ -266,6 +278,14 @@ async function main(): Promise<void> {
       "Export a rule to file (format: ruleId:outputPath)"
     )
     .action(rulesCommand);
+
+  rules.command("test <dir>")
+    .description("Test custom rules against annotated fixtures")
+    .option("--custom-rules <dir>", "Directory containing custom YAML rules")
+    .action(async (dir: string, _options: unknown, command: Command) => {
+      const { rulesTestCommand } = await import("./commands/rules-test");
+      await rulesTestCommand(dir, command.optsWithGlobals<{customRules?: string}>());
+    });
 
   program
     .command("config")

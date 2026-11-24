@@ -175,8 +175,8 @@ export function prepareAtomicOutputTarget(file: string, untrustedRoot: string): 
 }
 
 /** Atomically publish a file without replacing an existing identity. */
-export function publishJsonNoReplace(file: string, value: unknown): boolean {
-  ensurePrivateDirectory(path.dirname(file));
+export function publishJsonNoReplace(file: string, value: unknown, options: {privateParent?: boolean} = {}): boolean {
+  ensureParentDirectory(path.dirname(file), options.privateParent !== false);
   const temporary = temporaryPath(file);
   fs.writeFileSync(temporary, JSON.stringify(value), {
     encoding: 'utf8', mode: FILE_MODE, flag: 'wx',
