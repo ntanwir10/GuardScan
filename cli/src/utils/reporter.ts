@@ -115,7 +115,7 @@ export class Reporter {
           markdown += `#### ${finding.category}\n\n`;
           markdown += `**File:** \`${finding.file}\``;
           if (finding.line) {
-          markdown += ` (Line ${finding.line})`;
+            markdown += ` (Line ${finding.line})`;
           }
           markdown += '\n\n';
           markdown += `${finding.description}\n\n`;

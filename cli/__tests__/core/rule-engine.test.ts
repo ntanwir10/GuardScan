@@ -38,8 +38,10 @@ it('reports invalid and unsupported rules while evaluating valid rules and repor
   fs.writeFileSync(path.join(dir, 'a.yml'), regexRule);
   fs.writeFileSync(path.join(dir, 'b.yml'), regexRule.replace('example-style', 'bad').replace('pattern: exampleMarker', 'pattern: "["'));
   fs.writeFileSync(path.join(dir, 'c.yml'), regexRule.replace('example-style', 'ast-rule').replace('type: regex', 'type: ast'));
+  fs.writeFileSync(path.join(dir, 'd.yml'), semgrepRule + '\n  pattern-inside: other()');
   const engine = new RuleEngine(false);
-  expect(engine.loadRepositoryRules(root, true).map(issue => issue.code)).toEqual(['RULE_INVALID', 'RULE_UNSUPPORTED']);
+  expect(engine.loadRepositoryRules(root, true).map(issue => issue.code))
+    .toEqual(['RULE_INVALID', 'RULE_UNSUPPORTED', 'RULE_UNSUPPORTED']);
   const result = await engine.runRules([source, path.join(root, 'unreadable.js')]);
   expect(result.violations).toMatchObject([{ruleId: 'example-style', line: 1}]);
   expect(result.errors).toMatchObject([{code: 'RULE_INPUT_UNREADABLE'}]);
@@ -128,12 +130,22 @@ it('compares fixture expectations using file, line and rule identity', async () 
     fs.writeFileSync(fixture, '// guardscan: expect example-style\nexampleMarker();\n// guardscan: ok example-style\nbenign();\n');
     await rulesTestCommand(fixtures, {customRules: dir});
     expect(process.exitCode).toBeUndefined();
+    fs.writeFileSync(path.join(dir, 'another.yml'), regexRule.replace('example-style', 'another'));
+    fs.writeFileSync(fixture, [
+      '// guardscan: expect example-style', '// guardscan: expect another', 'exampleMarker();',
+    ].join('\n'));
+    await rulesTestCommand(fixtures, {customRules: dir});
+    expect(process.exitCode).toBeUndefined();
+    fs.unlinkSync(path.join(dir, 'another.yml'));
     fs.writeFileSync(fixture, '// guardscan: expect example-style\nbenign();\n// guardscan: ok example-style\nexampleMarker();\n');
     await rulesTestCommand(fixtures, {customRules: dir});
     expect(process.exitCode).toBe(1);
     expect(error.mock.calls.map(call => call[0])).toEqual(expect.arrayContaining([
       'Missed example-style at "example.js":2', 'Unexpected example-style at "example.js":4',
     ]));
+    fs.writeFileSync(fixture, '// guardscan: expect example-style\n');
+    await rulesTestCommand(fixtures, {customRules: dir});
+    expect(process.exitCode).toBe(2);
   } finally {
     process.exitCode = exitCode;
   }

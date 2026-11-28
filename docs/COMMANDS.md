@@ -438,20 +438,24 @@ Options:
 ```
 
 Run `guardscan scan --rules` or `guardscan security --rules` to include YAML
-rules from `.guardscan/rules`. These commands scan custom rules without applying
-fixes. Findings from enabled rules count toward `--fail-on` and `--max-findings`.
-Use `customRules.enabled: true` in your GuardScan config to enable this by
-default and `--no-rules` to override it for one run. Staged scanning uses the
-Git index and does not accept the working-tree rule flags.
+rules from `.guardscan/rules`. Findings from enabled rules count toward
+`--fail-on` and `--max-findings`. Set `customRules.enabled: true` in your
+GuardScan config to enable the scanner by default. Use `--no-rules` to override
+that setting for one run. Staged scans accept only index-based checks.
 
-An incomplete rule run is reported as partial coverage and exits 2 by default.
-`--allow-partial` allows optional rule failures. Use `--require-rules` or
-`customRules.required: true` to require rule coverage even with
-`--allow-partial`. Missing rule input, invalid definitions, timeouts and
-Semgrep errors are reported explicitly. Regex and Semgrep source inputs are
-limited to 2 MiB per file.
+Incomplete rule coverage exits 2 by default. `--allow-partial` allows optional
+rule failures. Use `--require-rules` or `customRules.required: true` to require
+rule coverage even with `--allow-partial`. Regex and Semgrep inputs have a
+2 MiB limit per source file. The rule scanner runs locally and reads source
+without applying fixes.
 
-Use `guardscan rules test <dir>` to check local 
+Use `guardscan rules test <dir>` to check custom rules against source fixtures.
+Place consecutive comments containing `guardscan: expect <rule-id>` or
+`guardscan: ok <rule-id>` directly above the line you want to check. The runner
+reports missed and unexpected findings by file and line. It exits 1 for mismatched
+expectations and 2 for incomplete coverage or invalid fixtures. Pass
+`--custom-rules <dir>` to use a different rule directory.
+
 ### `guardscan config`
 
 ```text
