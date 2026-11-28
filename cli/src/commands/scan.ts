@@ -12,6 +12,7 @@ import { linterIntegration } from '../core/linter-integration';
 import { locCounter } from '../core/loc-counter';
 import { collectPackageInventory, PackageInventory, PackageInventoryError } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
+import { loadReviewedSuppressions, ReviewedSuppressionOptions, reviewScanSuppressions, suppressionReportLines } from '../core/reviewed-suppressions';
 import { resolveCustomRuleMode } from '../core/rule-engine';
 import { describeBaseline, runScanBaseline, ScanBaseline, validateBaselineOptions } from '../core/scan-baseline';
 import { detectServices, ServiceDetection } from '../core/service-catalog';
@@ -34,7 +35,7 @@ import { reporter, ReviewResult } from '../utils/reporter';
 import { EffectiveExecutionPolicy, environmentDisablesCache, resolveExecutionPolicy } from '../utils/execution-policy';
 import { classifySbomInventoryErrors } from './sbom';
 
-interface ScanOptions {
+interface ScanOptions extends ReviewedSuppressionOptions {
   skipTests?: boolean;
   skipPerf?: boolean;
   skipMutation?: boolean;
@@ -49,7 +50,6 @@ interface ScanOptions {
   scope?: string;
   cloud?: boolean;
   cache?: boolean;
-  ci?: boolean;
   offline?: boolean;
   format?: 'markdown' | ScanOutputFormat;
   output?: string;
@@ -104,6 +104,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
   try {
     validateBaselineOptions(options);
     const repoInfo = repositoryManager.getRepoInfo();
+    const reviewedPolicy = loadReviewedSuppressions(repoInfo.path, options);
     const config = new ConfigManager().loadOrInit();
     warnDeprecatedNoCloud(options.cloud);
     const executionPolicy = resolveExecutionPolicy({
@@ -182,12 +183,13 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
     const qualityPromise = runQualityAnalysis(repoInfo.path, options, executionPolicy);
     const sbomPromise = createSbomSection(licenseReportPromise, inventory, repoInfo.name, insightsPromise);
 
-    const [securityResult, quality, sbom] = await Promise.all([
+    const [unreviewedSecurity, quality, sbom] = await Promise.all([
       securityPromise,
       qualityPromise,
       sbomPromise,
     ]);
-    const baseline = await runScanBaseline(options, repoInfo.path, securityResult);
+    const baseline = await runScanBaseline(options, repoInfo.path, unreviewedSecurity);
+    const securityResult = reviewScanSuppressions(unreviewedSecurity, reviewedPolicy);
 
     const ai = aiState(options.skipAi === true, config.provider);
     const policy: ScanPolicy = {
@@ -548,6 +550,7 @@ function comprehensiveReview(
     `SBOM: ${sbom.status}`,
     `Policy: ${policy.outcome}`,
     ...(baseline ? [describeBaseline(baseline.summary)] : []),
+    ...suppressionReportLines(security.suppressions),
   ].join('\n') + dependencyInsightsMarkdown(sbom);
   return {
     summary,
@@ -615,6 +618,7 @@ function displaySummary(
   }
   console.log([
     ...(baseline ? [`  ${describeBaseline(baseline.summary)}`] : []),
+    ...suppressionReportLines(security.suppressions).map(line => `  ${line}`),
     chalk.gray(`  Duration: ${(durationMs / 1000).toFixed(1)}s`),
   ].join('\n'));
 }

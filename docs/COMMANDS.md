@@ -174,6 +174,8 @@ Options:
   --baseline-ref <ref>       Compare committed secrets at a trusted Git ref and HEAD
   --baseline-file <path>     Compare working-tree secrets with a trusted saved baseline
   --write-baseline <path>    Capture a redacted working-tree secrets baseline
+  --suppressions             Apply reviewed working-tree suppressions in local scans
+  --suppressions-ref <ref>   Read reviewed suppressions from a trusted Git ref
   --max-findings <number>    Fail when finding count exceeds this number
   --no-dependency-insights   Skip dependency hygiene and install-script checks
   -h, --help                 display help for command
@@ -188,7 +190,9 @@ The scanner is `required: false`, so its own errors never fail a scan. Its findi
 
 JSON reports always include `sbom.services`, the services and SDKs found in direct dependencies. They include `sbom.dependencyInsights`, the scanner's coverage, only when dependency insights ran; it is omitted with `--no-dependency-insights`. Markdown reports show both in the summary. See [Dependency insights](VULNERABILITY_SCANNING.md#dependency-insights).
 
-Choose one baseline option per scan. Use static analysis and keep baseline files outside the checkout. An incomplete baseline operation exits `2`, including with `--allow-partial`. Comparison labels are report-only and the usual policy evaluates every head finding. [Secrets baseline comparison](OFFLINE_AND_CI.md#secrets-baseline-comparison)
+Choose one baseline option per scan. Use static analysis and keep baseline files outside the checkout. An incomplete baseline operation exits `2`, including with `--allow-partial`. Comparison labels are report-only. [Secrets baseline comparison](OFFLINE_AND_CI.md#secrets-baseline-comparison)
+
+`scan`, `security`, and `vuln` can apply reviewed suppressions. Use `--suppressions` locally or `--suppressions-ref <ref>` with a trusted Git commit. The reports retain suppressed findings, and the severity and count gates evaluate active findings. [Reviewed suppressions](OFFLINE_AND_CI.md#reviewed-suppressions)
 
 ### `guardscan security`
 
@@ -201,6 +205,8 @@ Options:
   -f, --files <patterns...>  Specific files or patterns to scan
   --staged                   Scan only content staged for the next commit, for
                              secrets, lint, and code patterns
+  --suppressions             Apply reviewed working-tree suppressions in local scans
+  --suppressions-ref <ref>   Read reviewed suppressions from a trusted Git ref
   --rules                    Scan repository rules from .guardscan/rules
   --no-rules                 Disable configured custom rules
   --require-rules            Run custom rules and fail on incomplete rule coverage
@@ -1068,6 +1074,8 @@ Options:
                                   (default: "table")
   -o, --output <path>             Write output to a file
   --ci                            Use CI failure defaults
+  --suppressions                  Apply reviewed working-tree suppressions locally
+  --suppressions-ref <ref>         Read reviewed suppressions from a trusted Git ref
   --fail-on <severity>            Fail at or above critical, high, medium, or
                                   low
   --max-vulnerabilities <number>  Fail when the vulnerability count exceeds

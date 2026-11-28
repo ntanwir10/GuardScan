@@ -99,6 +99,31 @@ The baseline file includes opaque occurrence IDs, report fingerprints, and compa
 
 The full scan still includes working-tree and Git-history findings. Only secrets in the comparison scope receive labels. JSON's optional `baseline` section counts occurrences and `baselineState` marks matching findings as `new`, `unchanged`, or `updated`. `updated` means the occurrence matches but its report fingerprint changed, for example after a line move. SARIF includes `absent` results for removed occurrences. Markdown shows the counts and labels. Existing CI policies still apply to the full scan. Incomplete comparison exits `2` even with `--allow-partial`.
 
+## Reviewed suppressions
+
+Create `.guardscan/suppressions.yml` at the project root. Each entry needs a review reason and an expiry date. The owner is optional. An entry stays active through its expiry date in UTC, and reports list expired entries by number.
+
+```yaml
+suppressions:
+  - id: "<occurrence ID from a GuardScan report>"
+    reason: "Approved exception tracked in SEC-123"
+    expires: "2027-01-31"
+    owner: "application-security"
+  - ruleId: guardscan.dependency-hygiene.unused
+    path: package.json
+    reason: "The dependency is loaded by the deployment launcher"
+    expires: "2027-01-31"
+```
+
+Use an exact, slash-separated repository-relative path with a rule selector. Secrets and critical findings require an occurrence ID. Enable suppressions on a local scan to see occurrence IDs, including when the policy file is absent. Replacing a credential changes its occurrence ID. Reports cite policy entry numbers to keep review notes and owner fields in the policy file.
+
+```bash
+guardscan security --offline --suppressions --format json
+guardscan scan --offline --ci --suppressions-ref "$TRUSTED_BASE_SHA" --format sarif
+```
+
+Select the trusted ref in CI configuration controlled outside the pull request. Commit the reviewed policy to that ref and fetch its objects before scanning. CI and staged scans require the Git source for suppressions. Findings remain visible in JSON, SARIF, Markdown, and the `vuln` table. Severity and count gates apply to active findings. Invalid policies, duplicate selectors, and overlapping selectors exit `2`. Scanner coverage errors still follow their existing exit rules, and `--allow-partial` does not relax invalid suppression policies.
+
 ## GitHub Actions
 
 ```yaml

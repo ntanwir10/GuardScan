@@ -170,6 +170,7 @@ export interface ScanEngineResult {
   durationMs: number;
   offline: boolean;
   repository: string;
+  suppressions?: import('./reviewed-suppressions').SuppressionSummary;
 }
 
 export interface ScanPolicy {
@@ -218,6 +219,7 @@ export interface GuardScanResultEnvelope {
   };
   summary: Record<ScanSeverity, number> & { total: number };
   baseline?: import('./scan-baseline').BaselineSummary;
+  suppressions?: ScanEngineResult['suppressions'];
   security: {
     status: ScanExecutionStatus;
     findings: ScanFinding[];
@@ -816,13 +818,16 @@ export function evaluateScanPolicy(
   scan: readonly Finding[] | ScanEngineResult,
   policy: ScanPolicy = {}
 ): ScanPolicyResult {
-  const findings: readonly Finding[] = Array.isArray(scan)
+  const allFindings: readonly Finding[] = Array.isArray(scan)
     ? scan as readonly Finding[]
     : (scan as ScanEngineResult).findings;
+  const findings = allFindings.filter(finding => !finding.suppression);
   const scanResult = Array.isArray(scan) ? undefined : scan as ScanEngineResult;
   const policyReasons: string[] = [];
   const operationalReasons: string[] = [];
   const failOn = policy.failOn;
+  const suppressionError = scanResult?.errors.find(error => error.scanner === 'suppressions');
+  if (suppressionError) {operationalReasons.push(suppressionError.message);}
 
   if (failOn) {
     const threshold = SEVERITY_RANK[failOn];
@@ -899,7 +904,8 @@ export function createScanEnvelope(
       startedAt: result.startedAt,
       completedAt: result.completedAt,
       durationMs: result.durationMs,
-      status: context.executionStatus || result.status,
+      status: context.executionStatus || (result.suppressions?.status === 'invalid' && result.status === 'complete'
+        ? 'partial' : result.status),
       offline: result.offline,
       ci: context.ci === true,
       allowPartial: effectivePolicy.allowPartial === true,
@@ -908,6 +914,7 @@ export function createScanEnvelope(
     },
     summary: summarizeFindings(result.findings),
     ...(context.baseline ? {baseline: context.baseline.summary} : {}),
+    ...(result.suppressions ? {suppressions: result.suppressions} : {}),
     security: {
       status: result.status,
       findings: annotateBaselineFindings(result.findings, context.baseline),
@@ -1063,7 +1070,7 @@ function toSarif(
       },
     });
   }
-  for (const error of context.executionErrors || []) {
+  for (const error of [...result.errors.filter(error => error.scanner === 'suppressions'), ...(context.executionErrors || [])]) {
     notifications.set(error.scanner, {
       level: 'error',
       message: { text: error.message },
@@ -1105,9 +1112,10 @@ function toSarif(
         },
         invocations: [
           {
-            executionSuccessful: overallStatus === 'complete',
+            executionSuccessful: overallStatus === 'complete' && result.suppressions?.status !== 'invalid',
             properties: {
               ...(baseline ? {baseline: baseline.summary} : {}),
+              ...(result.suppressions ? {suppressions: result.suppressions} : {}),
               ...(customRules ? {customRules: {
                 status: customRules.status, required: customRules.required, findingCount: customRules.findingCount,
               }} : {}),
@@ -1132,6 +1140,7 @@ function toSarif(
             message: { text: finding.description },
             locations: location ? [location] : undefined,
             baselineState: baseline?.states?.get(finding.fingerprint),
+            suppressions: finding.suppression ? [{kind: 'external', properties: finding.suppression}] : undefined,
             partialFingerprints: {
               'guardscanFinding/v1': finding.fingerprint || fingerprintFor(finding, repoRoot),
             },
@@ -1140,6 +1149,7 @@ function toSarif(
               scanners: finding.scanners,
               suggestion: finding.suggestion,
               ...finding.metadata,
+              ...(finding.occurrenceIds ? {occurrenceIds: finding.occurrenceIds} : {}),
             },
           };
         }), ...(baseline?.absent ?? []).map(id => ({

@@ -180,6 +180,8 @@ async function main(): Promise<void> {
     .option("--baseline-ref <ref>", "Compare committed secrets at a trusted Git ref and HEAD")
     .option("--baseline-file <path>", "Compare working-tree secrets with a trusted saved baseline outside the checkout")
     .option("--write-baseline <path>", "Capture a redacted working-tree secrets baseline outside the checkout")
+    .option("--suppressions", "Apply reviewed working-tree suppressions in local scans")
+    .option("--suppressions-ref <ref>", "Read reviewed suppressions from a trusted Git ref")
     .option("--max-findings <number>", "Fail when finding count exceeds this number")
     .option("--no-dependency-insights", "Skip dependency hygiene and install-script checks")
     .action(scanCommand);
@@ -189,6 +191,8 @@ async function main(): Promise<void> {
     .description("Run local heuristic security checks")
     .option("-f, --files <patterns...>", "Specific files or patterns to scan")
     .option("--staged", "Scan only content staged for the next commit, for secrets, lint, and code patterns")
+    .option("--suppressions", "Apply reviewed working-tree suppressions in local scans")
+    .option("--suppressions-ref <ref>", "Read reviewed suppressions from a trusted Git ref")
     .option("--rules", "Scan repository rules from .guardscan/rules")
     .option("--no-rules", "Disable configured custom rules")
     .option("--require-rules", "Run custom rules and fail on incomplete rule coverage")

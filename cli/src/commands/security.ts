@@ -9,6 +9,7 @@ import { licenseScanner } from '../core/license-scanner';
 import { locCounter } from '../core/loc-counter';
 import { collectPackageInventory } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
+import { loadReviewedSuppressions, ReviewedSuppressionOptions, reviewScanSuppressions, suppressionReportLines } from '../core/reviewed-suppressions';
 import { resolveCustomRuleMode } from '../core/rule-engine';
 import {
   evaluateScanPolicy,
@@ -32,9 +33,8 @@ import { environmentDisablesCache, resolveExecutionPolicy } from '../utils/execu
 import { Finding, reporter, ReviewResult } from '../utils/reporter';
 import { SECURITY_CONSTANTS } from '../constants/security-constants';
 
-interface SecurityOptions {
+interface SecurityOptions extends ReviewedSuppressionOptions {
   files?: string[];
-  staged?: boolean;
   licenses?: boolean;
   cve?: boolean;
   allowPartial?: boolean;
@@ -43,7 +43,6 @@ interface SecurityOptions {
   aiFix?: boolean;
   interactive?: boolean;
   debug?: boolean;
-  ci?: boolean;
   cloud?: boolean;
   cache?: boolean;
   offline?: boolean;
@@ -64,6 +63,7 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
     const config = configManager.loadOrInit();
     warnDeprecatedNoCloud(options.cloud);
     const repoInfo = repositoryManager.getRepoInfo();
+    const reviewedPolicy = loadReviewedSuppressions(repoInfo.path, options);
     const includeVulnerabilities = options.cve === true && config.vulnerabilities?.enabled !== false;
     const executionPolicy = resolveExecutionPolicy({
       configOffline: config.offlineMode,
@@ -88,7 +88,7 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
       : undefined;
 
     console.log(chalk.gray(`Repository: ${repoInfo.name}\n`));
-    const scanResult = await scanEngine.runSecurityScan({
+    const scanResult = reviewScanSuppressions(await scanEngine.runSecurityScan({
       repoPath: repoInfo.path,
       files: locResult.fileBreakdown,
       fileSelection: options.files ? 'explicit' : 'discovered',
@@ -109,7 +109,7 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
         config.vulnerabilities?.enrichKnownExploited !== false,
       packageInventory: inventory,
       licenseReport,
-    });
+    }), reviewedPolicy);
 
     let ai: Record<string, unknown> = {
       status: 'skipped',
@@ -188,6 +188,7 @@ export function securityReview(
     summary: [
       `Security scan found ${findings.length} issue(s).`,
       ...stagedScopeLines(scanResult),
+      ...suppressionReportLines(scanResult.suppressions),
       ...Object.entries(counts).map(([severity, count]) => `${severity}: ${count}`),
       `Coverage: ${scanResult.status}`,
       `Policy: ${policy.outcome}`,
@@ -225,7 +226,7 @@ export function securityReview(
 function displaySecuritySummary(scanResult: ScanEngineResult, policy: ScanPolicyResult): void {
   const findings = scanResult.findings;
   console.log(chalk.white.bold('\n🔒 Security Summary'));
-  for (const line of stagedScopeLines(scanResult)) {
+  for (const line of [...stagedScopeLines(scanResult), ...suppressionReportLines(scanResult.suppressions)]) {
     console.log(`  ${line}`);
   }
   const counts = countSeverities(findings);

@@ -114,8 +114,7 @@ function buildIndex(
 ): FindingOccurrenceIndex {
   const ordinals = new Map<string, number>();
   const occurrences = new Map<string, Set<string>>();
-  const append = (key: string, fingerprint: string, ordinal?: number): void => {
-    const id = createHash('sha256').update(JSON.stringify([version, key, ordinal])).digest('hex');
+  const append = (id: string, fingerprint: string): void => {
     const fingerprints = occurrences.get(id) ?? new Set<string>();
     fingerprints.add(fingerprint);
     occurrences.set(id, fingerprints);
@@ -128,21 +127,41 @@ function buildIndex(
   for (const {file, ruleId, description, fingerprint, source} of inputs) {
     const logicalPath = renames?.get(file) ?? file;
     if (source?.kind === 'dependency') {
-      append(JSON.stringify(['dependency', ruleId, source.ecosystem, source.name, source.version]), fingerprint);
+      append(dependencyOccurrenceId(ruleId, source.ecosystem, source.name, source.version), fingerprint);
     } else if (source?.kind === 'secret') {
       for (const credential of source.credentials.values()) {
         const key = JSON.stringify(['secret', credential.ruleId, logicalPath, credential.digest]);
-        append(key, fingerprint, next(key));
+        append(occurrenceId(key, next(key)), fingerprint);
       }
     } else {
       const group = JSON.stringify(['finding', ruleId, logicalPath]);
-      append(JSON.stringify([group, description]), fingerprint, next(group));
+      append(occurrenceId(JSON.stringify([group, description]), next(group)), fingerprint);
     }
   }
   const entries = Object.freeze([...occurrences.keys()].sort().map(id => Object.freeze({
     id, fingerprints: Object.freeze([...(occurrences.get(id) ?? [])].sort()),
   })));
   return Object.freeze({version, engineVersion, rulesetDigest, complete, occurrences: entries});
+}
+
+function occurrenceId(key: string, ordinal?: number): string {
+  return createHash('sha256').update(JSON.stringify([OCCURRENCE_VERSION, key, ordinal])).digest('hex');
+}
+
+export function dependencyOccurrenceId(ruleId: string, ecosystem: string, name: string, version: string): string {
+  return occurrenceId(JSON.stringify(['dependency', ruleId, ecosystem, name, version]));
+}
+
+export function entriesByFingerprint(index: FindingOccurrenceIndex): Map<string, Set<string>> {
+  const result = new Map<string, Set<string>>();
+  for (const {id, fingerprints} of index.occurrences) {
+    for (const fingerprint of fingerprints) {
+      const ids = result.get(fingerprint) ?? new Set<string>();
+      ids.add(id);
+      result.set(fingerprint, ids);
+    }
+  }
+  return result;
 }
 
 export function compareFindingOccurrences(

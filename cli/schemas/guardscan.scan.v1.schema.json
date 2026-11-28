@@ -92,6 +92,29 @@
         }
       }
     },
+    "suppressions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "status", "suppressed", "expired"],
+      "properties": {
+        "source": { "enum": ["working-tree", "ref"] },
+        "commit": { "type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$" },
+        "status": { "enum": ["complete", "invalid"] },
+        "suppressed": { "$ref": "#/definitions/count" },
+        "expired": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["entry", "expires"],
+            "properties": {
+              "entry": { "type": "integer", "minimum": 1 },
+              "expires": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" }
+            }
+          }
+        }
+      }
+    },
     "security": {
       "type": "object",
       "additionalProperties": false,
@@ -160,6 +183,19 @@
         "ruleId": { "type": "string", "minLength": 1 },
         "fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
         "baselineState": { "enum": ["new", "unchanged", "updated"] },
+        "occurrenceIds": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+        },
+        "suppression": {
+          "type": "object", "additionalProperties": false, "required": ["entries"],
+          "properties": {
+            "entries": {
+              "type": "array", "minItems": 1, "uniqueItems": true,
+              "items": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
         "scanners": {
           "type": "array",
           "minItems": 1,
@@ -213,6 +249,7 @@
         "durationMs": { "$ref": "#/definitions/count" },
         "skipReason": { "enum": ["not-applicable", "offline", "disabled"] },
         "skipped": { "type": "boolean" },
+        "metadata": { "type": "object" },
         "error": { "$ref": "#/definitions/scannerError" }
       }
     }

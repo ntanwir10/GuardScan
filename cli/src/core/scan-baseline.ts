@@ -1,9 +1,8 @@
-import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { GuardScanError } from '../utils/error-handler';
 import { publishJsonNoReplace } from '../utils/private-state';
-import { compareFindingOccurrences, findingOccurrences } from './finding-occurrence';
+import { compareFindingOccurrences, entriesByFingerprint, findingOccurrences } from './finding-occurrence';
 import type { FindingOccurrence, FindingOccurrenceIndex } from './finding-occurrence';
 import { isWithinRoot, readInventoryText } from './package-inventory';
 import { scanEngine, toSecretScanFinding } from './scan-engine';
@@ -11,11 +10,11 @@ import type { ScanEngineResult, ScanExecutionError } from './scan-engine';
 import { isGuardScanReport } from './scan-ignored-directories';
 import { MAX_SECRET_FILE_BYTES, SECRET_IGNORED_DIRECTORIES, SecretFinding, secretsDetector } from './secrets-detector';
 import { blobSizes, readGitBlobs } from './staged-secrets';
+import { GIT_OBJECT_ID, readLocalGit, resolveGitCommit } from './trusted-git';
 
 const BASELINE_FORMAT = 'guardscan.secrets-baseline.v1';
 const BASELINE_MAX_BYTES = 16 * 1024 * 1024;
 const HEX_HASH = /^[a-f0-9]{64}$/;
-const GIT_OID = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
 
 export type BaselineFindingState = 'new' | 'unchanged' | 'updated';
 
@@ -101,11 +100,7 @@ function trustedFile(file: string, root: string): string {
 
 function git(root: string, args: string[], input?: string, maxBuffer = 32 * 1024 * 1024): Buffer {
   try {
-    return execFileSync('git', args, {
-      cwd: root, input, maxBuffer, timeout: 30_000,
-      env: {...process.env, GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: ''},
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    return readLocalGit(root, args, input, maxBuffer);
   } catch {
     throw baselineError('Git could not read a required ref or object. Fetch the trusted base and its objects before scanning.');
   }
@@ -121,16 +116,10 @@ function gitFields(root: string, args: string[]): string[] {
   return fields;
 }
 
-function resolveCommit(root: string, ref: string): string {
-  const commit = git(root, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]).toString('ascii').trim();
-  if (!GIT_OID.test(commit)) {throw baselineError('Git could not resolve a commit for the comparison.');}
-  return commit;
-}
-
 function gitSecrets(root: string, commit: string): SecretFinding[] {
   const entries = gitFields(root, ['ls-tree', '--full-tree', '-r', '-z', commit]).map(entry => {
     const match = /^([0-7]{6}) (blob|commit) ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
-    if (!match || !GIT_OID.test(match[3])) {throw baselineError('Git returned an invalid tree entry.');}
+    if (!match || !GIT_OBJECT_ID.test(match[3])) {throw baselineError('Git returned an invalid tree entry.');}
     const [, mode, , oid, file] = match;
     if (path.sep === '\\' && file.includes('\\')) {throw baselineError('A Git path cannot be represented on this platform.');}
     return {mode, oid, file, path: path.join(root, file), size: 0};
@@ -224,18 +213,6 @@ function readBaseline(file: string): FindingOccurrenceIndex {
   return index as FindingOccurrenceIndex;
 }
 
-function entriesByFingerprint(index: FindingOccurrenceIndex): Map<string, Set<string>> {
-  const result = new Map<string, Set<string>>();
-  for (const {id, fingerprints} of index.occurrences) {
-    for (const fingerprint of fingerprints) {
-      const ids = result.get(fingerprint) ?? new Set<string>();
-      ids.add(id);
-      result.set(fingerprint, ids);
-    }
-  }
-  return result;
-}
-
 export async function runScanBaseline(
   options: BaselineOptions, repoPath: string, security: ScanEngineResult
 ): Promise<ScanBaseline | undefined> {
@@ -254,8 +231,8 @@ export async function runScanBaseline(
       if (git(root, ['rev-parse', '--is-shallow-repository']).toString('ascii').trim() !== 'false') {
         throw baselineError('The Git checkout is shallow. Fetch full history before using --baseline-ref.');
       }
-      const baseCommit = summary.baseCommit = resolveCommit(root, options.baselineRef!);
-      const headCommit = summary.headCommit = resolveCommit(root, 'HEAD');
+      const baseCommit = summary.baseCommit = resolveGitCommit(root, options.baselineRef!, git);
+      const headCommit = summary.headCommit = resolveGitCommit(root, 'HEAD', git);
       const base = await snapshot(root, gitSecrets(root, baseCommit), scope);
       prior = findingOccurrences(base, exactRenames(root, baseCommit, headCommit));
       head = baseCommit === headCommit ? prior : findingOccurrences(await snapshot(root, gitSecrets(root, headCommit), scope));
