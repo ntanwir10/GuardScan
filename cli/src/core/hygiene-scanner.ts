@@ -159,8 +159,9 @@ function runTextRules(rules: readonly TextRule[], file: string, text: string, st
 // A single `|` pipe into a shell; `||` is a conditional fallback, not a pipe.
 const SHELL_PIPE = /(?<![|>])\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
 // The download's own output feeds the shell: the pipe is in the same command segment as curl/wget (bounded, linear).
-const DOWNLOAD_PIPE = /\b(?:curl|wget)\b[^|;&\r\n]{0,400}(?<!>)\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
-const DECODE_PIPE = /^[^|;&\r\n]{0,120}(?<!>)\|(?!\|)[ \t]{0,4}(?:sudo[ \t]{1,3})?(?:ba|z|da)?sh\b/;
+// An `&` counts only after `>` (a `2>&1` redirect); `&&`, `;` and a bare `&` still end the command.
+const DOWNLOAD_PIPE = /\b(?:curl|wget)\b(?:[^|;&\r\n]|(?<=>)&){0,400}(?<!>)\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
+const DECODE_PIPE = /^(?:[^|;&\r\n]|(?<=>)&){0,120}(?<!>)\|(?!\|)[ \t]{0,4}(?:sudo[ \t]{1,3})?(?:ba|z|da)?sh\b/;
 
 function hasBufferEncoding(suffix: string): boolean {
   const brackets: string[] = [];
