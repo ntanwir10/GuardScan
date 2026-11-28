@@ -10,7 +10,7 @@ import { complianceChecker } from './compliance-checker';
 import { analyzeDependencyInsights, DependencyInsightsReport } from './dependency-insights';
 import { dependencyScanner } from './dependency-scanner';
 import { dockerfileScanner } from './dockerfile-scanner';
-import { hygieneScanner } from './hygiene-scanner';
+import { HYGIENE_RULE_SET_VERSION, hygieneScanner } from './hygiene-scanner';
 import { iacScanner } from './iac-scanner';
 import { licenseScanner, LicenseReport } from './license-scanner';
 import { owaspScanner } from './owasp-scanner';
@@ -542,7 +542,12 @@ export class ScanEngine {
             reportOutputPath,
             inventory: options.packageInventory,
           });
-          return coverageAwareOutput(findings, skippedInputs, 'HYGIENE_SCAN_PARTIAL', 'Hygiene');
+          const coverage = coverageAwareOutput(findings, skippedInputs, 'HYGIENE_SCAN_PARTIAL', 'Hygiene');
+          return {
+            findings,
+            ruleSetVersion: HYGIENE_RULE_SET_VERSION,
+            error: Array.isArray(coverage) ? undefined : coverage.error,
+          };
         },
       },
     ];
