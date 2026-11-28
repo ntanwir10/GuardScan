@@ -18,7 +18,7 @@ import { collectPackageInventory, PackageInventory } from './package-inventory';
 import { normalizeRelativePathForPlatform } from './loc-counter';
 import { isGuardScanReport } from './scan-ignored-directories';
 import { copyOccurrenceSource, recordFindingOccurrences, setDependencyOccurrenceSource, setSecretOccurrenceSource } from './finding-occurrence';
-import { SecretFinding, secretDigestsFor, secretsDetector } from './secrets-detector';
+import { AWS_ACCESS_KEY_PATTERN, SecretFinding, secretDigestsFor, secretsDetector } from './secrets-detector';
 import { resolveStagedWorkTree, scanStagedChanges, STAGED_SCOPE } from './staged-secrets';
 import { CustomRuleMode, RuleDiagnostic, RuleEngine } from './rule-engine';
 
@@ -1405,6 +1405,7 @@ function sanitizeErrorMessage(message: string, repoRoot: string): string {
     .replace(new RegExp(escapedHome, 'g'), '~')
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1')
     .replace(/\b(api[_-]?key|token|password|secret)\s*[=:]\s*[^\s,;]+/gi, '$1=<redacted>')
+    .replace(AWS_ACCESS_KEY_PATTERN, '<redacted>')
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

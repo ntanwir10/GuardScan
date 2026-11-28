@@ -7,6 +7,7 @@ import { SECURITY_CONSTANTS } from '../constants/security-constants';
 import { isGuardScanReport, isPythonVirtualEnvironment } from './scan-ignored-directories';
 
 export const MAX_SECRET_FILE_BYTES = 2 * 1024 * 1024;
+export const AWS_ACCESS_KEY_PATTERN = /AKIA[0-9A-Z]{16}/g;
 const MAX_SECRET_LINE_FRAGMENT_CHARS = 256 * 1024;
 const SECRET_LINE_OVERLAP_CHARS = 1024;
 const SECRET_IGNORED_DIRECTORIES = new Set([
@@ -247,7 +248,7 @@ export class SecretsDetector {
     const patterns = [
       // AWS Access Key
       {
-        pattern: /AKIA[0-9A-Z]{16}/g,
+        pattern: AWS_ACCESS_KEY_PATTERN,
         type: 'AWS Access Key',
         severity: 'critical' as const,
         recommendation: 'Rotate AWS credentials immediately and use AWS Secrets Manager',
