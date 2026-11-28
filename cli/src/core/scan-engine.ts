@@ -198,6 +198,7 @@ export interface ScanSerializationContext {
   executionStatus?: ScanExecutionStatus;
   executionErrors?: ScanExecutionError[];
   executionMode?: 'static-analysis' | 'project-code-executed';
+  baseline?: import('./scan-baseline').ScanBaseline;
 }
 
 export interface GuardScanResultEnvelope {
@@ -216,6 +217,7 @@ export interface GuardScanResultEnvelope {
     repository: string;
   };
   summary: Record<ScanSeverity, number> & { total: number };
+  baseline?: import('./scan-baseline').BaselineSummary;
   security: {
     status: ScanExecutionStatus;
     findings: ScanFinding[];
@@ -784,7 +786,7 @@ function stagedTask(repoPath: string): ScannerTask {
   };
 }
 
-function toSecretScanFinding(secret: SecretFinding, repoPath: string): ScanFinding {
+export function toSecretScanFinding(secret: SecretFinding, repoPath: string): ScanFinding {
   const normalizedFile = normalizeArtifactPath(secret.file, repoPath) || '<unknown>';
   const secretDigest = createHash('sha256').update(secret.secret).digest('hex');
   const fingerprint = createHash('sha256').update([
@@ -905,10 +907,13 @@ export function createScanEnvelope(
       repository: result.repository || '.',
     },
     summary: summarizeFindings(result.findings),
+    ...(context.baseline ? {baseline: context.baseline.summary} : {}),
     security: {
       status: result.status,
-      findings: result.findings,
-      scanners: result.scannerResults,
+      findings: annotateBaselineFindings(result.findings, context.baseline),
+      scanners: context.baseline?.states ? result.scannerResults.map(scanner => ({
+        ...scanner, findings: annotateBaselineFindings(scanner.findings, context.baseline),
+      })) : result.scannerResults,
       knownExploitedEnrichment: collectKnownExploitedEnrichment(result),
       snapshotPersistenceError: collectSnapshotPersistenceError(result),
     },
@@ -923,6 +928,16 @@ export function createScanEnvelope(
     },
     errors: mergeExecutionErrors(result.errors, context.executionErrors || []),
   };
+}
+
+export function annotateBaselineFindings(
+  findings: ScanFinding[], baseline: ScanSerializationContext['baseline']
+): ScanFinding[] {
+  const states = baseline?.states;
+  return states ? findings.map(finding => {
+    const baselineState = states.get(finding.fingerprint);
+    return baselineState ? {...finding, baselineState} : finding;
+  }) : findings;
 }
 
 function mergeExecutionErrors(
@@ -1069,6 +1084,8 @@ function toSarif(
   }
   const overallStatus = context.executionStatus || result.status;
   const customRules = result.scannerResults.find(scanner => scanner.scanner === 'custom-rules');
+  const baseline = context.baseline;
+  const absentRule = 'guardscan.baseline.absent';
 
   return {
     version: '2.1.0',
@@ -1080,13 +1097,17 @@ function toSarif(
             name: 'GuardScan',
             semanticVersion: PACKAGE_VERSION,
             informationUri: 'https://github.com/ntanwir10/GuardScan',
-            rules: buildSarifRules(result.findings),
+            rules: [
+              ...buildSarifRules(result.findings),
+              ...(baseline?.absent?.length ? [{id: absentRule, shortDescription: {text: 'Absent secret occurrence'}}] : []),
+            ],
           },
         },
         invocations: [
           {
             executionSuccessful: overallStatus === 'complete',
             properties: {
+              ...(baseline ? {baseline: baseline.summary} : {}),
               ...(customRules ? {customRules: {
                 status: customRules.status, required: customRules.required, findingCount: customRules.findingCount,
               }} : {}),
@@ -1103,13 +1124,14 @@ function toSarif(
               : undefined,
           },
         ],
-        results: result.findings.map(finding => {
+        results: [...result.findings.map(finding => {
           const location = sarifLocationFor(finding, repoRoot);
           return {
             ruleId: finding.ruleId || ruleIdFor(finding),
             level: sarifLevelFor(finding.severity),
             message: { text: finding.description },
             locations: location ? [location] : undefined,
+            baselineState: baseline?.states?.get(finding.fingerprint),
             partialFingerprints: {
               'guardscanFinding/v1': finding.fingerprint || fingerprintFor(finding, repoRoot),
             },
@@ -1120,7 +1142,14 @@ function toSarif(
               ...finding.metadata,
             },
           };
-        }),
+        }), ...(baseline?.absent ?? []).map(id => ({
+          ruleId: absentRule,
+          kind: 'informational',
+          level: 'none',
+          baselineState: 'absent',
+          message: {text: 'A previously observed secret occurrence is absent from this comparison scope.'},
+          partialFingerprints: {'guardscanOccurrence/v2': id},
+        }))],
       },
     ],
   };

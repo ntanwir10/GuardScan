@@ -177,6 +177,9 @@ async function main(): Promise<void> {
     .option("--format <format>", "Report format (markdown, json, sarif)")
     .option("-o, --output <path>", "Output file path")
     .option("--fail-on <severity>", "Fail when findings meet severity (critical, high, medium, low, info)")
+    .option("--baseline-ref <ref>", "Compare committed secrets at a trusted Git ref and HEAD")
+    .option("--baseline-file <path>", "Compare working-tree secrets with a trusted saved baseline outside the checkout")
+    .option("--write-baseline <path>", "Capture a redacted working-tree secrets baseline outside the checkout")
     .option("--max-findings <number>", "Fail when finding count exceeds this number")
     .option("--no-dependency-insights", "Skip dependency hygiene and install-script checks")
     .action(scanCommand);

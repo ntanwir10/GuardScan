@@ -78,6 +78,27 @@ path mappings for the base scan. A copied file keeps its own path and produces
 new source occurrences. These identities are available to comparison and
 suppression code through `findingOccurrences` from the scan engine result.
 
+## Secrets baseline comparison
+
+From a Git checkout root, pass a trusted base commit selected by your CI workflow. Fetch full history and the objects for both commits before running the scan.
+
+```bash
+guardscan scan --offline --ci --baseline-ref "$TRUSTED_BASE_SHA" --format sarif
+```
+
+Ref mode reads the Git objects for the base and checked-out `HEAD`. Standard GuardScan secret-scan exclusions apply. Binary files and symlinks are excluded. Submodules, Git LFS pointers, blobs over 2 MiB, and unreadable objects make the comparison incomplete. Git-proven exact renames retain identity. Copies and replacements produce new occurrences.
+
+To save a working-tree baseline, choose a new file in an existing directory outside the project and its checkout. A protected job can restore the artifact into that directory for subsequent comparisons. Both capture and comparison also work without Git.
+
+```bash
+guardscan scan --offline --write-baseline "$TRUSTED_STATE/secrets-baseline.json"
+guardscan scan --offline --baseline-file "$TRUSTED_STATE/secrets-baseline.json" --format json
+```
+
+The baseline file includes opaque occurrence IDs, report fingerprints, and compatibility information. It contains no source paths, snippets, or credential values. Capture and compare with the same GuardScan version. Select the trusted ref or restore the trusted file through CI configuration controlled outside the pull request. Use a separate path for the scan report.
+
+The full scan still includes working-tree and Git-history findings. Only secrets in the comparison scope receive labels. JSON's optional `baseline` section counts occurrences and `baselineState` marks matching findings as `new`, `unchanged`, or `updated`. `updated` means the occurrence matches but its report fingerprint changed, for example after a line move. SARIF includes `absent` results for removed occurrences. Markdown shows the counts and labels. Existing CI policies still apply to the full scan. Incomplete comparison exits `2` even with `--allow-partial`.
+
 ## GitHub Actions
 
 ```yaml

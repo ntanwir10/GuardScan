@@ -171,6 +171,9 @@ Options:
   -o, --output <path>        Output file path
   --fail-on <severity>       Fail when findings meet severity (critical, high,
                              medium, low, info)
+  --baseline-ref <ref>       Compare committed secrets at a trusted Git ref and HEAD
+  --baseline-file <path>     Compare working-tree secrets with a trusted saved baseline
+  --write-baseline <path>    Capture a redacted working-tree secrets baseline
   --max-findings <number>    Fail when finding count exceeds this number
   --no-dependency-insights   Skip dependency hygiene and install-script checks
   -h, --help                 display help for command
@@ -184,6 +187,8 @@ Options:
 The scanner is `required: false`, so its own errors never fail a scan. Its findings still count toward `--fail-on` and `--max-findings`: `--fail-on low` fails on a missing dependency or an install script, and `--fail-on info` also fails on an unused dependency or an uncertain result. With the default policy or `--fail-on medium` or higher, these heuristic findings never fail the severity threshold; `--max-findings` still counts them on its own. Use `--no-dependency-insights` to turn the scanner off.
 
 JSON reports always include `sbom.services`, the services and SDKs found in direct dependencies. They include `sbom.dependencyInsights`, the scanner's coverage, only when dependency insights ran; it is omitted with `--no-dependency-insights`. Markdown reports show both in the summary. See [Dependency insights](VULNERABILITY_SCANNING.md#dependency-insights).
+
+Choose one baseline option per scan. Use static analysis and keep baseline files outside the checkout. An incomplete baseline operation exits `2`, including with `--allow-partial`. Comparison labels are report-only and the usual policy evaluates every head finding. [Secrets baseline comparison](OFFLINE_AND_CI.md#secrets-baseline-comparison)
 
 ### `guardscan security`
 

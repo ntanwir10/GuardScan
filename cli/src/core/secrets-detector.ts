@@ -10,7 +10,7 @@ export const MAX_SECRET_FILE_BYTES = 2 * 1024 * 1024;
 export const AWS_ACCESS_KEY_PATTERN = /AKIA[0-9A-Z]{16}/g;
 const MAX_SECRET_LINE_FRAGMENT_CHARS = 256 * 1024;
 const SECRET_LINE_OVERLAP_CHARS = 1024;
-const SECRET_IGNORED_DIRECTORIES = new Set([
+export const SECRET_IGNORED_DIRECTORIES: ReadonlySet<string> = new Set([
   '.git', '.guardscan', 'node_modules', 'vendor', 'dist', 'build', 'coverage', 'target',
 ]);
 

@@ -69,6 +69,29 @@
         "total": { "$ref": "#/definitions/count" }
       }
     },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "scope", "status"],
+      "properties": {
+        "mode": { "enum": ["ref", "file", "capture"] },
+        "scope": { "enum": ["committed-secrets", "working-tree-secrets"] },
+        "status": { "enum": ["complete", "incomplete"] },
+        "baseCommit": { "type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$" },
+        "headCommit": { "type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$" },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["new", "unchanged", "updated", "absent"],
+          "properties": {
+            "new": { "$ref": "#/definitions/count" },
+            "unchanged": { "$ref": "#/definitions/count" },
+            "updated": { "$ref": "#/definitions/count" },
+            "absent": { "$ref": "#/definitions/count" }
+          }
+        }
+      }
+    },
     "security": {
       "type": "object",
       "additionalProperties": false,
@@ -136,6 +159,7 @@
         "suggestion": { "type": "string" },
         "ruleId": { "type": "string", "minLength": 1 },
         "fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "baselineState": { "enum": ["new", "unchanged", "updated"] },
         "scanners": {
           "type": "array",
           "minItems": 1,

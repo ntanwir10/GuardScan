@@ -20,6 +20,7 @@ export interface Finding {
   line?: number;
   description: string;
   suggestion?: string;
+  baselineState?: import('../core/scan-baseline').BaselineFindingState;
 }
 
 export interface ReviewMetadata {
@@ -113,10 +114,13 @@ export class Reporter {
           markdown += `#### ${finding.category}\n\n`;
           markdown += `**File:** \`${finding.file}\``;
           if (finding.line) {
-            markdown += ` (Line ${finding.line})`;
+          markdown += ` (Line ${finding.line})`;
           }
           markdown += '\n\n';
           markdown += `${finding.description}\n\n`;
+          if (finding.baselineState) {
+            markdown += `**Baseline:** ${finding.baselineState}\n\n`;
+          }
           if (finding.suggestion) {
             markdown += `**Suggestion:** ${finding.suggestion}\n\n`;
           }
