@@ -10,7 +10,7 @@ import type { ScanEngineResult, ScanExecutionError } from './scan-engine';
 import { isGuardScanReport } from './scan-ignored-directories';
 import { MAX_SECRET_FILE_BYTES, SECRET_IGNORED_DIRECTORIES, SecretFinding, secretsDetector } from './secrets-detector';
 import { blobSizes, readGitBlobs } from './staged-secrets';
-import { GIT_OBJECT_ID, readLocalGit, resolveGitCommit } from './trusted-git';
+import { GIT_OBJECT_ID, isGitCheckoutRoot, readLocalGit, resolveGitCommit } from './trusted-git';
 
 const BASELINE_FORMAT = 'guardscan.secrets-baseline.v1';
 const BASELINE_MAX_BYTES = 16 * 1024 * 1024;
@@ -226,8 +226,7 @@ export async function runScanBaseline(
     let prior: FindingOccurrenceIndex | undefined;
     let head: FindingOccurrenceIndex;
     if (mode === 'ref') {
-      const top = git(root, ['rev-parse', '--show-toplevel']).toString('utf8').replace(/\r?\n$/, '');
-      if (fs.realpathSync(top) !== root) {throw baselineError('Run --baseline-ref from the Git checkout root.');}
+      if (!isGitCheckoutRoot(root, git)) {throw baselineError('Run --baseline-ref from the Git checkout root.');}
       if (git(root, ['rev-parse', '--is-shallow-repository']).toString('ascii').trim() !== 'false') {
         throw baselineError('The Git checkout is shallow. Fetch full history before using --baseline-ref.');
       }

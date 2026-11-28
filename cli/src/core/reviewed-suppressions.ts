@@ -4,7 +4,7 @@ import * as yaml from 'js-yaml';
 import { entriesByFingerprint, findingOccurrences } from './finding-occurrence';
 import { readInventoryText } from './package-inventory';
 import type { ScanEngineResult, ScanExecutionError } from './scan-engine';
-import { readLocalGit, resolveGitCommit } from './trusted-git';
+import { isGitCheckoutRoot, readLocalGit, resolveGitCommit } from './trusted-git';
 
 const POLICY_PATH = '.guardscan/suppressions.yml';
 const MAX_POLICY_BYTES = 256 * 1024;
@@ -162,8 +162,7 @@ export function loadReviewedSuppressions(
     const root = fs.realpathSync(repoPath);
     let content: string | undefined;
     if (ref !== undefined) {
-      const top = readLocalGit(root, ['rev-parse', '--show-toplevel']).toString('utf8').replace(/\r?\n$/, '');
-      if (fs.realpathSync(top) !== root) {throw new InvalidSuppression('Use --suppressions-ref at the Git checkout root.');}
+      if (!isGitCheckoutRoot(root)) {throw new InvalidSuppression('Use --suppressions-ref at the Git checkout root.');}
       policy.commit = resolveGitCommit(root, ref);
       content = readCommittedPolicy(root, policy.commit);
     } else {
