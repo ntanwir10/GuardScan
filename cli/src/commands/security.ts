@@ -9,6 +9,7 @@ import { licenseScanner } from '../core/license-scanner';
 import { locCounter } from '../core/loc-counter';
 import { collectPackageInventory } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
+import { resolveCustomRuleMode } from '../core/rule-engine';
 import {
   evaluateScanPolicy,
   ScanOutputFormat,
@@ -50,6 +51,8 @@ interface SecurityOptions {
   output?: string;
   failOn?: 'critical' | 'high' | 'medium' | 'low' | 'info';
   maxFindings?: string;
+  rules?: boolean;
+  requireRules?: boolean;
 }
 
 export async function securityCommand(options: SecurityOptions): Promise<void> {
@@ -91,6 +94,7 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
       fileSelection: options.files ? 'explicit' : 'discovered',
       skippedFiles: locResult.skippedFiles,
       staged: options.staged === true,
+      customRules: options.staged ? undefined : resolveCustomRuleMode(options, config.customRules),
       offline,
       includeLicenses: options.licenses === true,
       includeVulnerabilities,
@@ -259,6 +263,8 @@ function assertStagedOptions(options: SecurityOptions): void {
     ['--cve', options.cve === true],
     ['--ai-fix', options.aiFix === true],
     ['--interactive', options.interactive === true],
+    ['--rules', options.rules === true],
+    ['--require-rules', options.requireRules === true],
   ] as const).filter(([, used]) => used).map(([flag]) => flag);
   if (conflicts.length > 0) {
     throw new GuardScanError(

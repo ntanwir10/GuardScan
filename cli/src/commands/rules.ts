@@ -35,32 +35,20 @@ export async function rulesCommand(options: RulesOptions): Promise<void> {
     perfTracker.end('detect-repository');
     logger.debug('Repository detected', { name: repoInfo.name });
 
+    const loadErrors = options.customRules !== undefined
+      ? ruleEngine.loadCustomRules(options.customRules)
+      : ruleEngine.loadRepositoryRules(repoPath);
+    for (const issue of loadErrors) {console.error(issue.code + ': ' + issue.message);}
+    if (loadErrors.length) {process.exitCode = 2;}
+
     // List rules
     if (options.list) {
-      // Load custom rules first
-      if (options.customRules) {
-        const spinner = ora('Loading custom rules...').start();
-        ruleEngine.loadCustomRules(options.customRules);
-        spinner.succeed(`Custom rules loaded from ${options.customRules}`);
-      } else {
-        ruleEngine.loadCustomRules();
-      }
-
       displayRules();
       return;
     }
 
     // Export rule
     if (options.export) {
-      // Load custom rules first
-      if (options.customRules) {
-        const spinner = ora('Loading custom rules...').start();
-        ruleEngine.loadCustomRules(options.customRules);
-        spinner.succeed(`Custom rules loaded from ${options.customRules}`);
-      } else {
-        ruleEngine.loadCustomRules();
-      }
-
       const [ruleId, outputPath] = options.export.split(':');
       exportRule(ruleId, outputPath);
       return;
@@ -79,12 +67,6 @@ export async function rulesCommand(options: RulesOptions): Promise<void> {
 
       // Step 1: Load custom rules
       progressBar.update(completedSteps, { status: 'Loading rules...' });
-
-      if (options.customRules) {
-        ruleEngine.loadCustomRules(options.customRules);
-      } else {
-        ruleEngine.loadCustomRules();
-      }
 
       completedSteps++;
       progressBar.update(completedSteps, { status: 'Rules loaded' });
@@ -108,6 +90,12 @@ export async function rulesCommand(options: RulesOptions): Promise<void> {
       progressBar.update(completedSteps, { status: 'Running custom rules...' });
 
       const result = await ruleEngine.runRules(files, ruleIds);
+      for (const issue of result.errors ?? []) {console.error(issue.code + ': ' + issue.message);}
+      const errors = [...loadErrors, ...(result.errors ?? [])];
+      if (errors.length) {
+        result.errors = errors;
+        process.exitCode = 2;
+      }
 
       completedSteps++;
       progressBar.update(completedSteps, { status: `Found ${result.totalViolations} violations` });
@@ -116,7 +104,7 @@ export async function rulesCommand(options: RulesOptions): Promise<void> {
       displayResults(result);
 
       // Step 4 (optional): Apply autofixes if requested
-      if (options.fix && result.violations.some(v => v.autofix?.available)) {
+      if (options.fix && !errors.length && result.violations.some(v => v.autofix?.available)) {
         progressBar.update(completedSteps, { status: 'Applying auto-fixes...' });
 
         console.log(chalk.yellow('\n🔧 Applying auto-fixes...\n'));
@@ -150,6 +138,7 @@ export async function rulesCommand(options: RulesOptions): Promise<void> {
 
       console.log(chalk.gray(`  Results saved: ${resultsPath}\n`));
 
+      if (errors.length) {return;}
       // Exit with error if violations found
       if (result.totalViolations > 0 && (result.severitySummary.critical > 0 || result.severitySummary.high > 0)) {
         console.log(chalk.red('  ✗ Critical or high severity violations found\n'));

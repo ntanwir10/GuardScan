@@ -145,6 +145,9 @@ Options:
   --skip-perf                Skip performance testing
   --skip-mutation            Skip mutation testing
   --skip-ai                  Skip AI code review
+  --rules                    Scan repository rules from .guardscan/rules
+  --no-rules                 Disable configured custom rules
+  --require-rules            Run custom rules and fail on incomplete rule coverage
   --run-project-code         Run repository tests and linters (disabled by
                              default)
   --isolate-project-network  Run project code in an OS network sandbox (fails
@@ -193,6 +196,9 @@ Options:
   -f, --files <patterns...>  Specific files or patterns to scan
   --staged                   Scan only content staged for the next commit, for
                              secrets, lint, and code patterns
+  --rules                    Scan repository rules from .guardscan/rules
+  --no-rules                 Disable configured custom rules
+  --require-rules            Run custom rules and fail on incomplete rule coverage
   --licenses                 Include license compliance scanning
   --cve                      Include exact-version dependency vulnerability
                              scanning
@@ -419,6 +425,21 @@ Options:
   -h, --help            display help for command
 ```
 
+Run `guardscan scan --rules` or `guardscan security --rules` to include YAML
+rules from `.guardscan/rules`. These commands scan custom rules without applying
+fixes. Findings from enabled rules count toward `--fail-on` and `--max-findings`.
+Use `customRules.enabled: true` in your GuardScan config to enable this by
+default and `--no-rules` to override it for one run. Staged scanning uses the
+Git index and does not accept the working-tree rule flags.
+
+An incomplete rule run is reported as partial coverage and exits 2 by default.
+`--allow-partial` allows optional rule failures. Use `--require-rules` or
+`customRules.required: true` to require rule coverage even with
+`--allow-partial`. Missing rule input, invalid definitions, timeouts and
+Semgrep errors are reported explicitly. Regex and Semgrep source inputs are
+limited to 2 MiB per file.
+
+Use `guardscan rules test <dir>` to check local 
 ### `guardscan config`
 
 ```text

@@ -12,6 +12,7 @@ import { linterIntegration } from '../core/linter-integration';
 import { locCounter } from '../core/loc-counter';
 import { collectPackageInventory, PackageInventory, PackageInventoryError } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
+import { resolveCustomRuleMode } from '../core/rule-engine';
 import { detectServices, ServiceDetection } from '../core/service-catalog';
 import {
   evaluateScanPolicy,
@@ -53,6 +54,8 @@ interface ScanOptions {
   failOn?: 'critical' | 'high' | 'medium' | 'low' | 'info';
   maxFindings?: string;
   dependencyInsights?: boolean;
+  rules?: boolean;
+  requireRules?: boolean;
 }
 
 type CheckStatus = 'succeeded' | 'failed' | 'skipped';
@@ -168,6 +171,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       licenseReport: licenseReportPromise,
       includeDependencyInsights,
       dependencyInsights: insightsPromise,
+      customRules: resolveCustomRuleMode(options, config.customRules),
     });
     const qualityPromise = runQualityAnalysis(repoInfo.path, options, executionPolicy);
     const sbomPromise = createSbomSection(licenseReportPromise, inventory, repoInfo.name, insightsPromise);
@@ -426,12 +430,9 @@ export function evaluateComprehensivePolicy(
     maxFindings: policy.maxFindings,
   });
   const coveragePolicy = evaluateScanPolicy(security, {
-    allowPartial: false,
+    allowPartial: policy.allowPartial,
   });
-  const securityOperationalReasons = coveragePolicy.operationalFailure ? coveragePolicy.reasons : [];
-  const operationalReasons = policy.allowPartial && security.status !== 'failed'
-    ? []
-    : [...securityOperationalReasons];
+  const operationalReasons = coveragePolicy.operationalFailure ? [...coveragePolicy.reasons] : [];
   const policyReasons = [...findingPolicy.reasons];
   const errors: ScanExecutionError[] = [...security.errors];
 
@@ -521,9 +522,11 @@ function comprehensiveReview(
 ): ReviewResult {
   const tests = checkDataArray(quality.checks.tests);
   const failedTests = tests.reduce((sum, result: any) => sum + finiteCount(result?.failed), 0);
+  const customRules = security.scannerResults.find(scanner => scanner.scanner === 'custom-rules');
   const summary = [
     `Security findings: ${security.findings.length}`,
     `Security coverage: ${security.status}`,
+    ...(customRules ? [`Custom rules: ${customRules.status}${customRules.error ? ` (${customRules.error.message})` : ''}`] : []),
     `Quality coverage: ${quality.status}`,
     `Failing tests: ${failedTests}`,
     `SBOM: ${sbom.status}`,

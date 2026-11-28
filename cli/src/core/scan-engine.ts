@@ -19,6 +19,7 @@ import { normalizeRelativePathForPlatform } from './loc-counter';
 import { isGuardScanReport } from './scan-ignored-directories';
 import { SecretFinding, secretsDetector } from './secrets-detector';
 import { resolveStagedWorkTree, scanStagedChanges, STAGED_SCOPE } from './staged-secrets';
+import { CustomRuleMode, RuleDiagnostic, RuleEngine } from './rule-engine';
 
 export type ScanSeverity = Finding['severity'];
 export type ScanOutputFormat = 'json' | 'sarif';
@@ -82,6 +83,19 @@ function coverageAwareOutput(
   };
 }
 
+function customRuleOutput(findings: Finding[], diagnostics: RuleDiagnostic[]): Finding[] | ScannerTaskOutput {
+  if (diagnostics.length === 0) {return findings;}
+  const codes = [...new Set(diagnostics.map(issue => issue.code))];
+  return {
+    findings,
+    error: {
+      code: codes.length === 1 ? codes[0] : 'CUSTOM_RULES_PARTIAL',
+      message: `Custom-rule coverage incomplete (${codes.join(', ')}).`,
+      retryable: codes.some(code => code === 'RULE_TIMEOUT' || code === 'SEMGREP_TIMEOUT' || code === 'RULE_INPUT_UNREADABLE'),
+    },
+  };
+}
+
 export interface ScanEngineOptions {
   repoPath?: string;
   files?: ScanFile[];
@@ -111,6 +125,7 @@ export interface ScanEngineOptions {
    * Undefined leaves the scanner out, so only callers that opt in change their scanner list.
    */
   includeDependencyInsights?: boolean;
+  customRules?: CustomRuleMode;
   /** Caller-owned (or in-flight) insights report shared with the SBOM section. */
   dependencyInsights?: DependencyInsightsReport | Promise<DependencyInsightsReport>;
   concurrency?: number;
@@ -515,6 +530,40 @@ export class ScanEngine {
       },
     ];
 
+    if (options.customRules) {
+      tasks.push({
+        scanner: 'custom-rules',
+        required: options.customRules === 'required',
+        run: async () => {
+          const engine = new RuleEngine(false);
+          const diagnostics = engine.loadRepositoryRules(repoPath, true);
+          if (engine.getRules().length === 0) {
+            if (diagnostics.length === 0) {diagnostics.push({code: 'RULE_INVALID', message: 'No custom rules were found.'});}
+            return customRuleOutput([], diagnostics);
+          }
+          let skipped = options.skippedFiles?.length ?? 0;
+          const inputs = options.fileSelection === 'explicit'
+            ? files.map(file => file.path)
+            : await secretsDetector.discoverFiles(repoPath, () => {skipped++;}, reportOutputPath);
+          if (skipped > 0) {
+            diagnostics.push({code: 'RULE_INPUT_UNREADABLE', message: 'At least one selected rule input was not readable.'});
+          }
+          const result = await engine.runRules(inputs, undefined, {includeAutofix: false});
+          diagnostics.push(...(result.errors ?? []));
+          const findings = result.violations.map(violation => ({
+            ruleId: violation.ruleId,
+            severity: violation.severity,
+            category: violation.category,
+            file: violation.file,
+            line: violation.line,
+            description: violation.message,
+            suggestion: violation.suggestion,
+          }));
+          return customRuleOutput(findings, diagnostics);
+        },
+      });
+    }
+
     if (options.includeDependencyInsights === false) {
       tasks.push({scanner: 'dependency-insights', required: false, skipReason: 'disabled', run: () => Promise.resolve([])});
     } else if (options.includeDependencyInsights) {
@@ -778,7 +827,11 @@ export function evaluateScanPolicy(
     }
   }
 
+  const failedRequiredRules = scanResult?.scannerResults.some(
+    scanner => scanner.scanner === 'custom-rules' && scanner.required && scanner.status === 'failed'
+  );
   if (scanResult && (
+    failedRequiredRules ||
     scanResult.status === 'failed' ||
     (scanResult.status !== 'complete' && !policy.allowPartial)
   )) {
@@ -998,6 +1051,7 @@ function toSarif(
     });
   }
   const overallStatus = context.executionStatus || result.status;
+  const customRules = result.scannerResults.find(scanner => scanner.scanner === 'custom-rules');
 
   return {
     version: '2.1.0',
@@ -1016,6 +1070,9 @@ function toSarif(
           {
             executionSuccessful: overallStatus === 'complete',
             properties: {
+              ...(customRules ? {customRules: {
+                status: customRules.status, required: customRules.required, findingCount: customRules.findingCount,
+              }} : {}),
               knownExploitedEnrichment: collectKnownExploitedEnrichment(result),
               snapshotPersistenceError: collectSnapshotPersistenceError(result),
               policy: policyResult ? {
@@ -1158,7 +1215,8 @@ function determineExecutionStatus(scannerResults: readonly ScannerRunResult[]): 
   const required = scannerResults.filter(scanner => scanner.required);
   const failed = required.filter(scanner => scanner.status === 'failed');
   if (failed.length === 0) {
-    return 'complete';
+    return scannerResults.some(scanner => scanner.scanner === 'custom-rules' && scanner.status === 'failed')
+      ? 'partial' : 'complete';
   }
   const succeeded = required.filter(scanner => scanner.status === 'succeeded');
   return succeeded.length === 0 ? 'failed' : 'partial';
