@@ -61,6 +61,7 @@ export class RepositoryManager {
         branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
           cwd: repoPath,
           encoding: 'utf-8',
+          stdio: ['ignore', 'pipe', 'pipe'],
         }).trim();
       } catch {
         // Unable to get branch
