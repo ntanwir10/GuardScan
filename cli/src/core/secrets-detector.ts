@@ -28,6 +28,13 @@ export interface SecretFinding {
   recommendation: string;
 }
 
+// Keep credential digests out of the public SecretFinding shape and all serializers.
+const secretDigests = new WeakMap<SecretFinding, Set<string>>();
+
+export function secretDigestsFor(finding: SecretFinding): readonly string[] {
+  return [...(secretDigests.get(finding) ?? [])];
+}
+
 export class SecretsDetector {
   /** Discover bounded working-tree inputs independently from language/LOC discovery. */
   async discoverFiles(
@@ -179,7 +186,7 @@ export class SecretsDetector {
   /** Stream readable oversized text while bounding memory for minified single-line inputs. */
   private async scanLargeFile(file: string): Promise<SecretFinding[]> {
     const findings: SecretFinding[] = [];
-    const seen = new Set<string>();
+    const seen = new Map<string, SecretFinding>();
     const decoder = new StringDecoder('utf8');
     const stream = fs.createReadStream(file, {highWaterMark: 64 * 1024});
     let pending = '';
@@ -187,8 +194,13 @@ export class SecretsDetector {
     const record = (fragment: string): void => {
       for (const finding of this.scanLine(file, fragment.replace(/\r$/, ''), lineNumber)) {
         const key = [finding.type, finding.line, finding.secret, finding.severity].join('\0');
-        if (seen.has(key)) {continue;}
-        seen.add(key);
+        const existing = seen.get(key);
+        if (existing) {
+          const digests = secretDigests.get(existing);
+          for (const digest of secretDigestsFor(finding)) {digests?.add(digest);}
+          continue;
+        }
+        seen.set(key, finding);
         findings.push(finding);
       }
     };
@@ -350,15 +362,14 @@ export class SecretsDetector {
     for (const pattern of patterns) {
       const matches = line.matchAll(pattern.pattern);
       for (const match of matches) {
-        findings.push({
+        findings.push(this.secretFinding({
           type: pattern.type,
           file,
           line: lineNum,
-          secret: this.maskSecret(match[0]),
           entropy: this.calculateEntropy(match[0]),
           severity: pattern.severity,
           recommendation: pattern.recommendation,
-        });
+        }, match[0], pattern.type === 'Generic API Key' ? match[2] : match[0]));
       }
     }
 
@@ -387,27 +398,25 @@ export class SecretsDetector {
           // Skip if it looks like a hash or known safe pattern
           if (this.isSafePattern(string)) {continue;}
 
-          findings.push({
+          findings.push(this.secretFinding({
             type: 'High Entropy String',
             file,
             line: lineNum,
-            secret: this.maskSecret(string),
             entropy,
             severity: 'high',
             recommendation: 'Review if this is a secret - high entropy detected',
-          });
+          }, string));
         } else if (entropy > SECURITY_CONSTANTS.MEDIUM_ENTROPY_THRESHOLD && string.length > 32) {
           if (this.isSafePattern(string)) {continue;}
 
-          findings.push({
+          findings.push(this.secretFinding({
             type: 'Medium Entropy String',
             file,
             line: lineNum,
-            secret: this.maskSecret(string),
             entropy,
             severity: 'medium',
             recommendation: 'Review if this is sensitive data',
-          });
+          }, string));
         }
       }
     }
@@ -472,6 +481,14 @@ export class SecretsDetector {
   private maskSecret(secret: string): string {
     if (secret.length <= 8) {return '***';}
     return secret.substring(0, SECURITY_CONSTANTS.SECRET_MASK_PREFIX_LENGTH) + '***' + secret.substring(secret.length - SECURITY_CONSTANTS.SECRET_MASK_SUFFIX_LENGTH);
+  }
+
+  private secretFinding(details: Omit<SecretFinding, 'secret'>, raw: string, value = raw): SecretFinding {
+    // Retain the existing enumerable property order for direct SecretFinding readers.
+    const {type, file, line, entropy, severity, recommendation} = details;
+    const finding = {type, file, line, secret: this.maskSecret(raw), entropy, severity, recommendation};
+    secretDigests.set(finding, new Set([crypto.createHash('sha256').update(value).digest('hex')]));
+    return finding;
   }
 }
 

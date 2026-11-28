@@ -2,6 +2,7 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { createHash } from 'node:crypto';
 import { Script } from 'node:vm';
 import * as yaml from 'js-yaml';
 import { isWithinRoot, readInventoryText } from './package-inventory';
@@ -148,6 +149,7 @@ interface RegexHit {
 
 export class RuleEngine {
   private rules: Map<string, Rule> = new Map();
+  private semgrepVersion?: string;
   private readonly RULES_DIR = '.guardscan/rules';
   private readonly BUILTIN_RULES_DIR = path.join(__dirname, '../../rules');
 
@@ -294,6 +296,7 @@ export class RuleEngine {
   async runRules(files: string[], ruleIds?: string[], options: {includeAutofix?: boolean} = {}): Promise<RuleResult> {
     const violations: RuleViolation[] = [];
     const errors: RuleDiagnostic[] = [];
+    this.semgrepVersion = undefined;
     const deadline = Date.now() + RUN_TIMEOUT_MS;
     if (ruleIds?.some(id => !this.rules.has(id))) {
       errors.push({code: 'RULE_INVALID', message: 'At least one requested rule ID is not loaded.'});
@@ -446,6 +449,7 @@ export class RuleEngine {
       if (!Array.isArray(results?.results) || (results.errors !== undefined && !Array.isArray(results.errors))) {
         throw new Error('invalid Semgrep output');
       }
+      if (typeof results.version === 'string') {this.semgrepVersion = results.version;}
       if (results.errors?.length) {this.addError(errors, 'SEMGREP_FAILED', 'Semgrep reported incomplete coverage.');}
       const rulesById = new Map(rules.map(rule => [rule.id, rule]));
       for (const result of results.results) {
@@ -620,6 +624,19 @@ export class RuleEngine {
    */
   getRules(): Rule[] {
     return Array.from(this.rules.values());
+  }
+
+  /** Hash effective matcher and finding fields in a stable order. */
+  ruleSetVersion(): string {
+    const rules = this.getRules().sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    return createHash('sha256').update(JSON.stringify([
+      this.semgrepVersion,
+      rules.map(rule => [
+        rule.id, rule.name, rule.description, rule.severity, rule.category, rule.languages,
+        rule.patterns?.map(pattern => [pattern.type, pattern.pattern, pattern.message, pattern.exclude]),
+        rule.semgrep && [rule.semgrep.pattern, rule.semgrep.patterns, rule.semgrep.patternEither, rule.semgrep.patternNot],
+      ]),
+    ])).digest('hex');
   }
 
   /**

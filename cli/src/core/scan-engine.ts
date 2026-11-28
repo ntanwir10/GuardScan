@@ -17,7 +17,8 @@ import { owaspScanner } from './owasp-scanner';
 import { collectPackageInventory, PackageInventory } from './package-inventory';
 import { normalizeRelativePathForPlatform } from './loc-counter';
 import { isGuardScanReport } from './scan-ignored-directories';
-import { SecretFinding, secretsDetector } from './secrets-detector';
+import { copyOccurrenceSource, recordFindingOccurrences, setDependencyOccurrenceSource, setSecretOccurrenceSource } from './finding-occurrence';
+import { SecretFinding, secretDigestsFor, secretsDetector } from './secrets-detector';
 import { resolveStagedWorkTree, scanStagedChanges, STAGED_SCOPE } from './staged-secrets';
 import { CustomRuleMode, RuleDiagnostic, RuleEngine } from './rule-engine';
 
@@ -64,6 +65,8 @@ export interface ScannerTaskOutput {
   error?: ScannerError;
   /** Scanner evidence that must survive even when the finding set is empty. */
   metadata?: Record<string, unknown>;
+  /** Private compatibility version for repository-provided rules. */
+  ruleSetVersion?: string;
 }
 
 function coverageAwareOutput(
@@ -83,8 +86,8 @@ function coverageAwareOutput(
   };
 }
 
-function customRuleOutput(findings: Finding[], diagnostics: RuleDiagnostic[]): Finding[] | ScannerTaskOutput {
-  if (diagnostics.length === 0) {return findings;}
+function customRuleOutput(findings: Finding[], diagnostics: RuleDiagnostic[], ruleSetVersion?: string): ScannerTaskOutput {
+  if (diagnostics.length === 0) {return {findings, ruleSetVersion};}
   const codes = [...new Set(diagnostics.map(issue => issue.code))];
   return {
     findings,
@@ -269,11 +272,12 @@ export class ScanEngine {
         ? [stagedTask(repoPath)]
         : this.createBuiltInTasks({...options, fileSelection}, repoPath, files, offline);
 
-    const scannerResults = await runBounded(
+    const executions = await runBounded(
       tasks,
       concurrency,
       task => this.runScanner(task, repoPath, options.onProgress)
     );
+    const scannerResults = executions.map(execution => execution.result);
     const findings = mergeAndSortFindings(
       scannerResults.flatMap(scanner => scanner.findings)
     );
@@ -283,7 +287,7 @@ export class ScanEngine {
     const status = determineExecutionStatus(scannerResults);
     const completedAtMs = Date.now();
 
-    return {
+    const result: ScanEngineResult = {
       runId: randomUUID(),
       startedAt,
       completedAt: new Date(completedAtMs).toISOString(),
@@ -295,6 +299,13 @@ export class ScanEngine {
       offline,
       repository: '.',
     };
+    const rulesetDigest = createHash('sha256').update(JSON.stringify([
+      offline, options.staged === true, fileSelection, options.includeGitHistory !== false, options.vulnerabilityScope ?? 'all',
+      executions.filter(({result: scanner}) => scanner.status !== 'skipped').map(({result: scanner, ruleSetVersion}) =>
+        JSON.stringify([scanner.scanner, ruleSetVersion])).sort(),
+    ])).digest('hex');
+    recordFindingOccurrences(result, PACKAGE_VERSION, rulesetDigest);
+    return result;
   }
 
   private createBuiltInTasks(
@@ -361,7 +372,7 @@ export class ScanEngine {
           const dependencyFindings: ScanFinding[] = [];
           for (const result of results) {
             for (const vuln of result.vulnerabilities) {
-              dependencyFindings.push({
+              const finding: ScanFinding = {
                 severity: normalizeSeverity(vuln.severity),
                 category: `Dependency Vulnerability (${result.ecosystem})`,
                 file: vuln.lockfilePath || dependencyManifestFor(result.ecosystem),
@@ -383,7 +394,9 @@ export class ScanEngine {
                   scope: vuln.scope,
                   direct: vuln.direct,
                 },
-              });
+              };
+              setDependencyOccurrenceSource(finding, vuln.osvEcosystem || vuln.ecosystem, vuln.package, vuln.version);
+              dependencyFindings.push(finding);
             }
           }
           const partialResults = results.filter(result => result.status === 'partial');
@@ -559,7 +572,7 @@ export class ScanEngine {
             description: violation.message,
             suggestion: violation.suggestion,
           }));
-          return customRuleOutput(findings, diagnostics);
+          return customRuleOutput(findings, diagnostics, engine.ruleSetVersion());
         },
       });
     }
@@ -648,10 +661,11 @@ export class ScanEngine {
     task: ScannerTask,
     repoRoot: string,
     onProgress?: (scanner: ScannerRunResult) => void
-  ): Promise<ScannerRunResult> {
+  ): Promise<{result: ScannerRunResult; ruleSetVersion?: string}> {
     const scannerStartedAt = Date.now();
     const required = task.required !== false;
     let result: ScannerRunResult;
+    let ruleSetVersion: string | undefined;
 
     if (task.skipReason) {
       result = {
@@ -673,6 +687,7 @@ export class ScanEngine {
         const findings = normalizeAndDedupeFindings(rawFindings, task.scanner, repoRoot);
         const partialError = Array.isArray(output) ? undefined : output.error;
         const metadata = Array.isArray(output) ? undefined : output.metadata;
+        ruleSetVersion = Array.isArray(output) ? undefined : output.ruleSetVersion;
         result = {
           scanner: task.scanner,
           required,
@@ -705,7 +720,7 @@ export class ScanEngine {
     } catch {
       // UI progress callbacks are advisory and must not alter scan integrity.
     }
-    return result;
+    return {result, ruleSetVersion};
   }
 
   private async loadFiles(repoRoot: string): Promise<ScanFile[]> {
@@ -778,7 +793,7 @@ function toSecretScanFinding(secret: SecretFinding, repoPath: string): ScanFindi
     String(secret.line),
     secretDigest,
   ].join('\0')).digest('hex');
-  return {
+  const finding: ScanFinding = {
     severity: normalizeSeverity(secret.severity),
     category: secret.file.startsWith('commit:')
       ? `Secret in Git History: ${secret.type}`
@@ -791,6 +806,8 @@ function toSecretScanFinding(secret: SecretFinding, repoPath: string): ScanFindi
     fingerprint,
     scanners: ['secrets'],
   };
+  setSecretOccurrenceSource(finding, secretDigestsFor(secret));
+  return finding;
 }
 
 export function evaluateScanPolicy(
@@ -1244,6 +1261,7 @@ function normalizeFinding(finding: Finding, scanner: string, repoRoot: string): 
     fingerprint: '',
   };
   normalized.fingerprint = existing.fingerprint || fingerprintFor(normalized, repoRoot);
+  copyOccurrenceSource(finding, normalized);
   return normalized;
 }
 
@@ -1252,9 +1270,12 @@ function mergeAndSortFindings(findings: readonly ScanFinding[]): ScanFinding[] {
   for (const finding of findings) {
     const current = merged.get(finding.fingerprint);
     if (!current) {
-      merged.set(finding.fingerprint, { ...finding, scanners: [...finding.scanners] });
+      const copy = { ...finding, scanners: [...finding.scanners] };
+      copyOccurrenceSource(finding, copy);
+      merged.set(finding.fingerprint, copy);
       continue;
     }
+    copyOccurrenceSource(finding, current);
     current.scanners = Array.from(new Set([...current.scanners, ...finding.scanners])).sort();
     if (SEVERITY_RANK[finding.severity] > SEVERITY_RANK[current.severity]) {
       current.severity = finding.severity;

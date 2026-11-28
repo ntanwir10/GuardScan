@@ -55,6 +55,29 @@ guardscan vuln . --format sarif --output vulns.sarif
 
 Formats for `scan` and `security` are `markdown`, `json` and `sarif`. `vuln` supports `table`, `json` and `sarif`.
 
+### Finding identity for comparisons
+
+Scan reports continue to use their v1 fingerprints. The in-memory comparison
+API also provides an `occurrence/v2` index from a live scan. Each entry links a
+versioned occurrence ID to its v1 fingerprints.
+
+- Secret identities use the rule, repository path, and a SHA-256 digest of
+  the credential before masking. Only the final occurrence ID is available to
+  comparison callers. Repeated detections of that credential at different
+  lines in one file receive separate occurrence IDs.
+- Dependency identities use the advisory ID and the exact package name,
+  ecosystem and version. The same advisory on the same coordinate can link
+  to findings in several lockfiles.
+- Other findings use the rule, repository path, normalized description, and
+  a source-order count for that rule in that file. Inserting unrelated lines
+  preserves identity. Reordering matching findings can change their IDs.
+
+Comparisons reject changed identity or engine versions, changed rule sets,
+and incomplete coverage. A caller may supply verified, one-to-one old-to-new
+path mappings for the base scan. A copied file keeps its own path and produces
+new source occurrences. These identities are available to comparison and
+suppression code through `findingOccurrences` from the scan engine result.
+
 ## GitHub Actions
 
 ```yaml
