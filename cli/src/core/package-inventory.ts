@@ -59,23 +59,23 @@ interface PackageInventoryCache {
 const MAX_INVENTORY_FILE_BYTES = 32 * 1024 * 1024;
 const INVENTORY_READ_CHUNK_BYTES = 64 * 1024;
 
-export function readInventoryText(file: string): string {
-  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+export function readInventoryText(file: string, options: {maxBytes?: number; noFollow?: boolean} = {}): string {
+  const {maxBytes = MAX_INVENTORY_FILE_BYTES, noFollow = false} = options;
+  const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) |
+    (noFollow ? fs.constants.O_NOFOLLOW || 0 : 0);
+  const descriptor = fs.openSync(file, flags);
   try {
     const metadata = fs.fstatSync(descriptor);
     if (!metadata.isFile()) {
       throw new Error(`${path.basename(file)} is not a regular inventory file`);
     }
-    if (metadata.size > MAX_INVENTORY_FILE_BYTES) {
-      throw new Error(`${path.basename(file)} exceeds the maximum inventory input size of 32 MiB`);
+    if (metadata.size > maxBytes) {
+      throw new RangeError(`${path.basename(file)} exceeds the maximum input size of ${maxBytes / 1024 / 1024} MiB`);
     }
     const chunks: Buffer[] = [];
     let totalBytes = 0;
-    while (totalBytes <= MAX_INVENTORY_FILE_BYTES) {
-      const remaining = MAX_INVENTORY_FILE_BYTES + 1 - totalBytes;
-      if (remaining <= 0) {
-        throw new Error(`${path.basename(file)} exceeds the maximum inventory input size of 32 MiB`);
-      }
+    while (totalBytes <= maxBytes) {
+      const remaining = maxBytes + 1 - totalBytes;
       const buffer = Buffer.allocUnsafe(Math.min(INVENTORY_READ_CHUNK_BYTES, remaining));
       const bytesRead = fs.readSync(descriptor, buffer, {
         offset: 0,
@@ -85,8 +85,8 @@ export function readInventoryText(file: string): string {
       if (bytesRead === 0) {break;}
       chunks.push(bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead));
       totalBytes += bytesRead;
-      if (totalBytes > MAX_INVENTORY_FILE_BYTES) {
-        throw new Error(`${path.basename(file)} exceeds the maximum inventory input size of 32 MiB`);
+      if (totalBytes > maxBytes) {
+        throw new RangeError(`${path.basename(file)} exceeds the maximum input size of ${maxBytes / 1024 / 1024} MiB`);
       }
     }
     return Buffer.concat(chunks, totalBytes).toString('utf8');

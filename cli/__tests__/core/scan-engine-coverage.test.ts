@@ -56,6 +56,22 @@ describe('ScanEngine built-in coverage adapters', () => {
     );
   }
 
+  it('keeps SQL finding severity and line boundaries', async () => {
+    const file = path.join(repository, 'queries.ts');
+    fs.writeFileSync(file, [
+      'const text = "select name" + "$marker";',
+      'const text2 = prefix + "where";',
+      'const text3 = "$marker" + "delete";',
+      'const text4 = "update" + value;',
+      'left + right\rwhere',
+    ].join('\n'));
+    const output = await tasks([{path: file}]).find(task => task.scanner === 'patterns')!.run();
+    expect(Array.isArray(output) && output.map(({category, severity, line}) => ({category, severity, line}))).toEqual([
+      {category: 'SQL Injection', severity: 'high', line: 1},
+      {category: 'SQL Injection', severity: 'high', line: 2},
+    ]);
+  });
+
   it('marks secret coverage incomplete when a selected file cannot be read', async () => {
     const output = await tasks([{path: path.join(repository, 'missing.ts')}])
       .find(task => task.scanner === 'secrets')!.run() as ScannerTaskOutput;

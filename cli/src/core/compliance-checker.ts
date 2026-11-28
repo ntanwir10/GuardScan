@@ -23,6 +23,58 @@ export interface ComplianceReport {
   low: number;
 }
 
+const LINE_TERMINATOR = /[\r\u2028\u2029]/;
+const WHITESPACE = /\s/;
+// shortcut: lines longer than this are minified or generated data; the per-line `.*` heuristics cost
+// O(keyword hits x line length) on them and report nothing useful. Upgrade to linear matchers if real code needs it.
+const MAX_CHECKED_LINE_LENGTH = 4096;
+
+/**
+ * Same matches as /(email|e-mail).*[:=]\s*[^\s]+@[^\s]+/i, in linear time (the regex backtracks
+ * quadratically on long whitespace-free lines such as minified JSON). A ':' or '=' after the keyword,
+ * in the same line segment, must be followed after optional whitespace by a non-space run that has an
+ * '@' with at least one character on each side.
+ */
+export function hasEmailAssignment(line: string): boolean {
+  const keyword = /e-?mail/gi;
+  let match: RegExpExecArray | null = null;
+  let runStart = -1;
+  let runEnd = -1;
+  let lastUsableAt = -1;
+  for (let segmentStart = 0; segmentStart <= line.length;) {
+    let segmentEnd = segmentStart;
+    while (segmentEnd < line.length && !LINE_TERMINATOR.test(line[segmentEnd])) {segmentEnd++;}
+    if (!match || match.index < segmentStart) {
+      keyword.lastIndex = segmentStart;
+      match = keyword.exec(line);
+      if (!match) {return false;}
+    }
+    const keywordEnd = match.index + match[0].length;
+    if (keywordEnd <= segmentEnd) {
+      for (let c = keywordEnd; c < segmentEnd; c++) {
+        if (line[c] !== ':' && line[c] !== '=') {continue;}
+        let t = c + 1;
+        while (t < line.length && WHITESPACE.test(line[t])) {t++;}
+        if (t < runStart || t >= runEnd) {
+          // Scan the non-space run once, remembering the last '@' that has a character after it.
+          runStart = t;
+          runEnd = t;
+          let last = -1;
+          let previous = -1;
+          while (runEnd < line.length && !WHITESPACE.test(line[runEnd])) {
+            if (line[runEnd] === '@') {previous = last; last = runEnd;}
+            runEnd++;
+          }
+          lastUsableAt = last >= 0 && last <= runEnd - 2 ? last : previous;
+        }
+        if (lastUsableAt >= t + 1) {return true;}
+      }
+    }
+    segmentStart = segmentEnd + 1;
+  }
+  return false;
+}
+
 export class ComplianceChecker {
   /**
    * Run compliance checks
@@ -151,11 +203,12 @@ export class ComplianceChecker {
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      if (line.length > MAX_CHECKED_LINE_LENGTH) {continue;}
       const lineNum = i + 1;
 
       // PII detection (Personal Identifiable Information)
       const piiPatterns = [
-        { pattern: /(email|e-mail).*[:=]\s*[^\s]+@[^\s]+/i, type: 'Email Address' },
+        { pattern: {test: hasEmailAssignment}, type: 'Email Address' },
         { pattern: /(ssn|social.?security).*[:=]\s*\d{3}-\d{2}-\d{4}/i, type: 'Social Security Number' },
         { pattern: /(phone|tel|mobile).*[:=]\s*\d{10,}/i, type: 'Phone Number' },
         { pattern: /(address|street|zip|postal).*[:=]/i, type: 'Physical Address' },
@@ -277,6 +330,7 @@ export class ComplianceChecker {
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      if (line.length > MAX_CHECKED_LINE_LENGTH) {continue;}
       const lineNum = i + 1;
 
       // PHI (Protected Health Information) detection
@@ -402,6 +456,7 @@ export class ComplianceChecker {
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      if (line.length > MAX_CHECKED_LINE_LENGTH) {continue;}
       const lineNum = i + 1;
 
       // Credit card data patterns
@@ -528,6 +583,7 @@ export class ComplianceChecker {
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      if (line.length > MAX_CHECKED_LINE_LENGTH) {continue;}
       const lineNum = i + 1;
 
       // Security controls

@@ -1,7 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import type * as TypeScript from 'typescript';
 import { Finding } from '../utils/reporter';
-import { collectPackageInventory, PackageInventory, readInventoryText } from './package-inventory';
+import { collectPackageInventory, isWithinRoot, PackageInventory, readInventoryText } from './package-inventory';
 import { MAX_SECRET_FILE_BYTES, secretsDetector } from './secrets-detector';
 
 /**
@@ -22,6 +23,7 @@ export type HygieneKind = 'code' | 'config' | 'agent-config' | 'instructions' | 
 export interface HygieneContext {
   /** A payment SDK is a declared dependency of this repository. */
   paymentSdk: boolean;
+  onSkippedInput?: () => void;
 }
 
 const MAX_HITS_PER_RULE = 25;
@@ -85,6 +87,8 @@ interface Matcher {
   all?: readonly RegExp[];
   /** Hit only when this regex does NOT match the slice. */
   absent?: RegExp;
+  /** Check the text after the anchor without sharing regex state. */
+  acceptsSuffix?: (suffix: string) => boolean;
 }
 
 interface TextRule extends Meta {
@@ -123,6 +127,7 @@ function runMatcher(text: string, matcher: Matcher): number[] {
   let match: RegExpExecArray | null;
   while (hits.length < MAX_HITS_PER_RULE && (match = anchor.exec(text)) !== null) {
     if (match[0].length === 0) {anchor.lastIndex += 1; continue;}
+    if (matcher.acceptsSuffix && !matcher.acceptsSuffix(text.slice(anchor.lastIndex, anchor.lastIndex + window))) {continue;}
     if (matcher.all || matcher.absent) {
       const slice = text.slice(Math.max(0, match.index - before), match.index + match[0].length + window);
       if (matcher.all && !matcher.all.every(pattern => pattern.test(slice))) {continue;}
@@ -152,9 +157,31 @@ function runTextRules(rules: readonly TextRule[], file: string, text: string, st
 // ---------------------------------------------------------------------------
 
 // A single `|` pipe into a shell; `||` is a conditional fallback, not a pipe.
-const SHELL_PIPE = /(?<!\|)\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
+const SHELL_PIPE = /(?<![|>])\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
 // The download's own output feeds the shell: the pipe is in the same command segment as curl/wget (bounded, linear).
-const DOWNLOAD_PIPE = /\b(?:curl|wget)\b[^|;&\n]{0,400}\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
+const DOWNLOAD_PIPE = /\b(?:curl|wget)\b[^|;&\r\n]{0,400}(?<!>)\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
+const DECODE_PIPE = /^[^|;&\r\n]{0,120}(?<!>)\|(?!\|)[ \t]{0,4}(?:sudo[ \t]{1,3})?(?:ba|z|da)?sh\b/;
+
+function hasBufferEncoding(suffix: string): boolean {
+  const brackets: string[] = [];
+  let quote = '';
+  for (let i = 0; i < suffix.length; i++) {
+    const ch = suffix[i];
+    if (quote) {
+      if (ch === '\\') {i++;}
+      else if (ch === quote) {quote = '';}
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+    } else if (ch === '(' || ch === '[' || ch === '{') {
+      brackets.push(ch);
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      if (brackets.pop() !== ({')': '(', ']': '[', '}': '{'} as const)[ch]) {return false;}
+    } else if (ch === ',' && brackets.length === 0) {
+      return /^\s{0,3}(?:'base64'|'hex'|"base64"|"hex")\s{0,3}(?:,\s{0,3})?\)/.test(suffix.slice(i + 1));
+    }
+  }
+  return false;
+}
 
 const MALWARE_RULES: readonly TextRule[] = [
   {
@@ -167,8 +194,8 @@ const MALWARE_RULES: readonly TextRule[] = [
       // `exec` counts as a standalone call or on child_process, never as a method such as RegExp.prototype.exec.
       {anchor: /(?:\b(?:eval|Function|execSync)|(?<![.\w])exec|\b(?:child_process|childProcess|cp)\.exec)\s{0,3}\(\s{0,3}(?:(?:window\.|global\.|globalThis\.)?atob|String\.fromCharCode|base64\.b64decode|bytes\.fromhex|codecs\.decode)\b/},
       // The encoding must be the Buffer.from call's own argument (one nesting level, bounded), not any nearby string.
-      {anchor: /(?:\b(?:eval|Function|execSync)|(?<![.\w])exec|\b(?:child_process|childProcess|cp)\.exec)\s{0,3}\(\s{0,3}Buffer\.from\s{0,3}\((?:[^()]|\([^()]{0,100}\)){0,200}?,\s{0,3}['"](?:base64|hex)['"]/},
-      {anchor: /\bbase64\s{1,3}(?:-d|--decode)\b/, window: 120, all: [SHELL_PIPE]},
+      {anchor: /(?:\b(?:eval|Function|execSync)|(?<![.\w])exec|\b(?:child_process|childProcess|cp)\.exec)\s{0,3}\(\s{0,3}Buffer\.from\s{0,3}\(/, window: 220, acceptsSuffix: hasBufferEncoding},
+      {anchor: /\bbase64[ \t]{1,3}(?:-d|--decode)\b/, window: 150, acceptsSuffix: suffix => DECODE_PIPE.test(suffix)},
     ],
   },
   {
@@ -347,7 +374,7 @@ const CLIENT_CARD_RULE: TextRule = {
 
 const WEBHOOK_BODY_PARSE = /\bJSON\.parse\s{0,3}\(\s{0,3}(?:req|request)\.(?:body|rawBody)|\b(?:req|request)\.body\.type\b|[\w$]{1,30}\s{0,3}=\s{0,3}(?:req|request)\.body\b|\brequest\.get_json\s{0,3}\(|\bjson\.loads\s{0,3}\(\s{0,3}request\.(?:data|body)|\bawait\s{1,3}(?:req|request)\.json\s{0,3}\(/g;
 // Reading the `stripe-signature` header is not verification, so the header name alone does not count.
-const WEBHOOK_VERIFY = /constructEvent|construct_event|verif\w{0,12}Signature|verify_header|webhooks?\.verify|verify[_-]?webhook|createHmac|\bhmac\b/i;
+const WEBHOOK_VERIFY = /\b(?:constructEvent(?:Async)?|construct_event|verif\w{0,12}Signature|verify_header|webhooks?\.verify|verify[_-]?webhook)\s{0,8}\(/i;
 const WEBHOOK_META: Meta = {
   ruleId: 'guardscan.payments.webhook-without-signature-check',
   severity: 'medium',
@@ -488,87 +515,137 @@ function firstLine(text: string, needle: string): number {
   return index < 0 ? 1 : text.slice(0, index).split('\n').length;
 }
 
-function agentConfigFindings(file: string, text: string): Finding[] {
+function shellCode(script: string): string {
+  const frames: {quote: string; end: string; depth: number}[] = [{quote: '', end: '', depth: 0}];
+  const code: string[] = [];
+  for (let i = 0; i < script.length; i++) {
+    const frame = frames[frames.length - 1];
+    const ch = script[i];
+    if (ch === '\\' && frame.quote !== "'" && i + 1 < script.length) {
+      code.push('  ');
+      i++;
+    } else if (!frame.quote && ch === frame.end && frame.depth === 0) {
+      frames.pop();
+      code.push(';');
+    } else if (frame.quote && ch === frame.quote) {
+      frame.quote = '';
+      code.push(' ');
+    } else if (frame.quote !== "'" && (ch === '`' || (ch === '$' && script[i + 1] === '('))) {
+      if (ch === '$') {i++;}
+      frames.push({quote: '', end: ch === '$' ? ')' : '`', depth: 0});
+      code.push(';');
+    } else if (frame.quote) {
+      code.push(' ');
+    } else if (ch === '"' || ch === "'") {
+      frame.quote = ch;
+      code.push(' ');
+    } else {
+      if (frame.end === ')') {
+        if (ch === '(') {frame.depth++;}
+        if (ch === ')') {frame.depth--;}
+      }
+      code.push(ch);
+    }
+  }
+  return code.join('');
+}
+
+function agentConfigFindings(file: string, text: string, onSkippedInput?: () => void): Finding[] {
   let doc: unknown;
-  try {doc = JSON.parse(text);} catch {return [];}
+  try {doc = JSON.parse(text);} catch {onSkippedInput?.(); return [];}
+  // Load syntax positions only when the scan encounters an agent configuration.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ts = require('typescript') as typeof TypeScript;
+  const source = ts.parseJsonText(file, text);
+  function properties(node: TypeScript.Expression | undefined): Map<string, TypeScript.PropertyAssignment> {
+    const result = new Map<string, TypeScript.PropertyAssignment>();
+    if (!node || !ts.isObjectLiteralExpression(node)) {return result;}
+    for (const property of node.properties) {
+      if (ts.isPropertyAssignment(property) && ts.isStringLiteral(property.name)) {
+        result.set(property.name.text, property);
+      }
+    }
+    return result;
+  }
   const findings: Finding[] = [];
   const seen = new Set<string>();
   const starts = lineStarts(text);
-  const attempts = new Map<string, number>();
-  // Servers are visited in document order; searching from the current server locates a key shared by several servers in the right one.
-  let cursor = 0;
-  let locating = true;
-  const add = (meta: Meta, needle: string): void => {
-    // Cap lookups (not just findings) per rule: each one searches the file, and a minified config puts every hit on one line.
-    const attempt = attempts.get(meta.ruleId) ?? 0;
-    if (attempt >= MAX_HITS_PER_RULE) {return;}
-    attempts.set(meta.ruleId, attempt + 1);
-    const near = text.indexOf(needle, cursor);
-    const index = near < 0 ? text.indexOf(needle) : near;
-    const line = index < 0 ? 1 : lineAt(starts, index);
+  const counts = new Map<string, number>();
+  const add = (meta: Meta, location: TypeScript.Node | undefined): void => {
+    const count = counts.get(meta.ruleId) ?? 0;
+    if (count >= MAX_HITS_PER_RULE) {return;}
+    const line = location ? lineAt(starts, location.getStart(source)) : 1;
     const key = `${meta.ruleId}:${line}`;
-    if (!seen.has(key)) {seen.add(key); findings.push(emit(meta, file, line));}
+    if (seen.has(key)) {return;}
+    seen.add(key);
+    counts.set(meta.ruleId, count + 1);
+    findings.push(emit(meta, file, line));
   };
-  const checkServer = (name: string, server: Record<string, unknown>): void => {
-    const marker = JSON.stringify(name);
-    // Successful searches only move forward, so locating stays linear; an escaped name absent from the
-    // source stops locating instead of rescanning the file for every later server.
-    if (locating) {
-      const at = text.indexOf(marker, cursor);
-      if (at < 0) {locating = false;} else {cursor = at;}
-    }
+  const checkServer = (server: Record<string, unknown>, node: TypeScript.PropertyAssignment | undefined): void => {
+    const fields = properties(node?.initializer);
     for (const bag of ['env', 'headers']) {
+      const keys = properties(fields.get(bag)?.initializer);
       for (const [key, value] of Object.entries(asRecord(server[bag]) ?? {})) {
-        if (isLiteralSecret(key, value)) {add(AGENT_SECRET, JSON.stringify(key));}
+        if (isLiteralSecret(key, value)) {add(AGENT_SECRET, keys.get(key)?.name);}
       }
     }
-    const args = Array.isArray(server.args) ? server.args.filter((arg): arg is string => typeof arg === 'string') : [];
-    for (const arg of args) {
+    const args: unknown[] = Array.isArray(server.args) ? server.args : [];
+    const argsNode = fields.get('args')?.initializer;
+    for (const [index, arg] of args.entries()) {
+      if (typeof arg !== 'string') {continue;}
       const flag = /^--?([\w-]{1,40})=(.{1,200})$/.exec(arg);
-      if (flag && isLiteralSecret(flag[1], flag[2])) {add(AGENT_SECRET, JSON.stringify(arg));}
+      if (flag && isLiteralSecret(flag[1], flag[2])) {add(AGENT_SECRET, argsNode && ts.isArrayLiteralExpression(argsNode) ? argsNode.elements[index] : argsNode);}
     }
     for (const field of ['url', 'serverUrl']) {
       const raw = server[field];
       if (typeof raw !== 'string') {continue;}
-      if (URL_CREDENTIALS.test(raw)) {add(AGENT_SECRET, JSON.stringify(raw));}
+      const location = fields.get(field)?.initializer;
+      if (URL_CREDENTIALS.test(raw)) {add(AGENT_SECRET, location);}
       try {
         const url = new URL(raw);
-        if (url.protocol === 'http:' && !isLocalHost(url.hostname)) {add(AGENT_HTTP, JSON.stringify(raw));}
+        if (url.protocol === 'http:' && !isLocalHost(url.hostname)) {add(AGENT_HTTP, location);}
       } catch {/* not a URL; nothing to report */}
     }
     if (typeof server.command === 'string') {
       const base = path.posix.basename(server.command.replace(/\\/g, '/')).toLowerCase();
-      // Single-quoted text, and double-quoted text without `$`/backtick substitution, is data, not a pipeline.
-      const joined = [server.command, ...args].join(' ').replace(/'[^']*'|"(?:[^"$`\\]|\\.)*"/g, ' ');
-      // Clients spawn `command` directly (a path may contain spaces), so arguments are literal unless a shell runs them.
-      const shellFlag = SHELLS.has(base) && args.some(arg => /^(?:-[a-z]*c|\/c|-command)$/i.test(arg));
-      if (shellFlag && DOWNLOAD_PIPE.test(joined)) {add(AGENT_PIPE, marker);}
-      else if (shellFlag) {add(AGENT_SHELL, marker);}
+      const flag = SHELLS.has(base) ? args.findIndex(arg => typeof arg === 'string' && /^(?:-[a-z]*c|\/c|-command)$/i.test(arg)) : -1;
+      if (flag >= 0) {
+        const script = args[flag + 1];
+        const location = node?.name;
+        add(typeof script === 'string' && DOWNLOAD_PIPE.test(shellCode(script)) ? AGENT_PIPE : AGENT_SHELL, location);
+      }
     }
   };
-  const visit = (node: unknown, depth: number): void => {
+  const visit = (node: unknown, syntax: TypeScript.Expression | undefined, depth: number): void => {
     if (depth > 8) {return;}
-    if (Array.isArray(node)) {node.forEach(item => visit(item, depth + 1)); return;}
+    if (Array.isArray(node)) {
+      const elements = syntax && ts.isArrayLiteralExpression(syntax) ? syntax.elements : [];
+      node.forEach((item, index) => visit(item, elements[index], depth + 1));
+      return;
+    }
     const record = asRecord(node);
     if (!record) {return;}
+    const fields = properties(syntax);
     for (const [key, value] of Object.entries(record)) {
+      const property = fields.get(key);
       const lower = key.toLowerCase();
       if (lower === 'mcpservers' || lower === 'servers') {
+        const servers = properties(property?.initializer);
         for (const [name, server] of Object.entries(asRecord(value) ?? {})) {
           const config = asRecord(server);
-          if (config) {checkServer(name, config);}
+          if (config) {checkServer(config, servers.get(name));}
         }
       }
       if (PERMISSION_KEYS.has(lower)) {
         const grants = Array.isArray(value) ? value : [value];
         if (grants.some(grant => grant === true || (typeof grant === 'string' && /^(?:\*|[A-Za-z_]{1,40}\(\*\)|mcp__\*)$/.test(grant)))) {
-          add(AGENT_WILDCARD, JSON.stringify(key));
+          add(AGENT_WILDCARD, property?.name);
         }
       }
-      visit(value, depth + 1);
+      visit(value, property?.initializer, depth + 1);
     }
   };
-  visit(doc, 0);
+  visit(doc, source.statements[0]?.expression, 0);
   return findings;
 }
 
@@ -718,7 +795,7 @@ function packageJsonFindings(file: string, text: string): Finding[] {
 export function scanHygieneText(file: string, relativePath: string, text: string, context: HygieneContext): Finding[] {
   const kind = hygieneKindFor(relativePath);
   if (!kind) {return [];}
-  if (kind === 'agent-config') {return agentConfigFindings(file, text);}
+  if (kind === 'agent-config') {return agentConfigFindings(file, text, context.onSkippedInput);}
   if (kind === 'package-json') {return packageJsonFindings(file, text);}
   const starts = lineStarts(text);
   if (kind === 'instructions') {return instructionFindings(file, text, starts);}
@@ -740,14 +817,22 @@ export function scanHygieneText(file: string, relativePath: string, text: string
 
 const DECLARATION_FILE = /(?:^|\/)(?:requirements[^/]*\.txt|pyproject\.toml|go\.mod|Gemfile|composer\.json)$/;
 
-export function hasPaymentSdk(inventory: PackageInventory): boolean {
+export function hasPaymentSdk(inventory: PackageInventory, onSkippedInput: () => void = () => {}): boolean {
   if (inventory.coordinates.some(coordinate => PAYMENT_PACKAGE.test(coordinate.name))) {return true;}
   // A declared range with no lockfile never becomes a coordinate, so the declaring manifests are read too.
   return inventory.manifests.some(manifest => {
     const isPackageJson = path.posix.basename(manifest) === 'package.json';
     if (!isPackageJson && !DECLARATION_FILE.test(manifest)) {return false;}
     let text: string;
-    try {text = readInventoryText(path.join(inventory.repository, manifest));} catch {return false;}
+    try {
+      const candidate = path.join(inventory.repository, manifest);
+      const real = fs.realpathSync(candidate);
+      if (!isWithinRoot(inventory.repository, real)) {onSkippedInput(); return false;}
+      text = readInventoryText(real, {noFollow: true});
+    } catch {
+      onSkippedInput();
+      return false;
+    }
     if (!isPackageJson) {return PAYMENT_PACKAGE.test(text);}
     let data: Record<string, unknown> | undefined;
     try {data = asRecord(JSON.parse(text));} catch {return false;}
@@ -766,6 +851,7 @@ export class HygieneScanner {
     onSkippedInput: () => void = () => {},
     options: {files?: readonly string[]; reportOutputPath?: string; inventory?: PackageInventory} = {}
   ): Promise<Finding[]> {
+    const inputRoot = path.resolve(repoPath);
     let root: string;
     try {
       root = fs.realpathSync(repoPath);
@@ -775,24 +861,35 @@ export class HygieneScanner {
     }
     let paymentSdk = false;
     try {
-      paymentSdk = hasPaymentSdk(options.inventory ?? collectPackageInventory(root));
+      paymentSdk = hasPaymentSdk(options.inventory ?? collectPackageInventory(root), onSkippedInput);
     } catch {
-      // No inventory means no payment evidence; the payment checks stay off.
+      onSkippedInput();
     }
     const paths = options.files
       ? [...options.files]
       : await secretsDetector.discoverFiles(root, onSkippedInput, options.reportOutputPath);
     const findings: Finding[] = [];
     for (const file of paths) {
-      const relative = path.relative(root, file).split(path.sep).join('/');
-      if (relative.startsWith('..') || !hygieneKindFor(relative)) {continue;}
+      const base = isWithinRoot(root, file) ? root : inputRoot;
+      const relative = path.relative(base, file).split(path.sep).join('/');
+      if (!hygieneKindFor(relative)) {continue;}
       try {
-        const stat = fs.statSync(file);
-        // Oversized files are skipped, as the other scanners do for non-secret checks.
-        if (!stat.isFile() || stat.size > MAX_SECRET_FILE_BYTES) {continue;}
-        const raw = fs.readFileSync(file);
-        if (raw.includes(0)) {continue;}
-        findings.push(...scanHygieneText(file, relative, raw.toString('utf-8'), {paymentSdk}));
+        const real = fs.realpathSync(file);
+        if (!isWithinRoot(base, file) || !isWithinRoot(root, real) || fs.lstatSync(file).isSymbolicLink()) {
+          onSkippedInput();
+          continue;
+        }
+        let text: string;
+        try {
+          text = readInventoryText(real, {maxBytes: MAX_SECRET_FILE_BYTES, noFollow: true});
+        } catch (error) {
+          // Oversized inputs are treated like other non-secret scanner size exclusions.
+          if (error instanceof RangeError) {continue;}
+          throw error;
+        }
+        if (!text.includes('\0')) {
+          findings.push(...scanHygieneText(file, relative, text, {paymentSdk, onSkippedInput}));
+        }
       } catch {
         onSkippedInput();
       }

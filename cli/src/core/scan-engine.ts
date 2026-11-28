@@ -1361,6 +1361,21 @@ function normalizeSeverity(severity: string): ScanSeverity {
   return 'medium';
 }
 
+function hasSqlConcatenation(line: string): boolean {
+  // Match within the same segment as the old non-dotAll pattern.
+  for (const segment of line.split(/[\r\u2028\u2029]/)) {
+    const plus = segment.indexOf('+');
+    if (plus < 0) {continue;}
+    if (/where/i.test(segment.slice(plus + 1))) {return true;}
+    const keyword = /select|insert|update|delete/i.exec(segment);
+    if (keyword) {
+      const concatenation = segment.indexOf('+', keyword.index + keyword[0].length);
+      if (concatenation >= 0 && segment.includes('$', concatenation + 1)) {return true;}
+    }
+  }
+  return false;
+}
+
 function scanFileForVulnerabilities(filePath: string, content: string): Finding[] {
   const findings: Finding[] = [];
   const lines = content.split('\n');
@@ -1373,7 +1388,7 @@ function scanFileForVulnerabilities(filePath: string, content: string): Finding[
       suggestion: 'Use environment variables or secure secret management',
     },
     {
-      pattern: /(SELECT|INSERT|UPDATE|DELETE).*\+.*\$|.*\+.*WHERE/i,
+      pattern: {test: hasSqlConcatenation},
       severity: 'high' as const,
       category: 'SQL Injection',
       description: 'Potential SQL injection vulnerability',

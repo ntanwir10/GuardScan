@@ -60,6 +60,11 @@ function keepInterpolation(body: string, mode: Interpolation): string {
   while (i < body.length) {
     const ch = body[i];
     if (mode === 'php') {
+      if (ch === '\\' && i + 1 < body.length) {
+        out.push(blank(body.slice(i, i + 2)));
+        i += 2;
+        continue;
+      }
       let j = i + 1;
       if (ch === '$' && /[A-Za-z_]/.test(body[j] || '')) {
         while (j < body.length && /\w/.test(body[j])) {
@@ -177,6 +182,20 @@ export function lexSource(content: string, language: LexLanguage): LexedSource {
       continue;
     }
 
+    const cppRaw = language === 'cpp' && ch === 'R'
+      ? /^R"([^()\s\\]{0,16})\(/.exec(content.slice(i, i + 19))
+      : null;
+    if (cppRaw) {
+      flushPlain(i);
+      const body = i + cppRaw[0].length;
+      const delimiter = ')' + cppRaw[1] + '"';
+      const close = content.indexOf(delimiter, body);
+      const end = close < 0 ? n : close + delimiter.length;
+      addString(i, end, body, close < 0 ? end : close, undefined);
+      i = plainStart = end;
+      continue;
+    }
+
     const rawTok = spec.raw.find(tok => content.startsWith(tok, i));
     if (rawTok) {
       flushPlain(i);
@@ -203,6 +222,7 @@ export function lexSource(content: string, language: LexLanguage): LexedSource {
     if (spec.quotes.includes(ch) && !isCppDigitSeparator(content, i, language)) {
       flushPlain(i);
       const verbatim = language === 'csharp' && ch === '"' && content[i - 1] === '@';
+      let firstNewline = -1;
       let j = i + 1;
       while (j < n) {
         const c = content[j];
@@ -221,12 +241,14 @@ export function lexSource(content: string, language: LexLanguage): LexedSource {
             continue;
           }
           // PHP quoted strings may span lines; elsewhere a newline ends an unterminated literal.
+          if (c === '\n' && firstNewline < 0) {firstNewline = j;}
           if (c === ch || (c === '\n' && language !== 'php')) {
             break;
           }
           j++;
         }
       }
+      if (language === 'php' && j >= n && firstNewline >= 0) {j = firstNewline;}
       const closed = j < n && content[j] === ch;
       const bodyEnd = Math.min(j, n);
       const end = closed ? j + 1 : bodyEnd;

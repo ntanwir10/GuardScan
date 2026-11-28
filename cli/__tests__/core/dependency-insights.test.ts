@@ -48,6 +48,62 @@ afterEach(() => {
   for (const root of roots.splice(0)) {fs.rmSync(root, {recursive: true, force: true});}
 });
 
+describe('dependency insights follow-ups', () => {
+  it('applies nested ignores and negations within a workspace', async () => {
+    const report = await analyze(fixture({
+      'package.json': {name: 'root', private: true, workspaces: ['packages/*']},
+      '.gitignore': '*.generated.js\n',
+      'packages/app/package.json': {name: 'app', dependencies: {unused: '1.0.0', used: '1.0.0'}},
+      'packages/app/.gitignore': '/hide.js\n!keep.generated.js\n',
+      'packages/app/hide.js': 'require("unused");',
+      'packages/app/keep.generated.js': 'require("used");',
+    }));
+    expect(names(report, HYGIENE_RULES.unused, 'packages/app/package.json')).toEqual(['unused']);
+  });
+
+  it('skips projects inside an excluded directory instead of reporting their dependencies as unused', async () => {
+    const report = await analyze(fixture({
+      'projects/.gitignore': '/generated/\n',
+      'projects/generated/package.json': {name: 'generated', dependencies: {example: '1'}},
+      'projects/generated/requirements.txt': 'example==1.0.0\n',
+      'projects/generated/go.mod': 'module example.org/generated\n\nrequire example.org/tool v1.0.0\n',
+    }));
+    expect(names(report, HYGIENE_RULES.unused)).toEqual([]);
+    expect(report.coverage.manifestsAnalyzed).toEqual({npm: 0, pip: 0, go: 0});
+  });
+
+  it('counts Webpack loader chains and excludes the resource itself', async () => {
+    const report = await analyze(fixture({
+      'package.json': {name: 'app', dependencies: {
+        'first-loader': '1', '@org/second-loader': '1', 'resource-only': '1', 'label-only': '1', 'object-loader': '1',
+      }},
+      'webpack.config.prod.js': 'module.exports = {name: "label-only?debug", module: {rules: [' +
+        '{use: "!!first-loader?mode=fast!@org/second-loader!resource-only"}, {use: [{loader: "object-loader"}]}]}};',
+    }));
+    expect(names(report, HYGIENE_RULES.unused, 'package.json')).toEqual(['label-only', 'resource-only']);
+  });
+
+  it('uses evidence from every project importing a shared requirements file', async () => {
+    const report = await analyze(fixture({
+      'a/requirements.txt': 'PyYAML==6.0.1\n-r ../shared/requirements.txt\n',
+      'a/start.py': 'import yaml\n',
+      'b/requirements.txt': '-r ../shared/requirements.txt\n',
+      'shared/requirements.txt': 'PyYAML==6.0.1\nleftpad==1.0\n',
+      'shared/requirements-dev.txt': '',
+    }));
+    expect(names(report, HYGIENE_RULES.unused)).toEqual(['leftpad']);
+  });
+
+  it('only lists workspaces whose contents were never analyzed', async () => {
+    const report = await analyze(fixture({
+      'go.work': 'go 1.22\nuse ./mod\n',
+      'mod/go.mod': 'module example.org/mod\n\ngo 1.22\n',
+      'orphan/go.work': 'go 1.22\n',
+    }));
+    expect(report.coverage.manifestsNotAnalyzed).toEqual(['orphan/go.work']);
+  });
+});
+
 describe('JavaScript and TypeScript dependency hygiene', () => {
   const monorepo = (): string => fixture({
     'package.json': {

@@ -59,7 +59,8 @@ const NOT_ANALYZED_MANIFESTS = new Set([
 
 interface Run {
   root: string;
-  ignored: ReturnType<typeof ignore>;
+  ignores: Map<string, ReturnType<typeof ignore>>;
+  readWorkspaces: Set<string>;
   coverage: DependencyInsightsCoverage;
   findings: DependencyInsightFinding[];
 }
@@ -120,8 +121,7 @@ function walkOwned(
     }
     for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
       const absolute = path.join(directory, entry.name);
-      const relative = path.relative(run.root, absolute).split(path.sep).join('/');
-      if (relative && relative !== '..' && !relative.startsWith('../') && run.ignored.ignores(entry.isDirectory() ? `${relative}/` : relative)) {continue;}
+      if (ignoredPath(run, absolute, entry.isDirectory())) {continue;}
       if (entry.isDirectory()) {
         if (!IGNORED_DIRS.has(entry.name) && !skipDirectory(absolute, entry.name)) {stack.push(absolute);}
       } else if (entry.isFile()) {
@@ -320,21 +320,41 @@ function scriptKind(ts: typeof TypeScript, file: string): TypeScript.ScriptKind 
   return ts.ScriptKind.JS;
 }
 
-interface ParsedJs {specifiers: string[]; typeOnly: Set<string>; dynamic: number; typeReferences: string[]; strings: string[]; jsx: boolean}
+interface ParsedJs {
+  specifiers: string[];
+  typeOnly: Set<string>;
+  dynamic: number;
+  typeReferences: string[];
+  strings: string[];
+  loaderRequests: string[];
+  jsx: boolean;
+}
 
 /** Reads module references with the TypeScript parser: imports, re-exports, require(), import(). */
-function parseJs(ts: typeof TypeScript, file: string, text: string, collectStrings: boolean, verbatim = false): ParsedJs {
+function parseJs(ts: typeof TypeScript, file: string, text: string, collectStrings: boolean, verbatim = false, webpack = false): ParsedJs {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, scriptKind(ts, file));
   const result: ParsedJs = {
     specifiers: [], typeOnly: new Set(), dynamic: 0, typeReferences: source.typeReferenceDirectives.map(reference => reference.fileName),
-    strings: [], jsx: false,
+    strings: [], loaderRequests: [], jsx: false,
   };
   const valueSpecifiers = new Set<string>();
   const add = (specifier: string, typeOnly: boolean): void => {
     result.specifiers.push(specifier);
     if (typeOnly) {result.typeOnly.add(specifier);} else {valueSpecifiers.add(specifier);}
   };
+  const collectLoaders = (value: TypeScript.Expression): void => {
+    if (ts.isStringLiteralLike(value)) {result.loaderRequests.push(value.text);}
+    else if (ts.isArrayLiteralExpression(value)) {
+      for (const item of value.elements) {
+        if (ts.isStringLiteralLike(item)) {result.loaderRequests.push(item.text);}
+      }
+    }
+  };
   const visit = (node: TypeScript.Node): void => {
+    if (webpack && ts.isPropertyAssignment(node) && (ts.isIdentifier(node.name) || ts.isStringLiteral(node.name)) &&
+        (node.name.text === 'loader' || node.name.text === 'use')) {
+      collectLoaders(node.initializer);
+    }
     if (ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node)) {result.jsx = true;}
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
       node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
@@ -602,6 +622,7 @@ async function analyzeNpm(run: Run, inventory: PackageInventory, locks: Map<stri
   const manifests = new Map<string, NpmManifest>();
   for (const manifest of manifestFiles) {
     const file = path.join(run.root, manifest);
+    if (excludedDirectory(run, path.dirname(file))) {continue;}
     const text = readSource(run, file, MAX_SOURCE_BYTES, true);
     let data: Record<string, unknown> | undefined;
     try {
@@ -630,7 +651,7 @@ async function analyzeNpm(run: Run, inventory: PackageInventory, locks: Map<stri
   for (const manifest of manifests.values()) {
     // Node resolves a bare import through every ancestor node_modules, so ancestor declarations count.
     let directory = manifest.dir;
-    while (!path.relative(run.root, directory).startsWith('..')) {
+    while (isWithinRoot(run.root, directory)) {
       const owner = manifests.get(directory);
       if (owner) {manifest.chain.push(owner);}
       if (directory === run.root) {break;}
@@ -674,7 +695,8 @@ async function analyzeNpm(run: Run, inventory: PackageInventory, locks: Map<stri
         }
         return;
       }
-      const isConfig = path.dirname(file) === manifest.dir && CONFIG_FILE.test(name);
+      const isWebpack = path.dirname(file) === manifest.dir && /^webpack(?:\.[\w-]+)*\.config(?:\.[\w-]+)*\.[cm]?[jt]s$/i.test(name);
+      const isConfig = !isWebpack && path.dirname(file) === manifest.dir && CONFIG_FILE.test(name);
       if (!JS_EXTENSIONS.has(extension) && !isConfig) {return;}
       const text = readSource(run, file);
       if (text === undefined) {return;}
@@ -692,13 +714,21 @@ async function analyzeNpm(run: Run, inventory: PackageInventory, locks: Map<stri
       }
       run.coverage.sourceFilesAnalyzed += 1;
       if (/\.[cm]?tsx?$/.test(name)) {typescriptSources = true;}
-      const parsed = parseJs(ts, file, text, isConfig, tsconfig?.verbatimModuleSyntax);
+      const parsed = parseJs(ts, file, text, isConfig, tsconfig?.verbatimModuleSyntax, isWebpack);
       // verbatimModuleSyntax may come from a package-based `extends`; then only statement-level `import type` is surely type-only.
       const statementTypeOnly = tsconfig?.verbatimModuleSyntax === undefined && tsconfig?.packageExtends
         ? parseJs(ts, file, text, false, true).typeOnly
         : parsed.typeOnly;
       if (parsed.jsx || extension === '.jsx' || extension === '.tsx') {jsxSources = true;}
       configStrings.push(...parsed.strings);
+      for (const value of parsed.loaderRequests) {
+        const segments = value.replace(/^(?:!!|-?!)/, '').split('!');
+        const requests = segments.length > 1 ? segments.slice(0, -1) : segments;
+        for (const request of requests) {
+          const loader = npmPackageName(request.split('?')[0]);
+          if (loader) {markUsed(manifest, loader);}
+        }
+      }
       for (const reference of parsed.typeReferences) {
         markUsed(manifest, reference);
         markUsed(manifest, `@types/${reference}`);
@@ -1015,7 +1045,7 @@ function requirementIncludes(run: Run, start: string): Set<string> {
 }
 
 /** Collects declared names; returns false when an include was missing, unreadable, oversized or outside the repository, or an editable install hides declarations. */
-function readRequirementNames(run: Run, requested: string, declared: Map<string, string>, seen: Set<string>): boolean {
+function readRequirementNames(run: Run, requested: string, declared: Map<string, Set<string>>, seen: Set<string>): boolean {
   const file = insideRoot(run, requested);
   if (!file || seen.size > 50) {return false;}
   if (seen.has(file)) {return true;}
@@ -1040,7 +1070,12 @@ function readRequirementNames(run: Run, requested: string, declared: Map<string,
       continue;
     }
     const name = line.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)/)?.[1];
-    if (name && !declared.has(normalizePythonName(name))) {declared.set(normalizePythonName(name), rel(run, file));}
+    if (name) {
+      const normalized = normalizePythonName(name);
+      const manifests = declared.get(normalized) ?? new Set();
+      manifests.add(rel(run, file));
+      declared.set(normalized, manifests);
+    }
   }
   return complete;
 }
@@ -1050,7 +1085,8 @@ function analyzePython(run: Run, inventory: PackageInventory): void {
   const projectOf = (file: string): string => path.basename(path.dirname(file)).toLowerCase() === 'requirements'
     ? path.dirname(path.dirname(file))
     : path.dirname(file);
-  const files = inventory.manifests.filter(isRequirementsInventoryFile).map(manifest => path.join(run.root, manifest));
+  const files = inventory.manifests.filter(isRequirementsInventoryFile).map(manifest => path.join(run.root, manifest))
+    .filter(file => !excludedDirectory(run, path.dirname(file)));
   const reached = new Map(files.map(file => [file, requirementIncludes(run, file)]));
   const real = (file: string): string => insideRoot(run, file) || file;
   for (const file of files) {
@@ -1063,9 +1099,15 @@ function analyzePython(run: Run, inventory: PackageInventory): void {
   for (const [directory, members] of [...projects]) {
     if (members.every(ownedElsewhere)) {projects.delete(directory);}
   }
+  const usage = new Map<string, {name: string; manifest: string; primary: string; used: boolean; incomplete: boolean}>();
+  const uncertainByProject = new Map<string, UncertainItem[]>();
+  const reverse = new Map<string, string>();
+  for (const [module, distributions] of Object.entries(PYTHON_IMPORT_DISTRIBUTIONS)) {
+    for (const distribution of distributions) {reverse.set(normalizePythonName(distribution), module.split('.')[0]);}
+  }
   for (const [directory, files] of projects) {
     run.coverage.manifestsAnalyzed.pip += 1;
-    const declared = new Map<string, string>();
+    const declared = new Map<string, Set<string>>();
     const seen = new Set<string>();
     let declarationsComplete = true;
     for (const file of files.sort()) {
@@ -1129,28 +1171,31 @@ function analyzePython(run: Run, inventory: PackageInventory): void {
         `Declare ${expected} in ${primary}; the import resolves only if it is installed some other way.`,
         {distribution: expected, importedBy: listFiles(value.files)}));
     }
-    const reverse = new Map<string, string>();
-    for (const [module, distributions] of Object.entries(PYTHON_IMPORT_DISTRIBUTIONS)) {
-      for (const distribution of distributions) {reverse.set(normalizePythonName(distribution), module.split('.')[0]);}
-    }
-    for (const [name, manifest] of declared) {
-      if (used.has(name) || PYTHON_TOOL_DISTRIBUTION.test(name)) {continue;}
-      // An included file that is still part of its own project is judged there, against that project's sources.
-      const owner = projectOf(path.join(run.root, manifest));
-      if (owner !== directory && projects.has(owner)) {continue;}
+    for (const [name, manifests] of declared) {
+      if (PYTHON_TOOL_DISTRIBUTION.test(name)) {continue;}
       const importName = reverse.get(name) || name.replace(/-/g, '_');
-      if (stringNames.has(importName)) {continue;}
-      if (incomplete) {
-        uncertain.push({name, reason: 'not imported, but some sources were unreadable or oversized'});
-      } else if (reverse.has(name) || !name.includes('-')) {
-        run.findings.push(hygieneFinding('unused', 'pip', manifest, name,
-          `Remove ${name} from ${manifest} if nothing imports it; tools and plugins can still need it.`, {}));
-      } else {
-        uncertain.push({name, reason: 'import name for this distribution is unknown'});
+      const imported = used.has(name) || stringNames.has(importName);
+      for (const manifest of manifests) {
+        const key = JSON.stringify([manifest, name]);
+        const existing = usage.get(key);
+        usage.set(key, {name, manifest, primary: existing?.primary ?? primary,
+          used: imported || !!existing?.used, incomplete: incomplete || !!existing?.incomplete});
       }
     }
-    addUncertain(run, 'pip', primary, uncertain);
+    uncertainByProject.set(primary, uncertain);
   }
+  for (const {name, manifest, primary, used, incomplete} of usage.values()) {
+    if (used) {continue;}
+    if (!incomplete && (reverse.has(name) || !name.includes('-'))) {
+      run.findings.push(hygieneFinding('unused', 'pip', manifest, name,
+        `Remove ${name} from ${manifest} if nothing imports it; tools and plugins can still need it.`, {}));
+    } else {
+      const items = uncertainByProject.get(primary) ?? [];
+      items.push({name, reason: incomplete ? 'not imported, but some sources were unreadable or oversized' : 'import name for this distribution is unknown'});
+      uncertainByProject.set(primary, items);
+    }
+  }
+  for (const [primary, uncertain] of uncertainByProject) {addUncertain(run, 'pip', primary, uncertain);}
 }
 
 // ---------------------------------------------------------------------------
@@ -1242,14 +1287,17 @@ function goWorkDirectories(text: string): string[] {
 
 /** Module paths of the modules the nearest go.work above `directory` (inside the repository) lists with `use`. */
 function goWorkspaceModules(run: Run, directory: string, cache: Map<string, string[]>): string[] {
-  for (let current = directory; !path.relative(run.root, current).startsWith('..'); current = path.dirname(current)) {
-    const work = insideRoot(run, path.join(current, 'go.work'));
+  for (let current = directory; isWithinRoot(run.root, current); current = path.dirname(current)) {
+    const candidate = path.join(current, 'go.work');
+    const work = insideRoot(run, candidate);
     if (work) {
       if (!cache.has(work)) {
         const modules: string[] = [];
-        for (const used of goWorkDirectories(readLimited(work))) {
+        const source = readLimited(work);
+        if (source !== undefined) {run.readWorkspaces.add(rel(run, candidate));}
+        for (const used of goWorkDirectories(source ?? '')) {
           const goMod = insideRoot(run, path.resolve(path.dirname(work), used, 'go.mod'));
-          const module = goMod ? parseGoModule(readLimited(goMod)).module : undefined;
+          const module = goMod ? parseGoModule(readLimited(goMod) ?? '').module : undefined;
           if (module) {modules.push(module);}
         }
         cache.set(work, modules);
@@ -1262,11 +1310,11 @@ function goWorkspaceModules(run: Run, directory: string, cache: Map<string, stri
 }
 
 /** Reads a bounded text file for go.work lookups; coverage counters stay untouched. */
-function readLimited(file: string): string {
+function readLimited(file: string): string | undefined {
   try {
-    return fs.statSync(file).size <= MAX_SOURCE_BYTES ? readInventoryText(file) : '';
+    return readInventoryText(file, {maxBytes: MAX_SOURCE_BYTES});
   } catch {
-    return '';
+    return undefined;
   }
 }
 
@@ -1276,6 +1324,7 @@ function analyzeGo(run: Run, inventory: PackageInventory): void {
     .map(manifest => path.dirname(path.join(run.root, manifest))));
   const workCache = new Map<string, string[]>();
   for (const directory of modules) {
+    if (excludedDirectory(run, directory)) {continue;}
     const manifest = rel(run, path.join(directory, 'go.mod'));
     const text = readSource(run, path.join(directory, 'go.mod'), MAX_SOURCE_BYTES, true);
     if (text === undefined) {continue;}
@@ -1400,30 +1449,52 @@ function analyzeInstallScripts(run: Run, inventory: PackageInventory, locks: Map
   }
 }
 
-// shortcut: only the root .gitignore is honored, not nested ones; load nested files if repos need them.
-function rootGitignore(root: string): ReturnType<typeof ignore> {
+function directoryIgnore(run: Run, directory: string): ReturnType<typeof ignore> {
+  const cached = run.ignores.get(directory);
+  if (cached) {return cached;}
   const matcher = ignore();
   try {
-    // Like every other input here, a .gitignore that resolves outside the repository or is oversized is not read.
-    const file = fs.realpathSync(path.join(root, '.gitignore'));
-    if (isWithinRoot(root, file) && fs.statSync(file).size <= MAX_SOURCE_BYTES) {matcher.add(readInventoryText(file));}
+    const file = path.join(directory, '.gitignore');
+    if (fs.lstatSync(file).isFile()) {
+      matcher.add(readInventoryText(file, {maxBytes: MAX_SOURCE_BYTES, noFollow: true}));
+    }
   } catch {
     // No readable .gitignore: nothing extra is excluded.
   }
+  run.ignores.set(directory, matcher);
   return matcher;
+}
+
+function ignoredPath(run: Run, file: string, directory: boolean): boolean {
+  // More specific rules take precedence. The walk prunes excluded parent directories.
+  for (let base = path.dirname(file); isWithinRoot(run.root, base); base = path.dirname(base)) {
+    const relative = path.relative(base, file).split(path.sep).join('/');
+    const result = directoryIgnore(run, base).test(directory ? `${relative}/` : relative);
+    if (result.ignored) {return true;}
+    if (result.unignored || base === run.root) {return false;}
+  }
+  return false;
+}
+
+function excludedDirectory(run: Run, directory: string): boolean {
+  if (!isWithinRoot(run.root, directory)) {return true;}
+  const ancestors: string[] = [];
+  for (let current = directory; current !== run.root; current = path.dirname(current)) {
+    ancestors.push(current);
+  }
+  return ancestors.reverse().some(ancestor => ignoredPath(run, ancestor, true));
 }
 
 /** Runs every dependency insight over manifests the inventory already found. */
 export async function analyzeDependencyInsights(inventory: PackageInventory): Promise<DependencyInsightsReport> {
   const run: Run = {
     root: inventory.repository,
-    ignored: rootGitignore(inventory.repository),
+    ignores: new Map(),
+    readWorkspaces: new Set(),
     findings: [],
     coverage: {
       manifestsAnalyzed: {npm: 0, pip: 0, go: 0},
-      manifestsNotAnalyzed: inventory.manifests
-        .filter(manifest => NOT_ANALYZED_MANIFESTS.has(path.posix.basename(manifest)))
-        .slice(0, MAX_LISTED),
+      manifestsNotAnalyzed: [],
       sourceFilesAnalyzed: 0,
       sourceFilesSkipped: 0,
       sourceFilesTooLarge: 0,
@@ -1436,5 +1507,8 @@ export async function analyzeDependencyInsights(inventory: PackageInventory): Pr
   analyzePython(run, inventory);
   analyzeGo(run, inventory);
   analyzeInstallScripts(run, inventory, locks);
-  return run;
+  run.coverage.manifestsNotAnalyzed = inventory.manifests
+    .filter(manifest => NOT_ANALYZED_MANIFESTS.has(path.posix.basename(manifest)) && !run.readWorkspaces.has(manifest))
+    .slice(0, MAX_LISTED);
+  return {findings: run.findings, coverage: run.coverage};
 }
