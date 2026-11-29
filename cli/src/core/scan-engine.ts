@@ -785,7 +785,7 @@ function stagedTask(repoPath: string): ScannerTask {
     run: () => {
       const staged = scanStagedChanges(repoPath);
       return Promise.resolve({
-        findings: [...staged.findings.map(secret => toSecretScanFinding(secret, repoPath)), ...staged.lint],
+        findings: [...staged.findings.map(secret => toSecretScanFinding(secret, repoPath)), ...staged.lint, ...staged.hygiene],
         // Exclusions are unsupported content (binary, link, submodule, oversized), not a scanner failure.
         metadata: {scope: STAGED_SCOPE, excluded: staged.excluded},
       });
