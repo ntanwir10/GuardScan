@@ -2,7 +2,9 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import { GuardScanError } from '../utils/error-handler';
 import { MAX_SECRET_FILE_BYTES, SecretFinding, secretsDetector } from './secrets-detector';
+import { scanHygieneText } from './hygiene-scanner';
 import { lintStagedText, StagedLintFinding } from './staged-lint';
+import { Finding } from '../utils/reporter';
 
 export const STAGED_SCOPE = 'staged changes (secrets, lint, code patterns)';
 
@@ -21,6 +23,10 @@ export interface StagedExclusion {
 export interface StagedScanResult {
   findings: SecretFinding[];
   lint: StagedLintFinding[];
+  /** Agent-config, instruction, malware and code hygiene findings on the staged blob. */
+  hygiene: Finding[];
+  /** Staged agent configs the hygiene checks could not fully read (malformed or unexpected shapes). */
+  hygieneSkipped: number;
   excluded: StagedExclusion[];
 }
 
@@ -110,7 +116,7 @@ export function scanStagedChanges(root: string): StagedScanResult {
     else if (entry.mode === '160000') {excluded.push({path: entry.path, reason: 'submodule'});}
     else {blobs.push(entry);}
   }
-  const result: StagedScanResult = {findings: [], lint: [], excluded};
+  const result: StagedScanResult = {findings: [], lint: [], hygiene: [], hygieneSkipped: 0, excluded};
   if (blobs.length === 0) {return result;}
 
   // Sizes first, so oversized blobs are never loaded into memory.
@@ -130,6 +136,8 @@ export function scanStagedChanges(root: string): StagedScanResult {
       // Append one by one: spreading a large result into push() exceeds the engine's argument limit.
       for (const finding of secretsDetector.scanContent(blob.path, text)) {result.findings.push(finding);}
       for (const finding of lintStagedText(blob.path, text, blob.added)) {result.lint.push(finding);}
+      // Staged blob only. The payment-SDK rules need the whole inventory, so they stay off here.
+      for (const finding of scanHygieneText(blob.path, blob.path, text, {paymentSdk: false, onSkippedInput: () => {result.hygieneSkipped += 1;}})) {result.hygiene.push(finding);}
     }
   }
   return result;

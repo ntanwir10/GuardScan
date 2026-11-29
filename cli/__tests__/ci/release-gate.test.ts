@@ -33,7 +33,10 @@ describe('required GitHub release gate', () => {
         'integration',
       ],
     });
-    expect(gate?.steps?.[0]?.run).toContain('success success success success success success success success');
+    // Every upstream job is checked by name; a full run needs all eight to succeed.
+    expect(gate?.steps?.[0]?.run).toContain('test "$ALWAYS" = "success success success success success"');
+    expect(gate?.steps?.[0]?.run).toContain('expected="success success success"');
+    expect(gate?.steps?.[0]?.run).toContain('test "$ALWAYS" = "success success success success success" && test "$FULL_ONLY" = "$expected"');
     expect(workflow.jobs?.['publish-npm']).toBeUndefined();
     expect(workflow.jobs?.['create-release']).toBeUndefined();
 
@@ -50,6 +53,36 @@ describe('required GitHub release gate', () => {
     for (const unrelated of ['feature/user-auth', 'releasecandidate/1.1.0', 'reviewish/1.1.0']) {
       expect(matchesPullRequestBase(unrelated)).toBe(false);
     }
+  });
+
+  it('runs the full gate on pushes and the release pull request, and a light set on other pull requests', () => {
+    const workflow = yaml.load(fs.readFileSync(
+      path.resolve(__dirname, '../../../.github/workflows/ci.yml'),
+      'utf8'
+    )) as {
+      env?: Record<string, string>;
+      jobs?: Record<string, {if?: string; strategy?: {matrix?: {exclude?: Array<{node?: string}>}}; steps?: Array<{run?: string}>}>;
+    };
+    const full = "github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main' || startsWith(github.head_ref, 'release/')";
+    expect(workflow.env?.FULL_CI).toBe(`\${{ ${full} }}`);
+    for (const job of ['installed-package', 'package-manager', 'standalone']) {
+      expect(workflow.jobs?.[job]?.if).toBe(full);
+    }
+    for (const job of ['source-contract', 'lint', 'test', 'npm-artifact', 'integration']) {
+      expect(workflow.jobs?.[job]?.if).toBeUndefined();
+    }
+    expect(workflow.jobs?.test?.strategy?.matrix?.exclude).toEqual([
+      {node: "${{ (github.event_name == 'pull_request' && github.head_ref != 'release-please--branches--main' && !startsWith(github.head_ref, 'release/')) && '26.5.0' || 'none' }}"},
+    ]);
+    const step = (workflow.jobs?.['release-gate']?.steps?.[0] || {}) as {run?: string; env?: Record<string, string>};
+    // Results by name (needs.*.result order is not guaranteed); only the three full-run groups may be skipped.
+    expect(step.env?.ALWAYS?.replace(/\s+/g, ' ').trim()).toBe(
+      '${{ needs.source-contract.result }} ${{ needs.lint.result }} ${{ needs.test.result }} ${{ needs.npm-artifact.result }} ${{ needs.integration.result }}'
+    );
+    expect(step.env?.FULL_ONLY?.trim()).toBe(
+      '${{ needs.installed-package.result }} ${{ needs.package-manager.result }} ${{ needs.standalone.result }}'
+    );
+    expect(step.run).toContain('if [ "$FULL_CI" = true ]; then expected="success success success"; else expected="skipped skipped skipped"; fi');
   });
 
   it('runs every Node CLI workflow job on the package-supported runtime', () => {

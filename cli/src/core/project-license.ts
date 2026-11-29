@@ -1,0 +1,105 @@
+import * as path from 'path';
+import { parse as parseToml } from 'smol-toml';
+import { readInventoryText } from './package-inventory';
+
+export type ProjectType = 'proprietary' | 'open-source';
+
+export interface ProjectLicense {
+  /** SPDX identifier or expression as declared, or `proprietary` when none is. */
+  license: string;
+  projectType: ProjectType;
+  source: 'config' | 'package.json' | 'pyproject.toml' | 'Cargo.toml' | 'composer.json' | 'assumed';
+  /** True when no license was declared and `proprietary` is only a default. */
+  assumed: boolean;
+}
+
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const NOT_OPEN_SOURCE = /^(?:unlicensed|proprietary|commercial|see license in .{1,200})$/i;
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined;
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function readManifest(repoPath: string, name: string): string | undefined {
+  try {
+    return readInventoryText(path.join(repoPath, name), {maxBytes: MAX_MANIFEST_BYTES, noFollow: true});
+  } catch {
+    return undefined; // Missing or unreadable: the next manifest, then the assumption, decides.
+  }
+}
+
+function json(repoPath: string, name: string): Record<string, unknown> | undefined {
+  const raw = readManifest(repoPath, name);
+  try {return raw === undefined ? undefined : record(JSON.parse(raw));} catch {return undefined;}
+}
+
+function toml(repoPath: string, name: string): Record<string, unknown> | undefined {
+  const raw = readManifest(repoPath, name);
+  try {return raw === undefined ? undefined : parseToml(raw);} catch {return undefined;}
+}
+
+/** package.json: `license` string, the legacy `{type}` object, or the legacy `licenses` array. */
+function fromPackageJson(data: Record<string, unknown>): string | undefined {
+  const license = data.license;
+  if (Array.isArray(data.licenses) && license === undefined) {
+    const types = data.licenses.map(item => text(record(item)?.type)).filter((item): item is string => !!item);
+    return types.length ? `(${types.join(' OR ')})` : undefined;
+  }
+  return text(license) ?? text(record(license)?.type);
+}
+
+/** pyproject.toml: PEP 639 `project.license` string, PEP 621 `{text}`, or Poetry's `tool.poetry.license`. */
+function fromPyproject(data: Record<string, unknown>): string | undefined {
+  const declared = record(data.project)?.license;
+  return text(declared) ?? text(record(declared)?.text) ?? text(record(record(data.tool)?.poetry)?.license);
+}
+
+/** composer.json: a string, or an array of alternatives. */
+function fromComposer(data: Record<string, unknown>): string | undefined {
+  const license = data.license;
+  if (Array.isArray(license)) {
+    const ids = license.map(text).filter((item): item is string => !!item);
+    return ids.length ? (ids.length === 1 ? ids[0] : `(${ids.join(' OR ')})`) : undefined;
+  }
+  return text(license);
+}
+
+// Only a GPL-family project license can absorb strong-copyleft dependencies; permissive and other licenses
+// keep the proprietary risk rules, so a GPL dependency in an MIT project is still reported.
+const ABSORBS_COPYLEFT = /(?:^|[^A-Za-z0-9])(?:AGPL|GPL)(?=$|[^A-Za-z0-9])/i;
+
+function classified(license: string, source: ProjectLicense['source']): ProjectLicense {
+  const projectType = !NOT_OPEN_SOURCE.test(license) && ABSORBS_COPYLEFT.test(license) ? 'open-source' : 'proprietary';
+  return {license, projectType, source, assumed: false};
+}
+
+/**
+ * The project's own license. An explicit `override` (configuration `projectLicense`) wins, then the
+ * first manifest that declares one. With none declared it is `proprietary`, flagged `assumed` so callers report it.
+ */
+export function resolveProjectLicense(repoPath: string, override?: string): ProjectLicense {
+  const configured = text(override);
+  if (configured) {return classified(configured, 'config');}
+  const candidates: Array<[ProjectLicense['source'], () => string | undefined]> = [
+    ['package.json', () => { const data = json(repoPath, 'package.json'); return data && fromPackageJson(data); }],
+    ['pyproject.toml', () => { const data = toml(repoPath, 'pyproject.toml'); return data && fromPyproject(data); }],
+    ['Cargo.toml', () => text(record(toml(repoPath, 'Cargo.toml')?.package)?.license)],
+    ['composer.json', () => { const data = json(repoPath, 'composer.json'); return data && fromComposer(data); }],
+  ];
+  for (const [source, read] of candidates) {
+    const license = read();
+    if (license) {return classified(license, source);}
+  }
+  return {license: 'proprietary', projectType: 'proprietary', source: 'assumed', assumed: true};
+}
+
+/** One-line notice for a defaulted license; undefined when the license was declared. */
+export function projectLicenseNotice(resolved: ProjectLicense): string | undefined {
+  return resolved.assumed
+    ? 'No project license declared (package.json, pyproject.toml, Cargo.toml, composer.json or the projectLicense setting); assuming proprietary for license checks.'
+    : undefined;
+}

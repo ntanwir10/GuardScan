@@ -368,6 +368,27 @@ export class SecretsDetector {
         severity: 'critical' as const,
         recommendation: 'Rotate Stripe API key immediately',
       },
+      // OpenAI API Key (legacy and project/service-account/admin formats). `(?<=^-)` accepts a
+      // deleted line in a history diff, where `git show` prefixes the key with `-`.
+      {
+        pattern: /(?:(?<![A-Za-z0-9_-])|(?<=^-))sk-[A-Za-z0-9]{48}(?![A-Za-z0-9_-])/g,
+        type: 'OpenAI API Key',
+        severity: 'critical' as const,
+        recommendation: 'Revoke the OpenAI API key and create a new one',
+      },
+      {
+        pattern: /(?:(?<![A-Za-z0-9_-])|(?<=^-))sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{48,}(?![A-Za-z0-9_-])/g,
+        type: 'OpenAI Project API Key',
+        severity: 'critical' as const,
+        recommendation: 'Revoke the OpenAI API key and create a new one',
+      },
+      // Anthropic API Key
+      {
+        pattern: /(?:(?<![A-Za-z0-9_-])|(?<=^-))sk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{93}AA(?![A-Za-z0-9_-])/g,
+        type: 'Anthropic API Key',
+        severity: 'critical' as const,
+        recommendation: 'Revoke the Anthropic API key and create a new one',
+      },
       // Private Key (RSA, SSH)
       {
         pattern: /-----BEGIN (RSA |OPENSSH |DSA |EC )?PRIVATE KEY-----/g,

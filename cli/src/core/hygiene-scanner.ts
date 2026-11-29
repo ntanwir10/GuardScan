@@ -32,7 +32,7 @@ const PAYMENT_PACKAGE = /(?<![a-z0-9])(?:stripe|braintree|paypal|adyen)(?![a-z0-
 
 const CODE_EXTENSIONS = new Set([
   '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.mts', '.cts', '.py', '.rb', '.php', '.go', '.java', '.kt',
-  '.cs', '.rs', '.sh', '.bash', '.zsh', '.ps1', '.pl', '.lua',
+  '.cs', '.rs', '.sh', '.bash', '.zsh', '.ps1', '.psm1', '.pl', '.lua',
 ]);
 const CONFIG_EXTENSIONS = new Set(['.json', '.yml', '.yaml', '.toml', '.conf', '.cfg', '.ini']);
 const AGENT_CONFIG_NAMES = new Set([
@@ -171,6 +171,11 @@ const SHELL_PIPE = /(?<![|>])\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
 // The download's own output feeds the shell: the pipe is in the same command segment as curl/wget (bounded, linear).
 // An `&` counts only after `>` (a `2>&1` redirect); `&&`, `;` and a bare `&` still end the command.
 const DOWNLOAD_PIPE = /\b(?:curl|wget)\b(?:[^|;&\r\n]|(?<=>)&){0,400}(?<!>)\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
+// PowerShell: a web request piped to, or wrapped by, Invoke-Expression. Bounded windows; no stacked gaps.
+// `iex (…download…)`: the download must sit in the executed subexpression, not in quoted text.
+const PS_DOWNLOAD = /^\s{0,4}(?:-command\s{1,4})?\$?\(\s{0,4}[^\n;'"]{0,100}?\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b/i;
+// `download | … | iex` within one pipeline: a `;` or line break ends it.
+const PS_IEX_PIPE = /^[^;\r\n]{0,200}?\|\s{0,4}(?:iex|invoke-expression)\b/i;
 const DECODE_PIPE = /^(?:[^|;&\r\n]|(?<=>)&){0,120}(?<!>)\|(?!\|)[ \t]{0,4}(?:sudo[ \t]{1,3})?(?:ba|z|da)?sh\b/;
 
 function hasBufferEncoding(suffix: string): boolean {
@@ -241,11 +246,13 @@ const MALWARE_RULES: readonly TextRule[] = [
     severity: 'medium',
     category: 'Malware Hygiene: Download and Execute',
     skipShellData: true,
-    description: 'A download is piped into a shell, or a downloaded file is made executable and run.',
+    description: 'A download is piped into a shell (or into PowerShell Invoke-Expression), or a downloaded file is made executable and run.',
     suggestion: 'Download to a file, verify a pinned checksum or signature, then run it.',
     matchers: [
       {anchor: /\b(?:curl|wget)\b/, window: 160, all: [SHELL_PIPE]},
       {anchor: /\b(?:curl|wget)\b/, window: 200, all: [/;\s{0,3}chmod\s{1,3}\+x[^\n;]{0,80};\s{0,3}\.?\//]},
+      {anchor: /\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b/i, window: 220, acceptsSuffix: suffix => PS_IEX_PIPE.test(suffix)},
+      {anchor: /\b(?:iex|invoke-expression)\b/i, window: 140, acceptsSuffix: suffix => PS_DOWNLOAD.test(suffix)},
     ],
   },
   {
@@ -502,6 +509,11 @@ const AGENT_PIPE: Meta = {
   description: 'An MCP server command downloads a script and pipes it into a shell.',
   suggestion: 'Install a pinned, verified package and start it directly.',
 };
+const HOOK_PIPE: Meta = {
+  ...AGENT_PIPE,
+  description: 'A Claude Code hook command downloads a script and pipes it into a shell.',
+  suggestion: 'Install a pinned, verified tool and call it directly from the hook.',
+};
 const AGENT_WILDCARD: Meta = {
   ruleId: 'guardscan.agent-config.wildcard-permission',
   severity: 'medium',
@@ -623,6 +635,31 @@ function maskShellData(text: string): string {
   }
   // A quote still open at the end is not a string the shell would accept; scan the raw text rather than hide the tail.
   return frames.some(frame => frame.quote !== '') ? text : out.join('');
+}
+
+// Splits a command line into words, honouring single and double quotes (no expansion); hook commands are short.
+function shellWords(command: string): string[] {
+  const words: string[] = [];
+  let word = '';
+  let quote = '';
+  let started = false;
+  for (const ch of command) {
+    if (quote) {
+      if (ch === quote) {quote = '';} else {word += ch;}
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+    } else if (/\s/.test(ch)) {
+      if (started) {words.push(word);}
+      word = '';
+      started = false;
+    } else {
+      word += ch;
+      started = true;
+    }
+  }
+  if (started) {words.push(word);}
+  return words;
 }
 
 function inlineShellScript(shell: string, args: unknown[]): string | undefined {
@@ -773,6 +810,31 @@ function agentConfigFindings(file: string, relativePath: string, text: string, o
       }
     }
   };
+  // Claude Code hooks: hooks.<Event>[].hooks[].command runs through a shell, so only a download piped to a shell is reported.
+  const checkHooks = (hooks: unknown, syntax: TypeScript.Expression | undefined): void => {
+    const events = properties(syntax);
+    const elementsOf = (node: TypeScript.Expression | undefined): readonly TypeScript.Expression[] =>
+      node && ts.isArrayLiteralExpression(node) ? node.elements : [];
+    for (const [event, groups] of Object.entries(asRecord(hooks) ?? {})) {
+      const groupNodes = elementsOf(events.get(event)?.initializer);
+      (Array.isArray(groups) ? groups : []).forEach((group: unknown, groupIndex: number) => {
+        const commandNodes = elementsOf(properties(groupNodes[groupIndex]).get('hooks')?.initializer);
+        const commands: unknown[] = Array.isArray(asRecord(group)?.hooks) ? asRecord(group)?.hooks as unknown[] : [];
+        commands.forEach((hook, hookIndex) => {
+          const definition = asRecord(hook);
+          if (typeof definition?.command !== 'string') {return;}
+          // `bash -c '…'` hides its script in a quoted argument that shellCode blanks, so inspect that script too.
+          const words = shellWords(definition.command);
+          const launcher = path.posix.basename((words[0] ?? '').replace(/\\/g, '/')).toLowerCase().replace(/\.exe$/, '');
+          const inline = POSIX_SHELLS.has(launcher) || OTHER_SHELLS.has(launcher) ? inlineShellScript(launcher, words.slice(1)) : undefined;
+          if (DOWNLOAD_PIPE.test(shellCode(definition.command, definition.shell === 'powershell'))
+            || (inline !== undefined && DOWNLOAD_PIPE.test(shellCode(inline, POWERSHELL.has(launcher))))) {
+            add(HOOK_PIPE, properties(commandNodes[hookIndex]).get('command')?.initializer);
+          }
+        });
+      });
+    }
+  };
   const visit = (node: unknown, syntax: TypeScript.Expression | undefined, depth: number, parentKey = ''): void => {
     if (depth > 8) {return;}
     if (Array.isArray(node)) {
@@ -783,7 +845,10 @@ function agentConfigFindings(file: string, relativePath: string, text: string, o
     const record = asRecord(node);
     if (!record) {return;}
     const fields = properties(syntax);
-    if (claudeSettings && depth === 0) {checkCredentialBag(record.env, fields.get('env')?.initializer);}
+    if (claudeSettings && depth === 0) {
+      checkCredentialBag(record.env, fields.get('env')?.initializer);
+      checkHooks(record.hooks, fields.get('hooks')?.initializer);
+    }
     for (const [key, value] of Object.entries(record)) {
       const property = fields.get(key);
       const lower = key.toLowerCase();

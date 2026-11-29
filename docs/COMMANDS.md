@@ -235,13 +235,15 @@ Options:
   -h, --help                 display help for command
 ```
 
-`--staged` scans only what the next commit would contain. It reads each staged blob from the Git index by object ID and never reads the working tree, so a partially staged file is judged by its staged version. Git history is not scanned. Results report the scope as "staged changes (secrets, lint, code patterns)".
+`--staged` scans only what the next commit would contain. It reads each staged blob from the Git index by object ID and never reads the working tree, so a partially staged file is judged by its staged version. It also runs the agent-config, instruction-file, and malware hygiene checks on each staged blob (the payment checks need the whole dependency inventory and stay off). Git history is not scanned. Results report the scope as "staged changes (secrets, lint, code patterns)".
 
 - Secrets are checked in the whole staged blob.
 - Lint and code-pattern rules check only the lines the commit adds: every line of a new file, and the added lines of a modified file. An issue already in a touched file is not reported. When Git shows no text diff for a modified file (it was binary before, or `.gitattributes` sets `-diff`), every line is checked.
 - Symlinks, submodules, binary blobs (a NUL byte in the first 8000 bytes), and blobs larger than 2 MiB are not scanned, for secrets or line checks. Each one is listed as excluded in the console summary, the Markdown summary, and the `secrets` scanner's `metadata.excluded` in JSON. Exclusions do not fail the run.
 - An index with unmerged paths, a directory outside a Git work tree, or a Git failure exits `2`.
 - `--staged` cannot be combined with `--files`, `--licenses`, `--cve`, `--ai-fix`, or `--interactive`.
+
+License checks (`--licenses` on `scan` and `security`, and `sbom`) judge dependencies against the project's own license: the `projectLicense` setting in the configuration file if set, else the license declared in `package.json`, `pyproject.toml`, `Cargo.toml`, or `composer.json`. With none declared, GuardScan warns and assumes `proprietary`. When license scanning runs, the license it used is recorded in the `licenses` scanner metadata of the scan results.
 
 Line checks run in the same `secrets` scanner task and are told apart by rule ID. Rules are chosen by file extension: JS/TS (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`), Python (`.py`), Ruby (`.rb`), PHP (`.php`), Go (`.go`), and Java (`.java`). The first two rules apply to every text file.
 
@@ -280,7 +282,7 @@ Under `--ci` the default threshold is `high`; without `--ci`, no severity blocks
 Notes:
 
 - Agent checks report literal secret options, remote plain HTTP, shell launchers, blanket tool grants, and risky instruction text. The high-severity download rule requires a pipe into a shell in a supported POSIX shell's inline command. Unreadable or malformed agent configs mark hygiene coverage partial.
-- `--staged` does not run these checks; it keeps its secrets and line checks only.
+- `--staged` runs the agent-config, instruction-file, and malware checks on the staged blob content only; the payment checks stay off.
 - Every pattern is linear time: it finds a literal marker, then checks a bounded window around it. Each rule reports at most 25 hits per file.
 - Files over 2 MiB and files containing a NUL byte are skipped. A symlink is skipped and marks the scanner's coverage partial, as for the other scanners.
 - A repository that names a payment SDK only in a manifest that GuardScan cannot parse gets no payment findings.

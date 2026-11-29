@@ -7,6 +7,7 @@ import {
   DependencyInsightsCoverage,
   DependencyInsightsReport,
 } from '../core/dependency-insights';
+import { projectLicenseNotice, resolveProjectLicense } from '../core/project-license';
 import { licenseScanner, LicenseReport } from '../core/license-scanner';
 import { linterIntegration } from '../core/linter-integration';
 import { locCounter } from '../core/loc-counter';
@@ -148,7 +149,10 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
     console.log(executionNotices.join('\n'));
 
     // One inventory and one license report feed CVE, license, and SBOM work.
-    const licenseReportPromise = licenseScanner.scan(repoInfo.path, 'proprietary', {
+    const projectLicense = resolveProjectLicense(repoInfo.path, config.projectLicense);
+    const licenseNotice = projectLicenseNotice(projectLicense);
+    if (licenseNotice) {console.warn(chalk.yellow(licenseNotice));}
+    const licenseReportPromise = licenseScanner.scan(repoInfo.path, projectLicense.projectType, {
       offline,
       runProjectCode: executionPolicy.runProjectCode,
       networkIsolation: executionPolicy.isolateProjectNetwork,
@@ -176,6 +180,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
         config.vulnerabilities?.enrichKnownExploited !== false,
       packageInventory: inventory,
       licenseReport: licenseReportPromise,
+      projectLicense: config.projectLicense,
       includeDependencyInsights,
       dependencyInsights: insightsPromise,
       customRules: resolveCustomRuleMode(options, config.customRules),
