@@ -99,6 +99,11 @@ function lexJs(
     }
     let kind = scanner.scan();
     if (kind === K.EndOfFileToken) {break;}
+    // After `}` a `/` divides (object literal) or starts a regex (block end), which only the parser can tell; a wrong
+    // guess could turn `/[//]/` into a comment that hides code, so report the file as unlexable (raw fallback).
+    if (!regexStarts && previous === K.CloseBraceToken && (kind === K.SlashToken || kind === K.SlashEqualsToken)) {
+      lexError = true;
+    }
     const regexStart = regexStarts ? regexStarts.has(scanner.getTokenStart()) : regexAllowedAfter(K, previous);
     if ((kind === K.SlashToken || kind === K.SlashEqualsToken) && regexStart) {
       kind = scanner.reScanSlashToken();

@@ -582,3 +582,17 @@ describe('seventh-review true positives', () => {
     expect(at(await api('users.js', 'module.exports = (req, res) => users.insert(req.body);\n'), 'Missing Input Validation')).toEqual([[1, 'high']]);
   });
 });
+
+describe('eighth-review true positives', () => {
+  it('scans raw when a regex may follow a statement block', () => {
+    expect(at(owasp('check.js', 'if (ok) {} /[//]/.test(value); eval(input);\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('keeps credentials in typed Go declarations', async () => {
+    expect((await compliance('main.go', 'var password string = "hunter2"\n')).map(v => v.type)).toContain('Hardcoded Credentials');
+  });
+
+  it('still drops a typed comparison', async () => {
+    expect((await compliance('main.go', 'if key == "PATH" {}\n')).map(v => v.type)).not.toContain('Hardcoded Credentials');
+  });
+});
