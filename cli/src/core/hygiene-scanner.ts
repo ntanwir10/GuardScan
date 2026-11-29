@@ -579,7 +579,8 @@ function shellCode(script: string, powershell = false): string {
 }
 
 const SHELL_FILE_EXTENSIONS = new Set(['.sh', '.bash', '.zsh']);
-const PIPED_TO_SHELL = /^[^\n;&|]{0,400}\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
+// The printed text reaches a shell at any later stage of the same pipeline (`echo '…' | bash`, `echo '…' | cat | sh`).
+const PIPED_TO_SHELL = /^[^\n;&]{0,400}?(?<!\|)\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
 
 const ECHO_COMMAND = /^\s{0,32}(?:echo|printf)\b/;
 const SEGMENT_BREAK = '\n;&|(';

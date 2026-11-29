@@ -107,9 +107,9 @@ export function hasCardDigits(line: string): boolean {
   return false;
 }
 
-// A credential-named identifier (`dbPassword`, `SECRET_KEY_BASE`, or `apiKey` with a type annotation) assigned a
-// non-empty quoted string. Comparisons (`key === 'PATH'`, `typeKeyword !== 'struct'`) do not count.
-const CREDENTIAL_ASSIGNMENT = /(?:password|secret|key)[\w$]{0,30}\s*(?::\s*[\w.<>[\]|]+\s*)?(?<![!=<>])=(?!=)\s*(['"])(?!\1)/i;
+// A credential-named identifier or subscript (`dbPassword`, `SECRET_KEY_BASE`, `config["password"]`, or `apiKey` with
+// a type annotation) assigned a non-empty quoted string. Comparisons (`key === 'PATH'`, `typeKeyword !== 'struct'`) do not count.
+const CREDENTIAL_ASSIGNMENT = /(?:password|secret|key)[\w$]{0,30}(?:['"]\s*\])?\s*(?::\s*[\w.<>[\]|]+\s*)?(?<![!=<>])=(?!=)\s*(['"])(?!\1)/i;
 
 // Word-line patterns (see wordLine). Two-piece ones use chain() so they stay linear on long lines.
 const PCI_CARD_NUMBER = chain([/\b(?:card|credit|debit)\b/, /\bnumbers?\b/]);

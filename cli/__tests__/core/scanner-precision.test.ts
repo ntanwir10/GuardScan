@@ -453,3 +453,27 @@ describe('keeps review-comment true positives', () => {
     expect(pii).toEqual(expect.arrayContaining([expect.stringContaining('Physical Address'), expect.stringContaining('Date of Birth')]));
   });
 });
+
+describe('keeps second-review true positives', () => {
+  it.each([
+    ['cfg.py', 'config["password"] = "hunter2"'],
+    ['cfg.py', "settings['SECRET_KEY'] = 'abc123'"],
+  ])('keeps credentials assigned through a subscript: %s %s', async (file, line) => {
+    expect((await compliance(file, `${line}\n`)).map(v => v.type)).toContain('Hardcoded Credentials');
+  });
+
+  it('still drops a subscript comparison', async () => {
+    expect((await compliance('cfg.py', 'if config["password"] == "x":\n    pass\n')).map(v => v.type)).not.toContain('Hardcoded Credentials');
+  });
+
+  it.each([
+    ['store.py', 'database.execute("INSERT INTO cards (cvv) VALUES (?)", [value])'],
+    ['store.js', 'database.run(`INSERT INTO cards (cvv) VALUES (?)`, [value]);'],
+  ])('keeps card data stored through embedded SQL: %s', async (file, line) => {
+    expect((await compliance(file, `${line}\n`)).map(v => v.type)).toEqual(expect.arrayContaining(['CVV/CVC Storage', 'Unencrypted Cardholder Data']));
+  });
+
+  it('keeps prose that starts with an SQL-like word blanked', async () => {
+    expect((await compliance('ui.js', "const tip = 'Select a card from the list';\n")).filter(v => v.standard === 'PCI-DSS')).toEqual([]);
+  });
+});

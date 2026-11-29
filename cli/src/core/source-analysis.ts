@@ -134,11 +134,15 @@ export function codeView(content: string, file: string): string {
 }
 
 const FIELD_NAME = /^[A-Za-z_$][\w$-]{0,63}$/;
+// shortcut: uppercase keywords only, so prose such as "Select a file from the list" stays blanked; lowercase SQL is
+// still blanked until a real SQL tokenizer is worth it.
+const SQL_STATEMENT = /^\s*(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|SELECT\s[^]*?\sFROM|CREATE\s+TABLE)\s/;
 
 /**
- * `code` (the codeView of `content`) with short identifier-like string bodies put back: `form["card_number"]`,
- * `os.environ['API_TOKEN']` and `{status: 'unhealthy'}` name fields and values, while prose, paths and patterns stay
- * blanked. One pass: each quote pair is visited once.
+ * `code` (the codeView of `content`) with field-naming string bodies put back: short identifier-like ones
+ * (`form["card_number"]`, `os.environ['API_TOKEN']`, `{status: 'unhealthy'}`) and SQL statements
+ * (`db.execute("INSERT INTO cards (cvv) VALUES (?)")`), whose table and column names are code. Prose, paths and
+ * patterns stay blanked. One pass: each quote pair is visited once.
  */
 export function withFieldNames(content: string, code: string): string {
   if (code === content) {
@@ -148,15 +152,20 @@ export function withFieldNames(content: string, code: string): string {
   let kept = 0;
   for (let i = 0; i < code.length; i++) {
     const quote = code[i];
-    if ((quote !== '"' && quote !== "'") || content[i] !== quote) {
+    if ((quote !== '"' && quote !== "'" && quote !== '`') || content[i] !== quote) {
       continue;
     }
     const end = code.indexOf(quote, i + 1);
     if (end < 0) {
       break;
     }
+    if (code.slice(i + 1, end).trim() !== '') {
+      // Not one blanked literal (a template with `${…}` kept): move on without consuming the closing delimiter.
+      if (quote !== '`') {i = end;}
+      continue;
+    }
     const body = content.slice(i + 1, end);
-    if (end - i - 1 <= 64 && FIELD_NAME.test(body) && code.slice(i + 1, end).trim() === '') {
+    if ((quote !== '`' && end - i - 1 <= 64 && FIELD_NAME.test(body)) || SQL_STATEMENT.test(body)) {
       parts.push(code.slice(kept, i + 1), body);
       kept = end;
     }
