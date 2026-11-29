@@ -45,6 +45,20 @@ export interface ReviewMetadata {
   };
 }
 
+/**
+ * A concrete way to confirm a fix, only for findings whose scanner can say how. Derived from the
+ * category, so JSON and SARIF are unchanged, and never from the finding's text, which can hold a secret.
+ */
+export function verificationStep(finding: Pick<Finding, 'category'>): string | undefined {
+  if (/^(?:Secret Detection|Secret in Git History): /.test(finding.category)) {
+    return 'Rotate the credential and confirm the old one is revoked at its provider, then rerun `guardscan security --offline --no-cve` and confirm this finding is gone.';
+  }
+  if (finding.category.startsWith('Dependency Vulnerability (')) {
+    return 'Upgrade the package, then rerun `guardscan vuln` and confirm this advisory is no longer listed.';
+  }
+  return undefined;
+}
+
 export class Reporter {
   /**
    * Generate Markdown report
@@ -130,6 +144,10 @@ export class Reporter {
           }
           if (finding.suggestion) {
             markdown += `**Suggestion:** ${finding.suggestion}\n\n`;
+          }
+          const check = verificationStep(finding);
+          if (check) {
+            markdown += `**How to check the fix:** ${check}\n\n`;
           }
         }
       }
