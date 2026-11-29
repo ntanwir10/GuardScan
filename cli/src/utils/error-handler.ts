@@ -135,7 +135,7 @@ export function handleCommandError(
 
   // Display user-friendly error message
   console.error(chalk.red(`\n✗ ${context} failed: ${userMessage}`));
-  if (details && process.env.GUARDSCAN_DEBUG === 'true') {
+  if (details) {
     console.error(chalk.gray(`  Details: ${details}`));
   }
 
