@@ -1,0 +1,123 @@
+name: GuardScan
+description: Run GuardScan security checks, fail the build on a severity threshold and upload SARIF to code scanning.
+author: ntanwir10
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  command:
+    description: GuardScan command to run. One of security or scan.
+    required: false
+    default: security
+  fail-on:
+    description: Fail at or above this severity. One of critical, high, medium, low or info.
+    required: false
+    default: high
+  offline:
+    description: Pass --offline --no-cve so no network-backed checks run. One of true or false.
+    required: false
+    default: "false"
+  baseline-ref:
+    description: Git ref to compare against, passed to "scan --baseline-ref". Only with command scan, and requires GuardScan 1.2.0 or later.
+    required: false
+    default: ""
+  sarif-file:
+    description: SARIF output path, relative to the workspace.
+    required: false
+    default: guardscan.sarif
+  upload-sarif:
+    description: Upload the SARIF file with github/codeql-action/upload-sarif. The job needs security-events write. One of true or false.
+    required: false
+    default: "true"
+  working-directory:
+    description: Directory to scan, relative to the workspace.
+    required: false
+    default: "."
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      with:
+        node-version: 22
+
+    - name: Validate inputs
+      shell: bash
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_OFFLINE: ${{ inputs.offline }}
+        INPUT_BASELINE_REF: ${{ inputs.baseline-ref }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        fail() { echo "::error::$1"; exit 1; }
+        case "$INPUT_COMMAND" in security|scan) ;; *) fail "command must be security or scan" ;; esac
+        case "$INPUT_FAIL_ON" in critical|high|medium|low|info) ;; *) fail "fail-on must be critical, high, medium, low or info" ;; esac
+        case "$INPUT_OFFLINE" in true|false) ;; *) fail "offline must be true or false" ;; esac
+        case "$INPUT_UPLOAD_SARIF" in true|false) ;; *) fail "upload-sarif must be true or false" ;; esac
+        if [ -n "$INPUT_BASELINE_REF" ]; then
+          [ "$INPUT_COMMAND" = scan ] || fail "baseline-ref requires command scan"
+          [[ "$INPUT_BASELINE_REF" =~ ^[A-Za-z0-9_][A-Za-z0-9._/@~^-]*$ ]] || fail "baseline-ref is not a valid git ref"
+        fi
+        # Relative paths only, no parent traversal, and never an option-looking value.
+        for p in "$INPUT_SARIF_FILE" "$INPUT_WORKING_DIRECTORY"; do
+          [[ "$p" =~ ^[A-Za-z0-9_.][A-Za-z0-9_./-]*$ ]] || fail "paths must be relative and use only letters, digits, . _ / -"
+          [[ "/$p/" != *"/../"* ]] || fail "paths must not contain .."
+        done
+        [ -d "$GITHUB_WORKSPACE/$INPUT_WORKING_DIRECTORY" ] || fail "working-directory does not exist"
+
+    - name: Install GuardScan
+      shell: bash
+      env:
+        # Release Please keeps this equal to the published CLI version.
+        GUARDSCAN_VERSION: 1.1.2 # x-release-please-version
+      run: |
+        set -euo pipefail
+        npm install -g --ignore-scripts "guardscan@${GUARDSCAN_VERSION}"
+        guardscan --version
+
+    - name: Initialize GuardScan
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: guardscan --no-telemetry init
+
+    - name: Run GuardScan
+      id: scan
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_OFFLINE: ${{ inputs.offline }}
+        INPUT_BASELINE_REF: ${{ inputs.baseline-ref }}
+        INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+      run: |
+        set -uo pipefail
+        args=("$INPUT_COMMAND" --ci --format sarif --output "$GITHUB_WORKSPACE/$INPUT_SARIF_FILE" --fail-on "$INPUT_FAIL_ON")
+        if [ "$INPUT_OFFLINE" = true ]; then args+=(--offline --no-cve); fi
+        if [ -n "$INPUT_BASELINE_REF" ]; then args+=(--baseline-ref "$INPUT_BASELINE_REF"); fi
+        guardscan "${args[@]}"
+        code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ -f "$GITHUB_WORKSPACE/$INPUT_SARIF_FILE" ]; then echo "sarif=true" >> "$GITHUB_OUTPUT"; fi
+        exit 0
+
+    - name: Upload SARIF
+      if: always() && inputs.upload-sarif == 'true' && steps.scan.outputs.sarif == 'true'
+      uses: github/codeql-action/upload-sarif@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+
+    - name: Apply GuardScan result
+      if: always() && steps.scan.outputs.exit-code != '0'
+      shell: bash
+      env:
+        SCAN_EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
+      run: |
+        echo "::error::GuardScan exited with code ${SCAN_EXIT_CODE:-unknown}"
+        exit 1

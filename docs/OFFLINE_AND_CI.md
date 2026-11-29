@@ -92,6 +92,42 @@ jobs:
 
 `guardscan init` in CI persists offline mode, and `security` only scans dependencies with `--cve`. For online CVE coverage, run `guardscan config --offline=false` after `init` and add `--cve` (and drop `--offline --no-cve`). To reuse a snapshot restored from your own cache, keep `--offline` and add `--cve`. SARIF upload also requires code scanning to be enabled for the repository.
 
+## GitHub Action
+
+The repository root is a composite Action that runs the workflow above for you: it sets up Node 22, installs a pinned GuardScan with `npm install -g --ignore-scripts`, runs `guardscan init`, runs the scan with `--ci --format sarif`, and uploads the SARIF.
+
+```yaml
+name: GuardScan
+on: [push, pull_request]
+
+jobs:
+  guardscan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # needed to upload SARIF
+      actions: read            # also needed for upload-sarif in private repositories
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ntanwir10/GuardScan@v1.2.0 # x-release-please-version
+        with:
+          fail-on: high
+```
+
+The Action is available from v1.2.0. Pin it to a release tag, or to a full commit SHA if your policy requires it. Each release tag installs the GuardScan version of the same number.
+
+| Input | Default | Description |
+|---|---|---|
+| `command` | `security` | `security` or `scan` |
+| `fail-on` | `high` | `critical`, `high`, `medium`, `low` or `info` |
+| `offline` | `false` | `true` adds `--offline --no-cve` |
+| `baseline-ref` | empty | Passed to `scan --baseline-ref` only when set. Requires `command: scan` and GuardScan 1.2.0 or later (the flag is not in 1.1.x) |
+| `sarif-file` | `guardscan.sarif` | SARIF path relative to the workspace |
+| `upload-sarif` | `true` | Upload with `github/codeql-action/upload-sarif`; the job needs `security-events: write` |
+| `working-directory` | `.` | Directory to scan. GuardScan scans the git repository that contains it |
+
+Inputs reach the scripts only through environment variables, `command`, `fail-on` and the booleans are checked against allowlists, and every third-party action inside it is pinned by commit SHA. The SARIF is uploaded even when the scan fails the build, and the step then fails the job with the scan's exit code.
+
 ## Pre-commit hook
 
 Run `guardscan hook install` in the repository. It adds a managed block to the pre-commit hook that runs `guardscan security --staged --ci`, which scans only the staged changes and never reads the working tree. It checks staged files for secrets, and the lines the commit adds for lint and code patterns. By default only merge-conflict markers and high or critical secrets block the commit; other findings are reported in the JSON report. To block code patterns too, install it with `guardscan hook install --fail-on medium`. Running `guardscan hook install` again without `--fail-on` restores the default `high`, and `guardscan hook status` shows the threshold in use. See the [rule list](COMMANDS.md#guardscan-security). The block fails closed: a scanner exit above `2`, including a missing `guardscan`, blocks the commit with `2`. It keeps any existing shell hook and honors `core.hooksPath`. Use `guardscan hook status` to check it and `guardscan hook uninstall` to remove it. See [`guardscan hook`](COMMANDS.md#guardscan-hook).
