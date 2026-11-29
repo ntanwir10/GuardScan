@@ -658,3 +658,22 @@ describe('tenth-review cases', () => {
     expect(at(findings, 'Missing Rate Limiting')).toEqual([[1, 'high']]);
   });
 });
+
+describe('eleventh-review true positives', () => {
+  it('keeps a shell call whose template argument is on the next line', () => {
+    const content = "import {exec} from 'node:child_process';\nexec(\n  `rm -rf ${req.query.path}`\n);\n";
+    expect(at(owasp('run.ts', content), 'command-injection')).toContainEqual([2, 'critical']);
+  });
+
+  it('keeps eval after a regex that follows a for-await header', () => {
+    const content = 'async function run(xs) { for await (const x of xs) /[//]/.test(x); eval(input); }\n';
+    expect(at(owasp('loop.js', content), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+});
+
+describe('multi-line shell call reporting', () => {
+  it('reports a shell call on the next line only once, on its own line', () => {
+    const content = "import {exec} from 'child_process';\nwrap(\n  exec('ls ' + dir)\n);\n";
+    expect(at(owasp('run.ts', content), 'command-injection').map(([line]) => line)).toEqual([3]);
+  });
+});

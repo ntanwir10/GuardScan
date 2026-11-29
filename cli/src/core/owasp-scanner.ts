@@ -201,7 +201,9 @@ export class OwaspScanner {
       findings.push(...this.checkCryptography(line, filePath, lineNum, language, lines, i));
 
       // A03: Injection
-      findings.push(...this.checkInjection(line, code, filePath, lineNum, receiverRule));
+      // A call that opens at the end of the line (`exec(` then the argument) is checked with its next line.
+      const callCode = /\b(?:exec|spawn|system|popen)\s*\(\s*$/.test(code) ? `${code} ${codeLines[i + 1] ?? ''}` : code;
+      findings.push(...this.checkInjection(line, callCode, filePath, lineNum, receiverRule));
 
       // A04: Insecure Design
       findings.push(...this.checkInsecureDesign(line, filePath, lineNum, language));

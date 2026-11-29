@@ -79,6 +79,7 @@ function lexJs(
     t.length < open + close ? t : t.slice(0, open) + blank(t.slice(open, t.length - close)) + t.slice(t.length - close);
   const templateDepth: number[] = [];
   let previous: TS.SyntaxKind | undefined;
+  let beforePrevious: TS.SyntaxKind | undefined;
   let lineBreak = false;
   const controlParens: boolean[] = [];
 
@@ -130,12 +131,14 @@ function lexJs(
       // A keyword right after `.` or `?.` is a property name (`obj.default / 2`): an operand, like an identifier.
       const property = (previous === K.DotToken || previous === K.QuestionDotToken) &&
         kind >= K.FirstKeyword && kind <= K.LastKeyword;
-      // The `)` closing `if (…)`, `while (…)`, `for (…)` or `with (…)` ends a condition, so a regex may follow it.
+      // The `)` closing `if (…)`, `while (…)`, `for (…)`, `for await (…)` or `with (…)` ends a condition, so a regex may
+      // follow it.
       if (kind === K.OpenParenToken) {
         controlParens.push(previous === K.IfKeyword || previous === K.WhileKeyword || previous === K.ForKeyword ||
-          previous === K.WithKeyword);
+          previous === K.WithKeyword || (previous === K.AwaitKeyword && beforePrevious === K.ForKeyword));
       }
       const controlClose = kind === K.CloseParenToken && controlParens.pop() === true;
+      beforePrevious = previous;
       previous = nonNull ? K.CloseParenToken : property ? K.Identifier : controlClose ? K.SemicolonToken : kind;
       lineBreak = false;
     }
