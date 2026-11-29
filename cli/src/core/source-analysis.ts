@@ -127,70 +127,16 @@ export function codeView(content: string, file: string): string {
     if (language === 'javascript' || language === 'typescript') {
       return maskJs(content, file, language) ?? content;
     }
-    // shortcut: PHP and Ruby strings can span lines and run code inside them (`"{$o->{eval($x)}}"`, `#{…}`), which
-    // the line-oriented lexer does not model, and PHP templates mix in HTML quotes; scan both raw until it does. The
-    // same holds for Python 3.12 f-strings that reuse their quote inside `{…}`.
-    if (language === 'php' || language === 'ruby' || (language === 'python' && hasComplexFString(content))) {
+    // shortcut: PHP, Ruby and Python strings can span lines and run code inside them (`"{$o->{eval($x)}}"`, `#{…}`,
+    // f-string expressions, `exec("…")` payloads), which the line-oriented lexer does not model, and PHP templates mix
+    // in HTML quotes; scan these languages raw until it does.
+    if (language === 'php' || language === 'ruby' || language === 'python') {
       return content;
     }
     return lexSource(content, language).code;
   } catch {
     return content;
   }
-}
-
-const F_STRING_START = /\b(?:[fF][rR]?|[rR][fF])(["'])/g;
-
-/**
- * True when a Python f-string has a quote inside `{…}` that the lexer's brace counting cannot follow: the f-string's
- * own quote (`f"{d["x"]}"`, Python 3.12+) or a quoted brace (`f"{s.rstrip('}')}"`). Each f-string is scanned once,
- * up to its closing quote or the end of its line.
- */
-function hasComplexFString(content: string): boolean {
-  F_STRING_START.lastIndex = 0;
-  for (let match = F_STRING_START.exec(content); match; match = F_STRING_START.exec(content)) {
-    const quote = match[1];
-    let depth = 0;
-    let i = F_STRING_START.lastIndex;
-    if (content.startsWith(quote + quote, i)) {
-      // Triple-quoted: any quote inside `{…}` before the closing delimiter is treated as complex (conservative).
-      const end = content.indexOf(quote.repeat(3), i + 2);
-      const body = content.slice(i + 2, end < 0 ? content.length : end);
-      if (/\{[^}]*["']/.test(body)) {
-        return true;
-      }
-      F_STRING_START.lastIndex = end < 0 ? content.length : end + 3;
-      continue;
-    }
-    for (; i < content.length && (content[i] !== '\n' || depth > 0); i++) {
-      if (content[i] === '\n') {
-        return true; // a replacement expression spans lines (Python 3.12+)
-      }
-      const ch = content[i];
-      if (ch === '{') {
-        depth++;
-      } else if (ch === '}') {
-        depth = Math.max(0, depth - 1);
-      } else if (ch === quote) {
-        if (depth > 0) {
-          return true;
-        }
-        break;
-      } else if ((ch === '"' || ch === "'") && depth > 0) {
-        // A string inside the expression: complex when it holds a brace the lexer would count.
-        const close = content.indexOf(ch, i + 1);
-        const inner = content.slice(i + 1, close < 0 ? content.length : close);
-        if (/[{}\n]/.test(inner)) {
-          return true;
-        }
-        i = close < 0 ? content.length : close;
-      } else if (ch === '\\' && depth === 0) {
-        i++;
-      }
-    }
-    F_STRING_START.lastIndex = i + 1;
-  }
-  return false;
 }
 
 const FIELD_NAME = /^[A-Za-z_$][\w$-]{0,63}$/;
@@ -223,16 +169,23 @@ export function withFieldNames(content: string, code: string): string {
     if (end < 0) {
       break;
     }
+    const body = content.slice(i + 1, end);
+    const sql = SQL_STATEMENT.test(body) || (SQL_STATEMENT_ANY_CASE.test(body) &&
+      (SQL_PUNCTUATION.test(body) || DB_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i))));
     if (code.slice(i + 1, end).trim() !== '') {
-      // Not one blanked literal (a template with `${…}` kept): move on without consuming the closing delimiter.
-      if (quote !== '`') {i = end;}
+      // A template with `${…}` kept. An SQL one is put back whole (its interpolations are code either way); otherwise
+      // move on without consuming the closing delimiter.
+      if (quote === '`' && sql) {
+        parts.push(code.slice(kept, i + 1), body);
+        kept = end;
+        i = end;
+      } else if (quote !== '`') {
+        i = end;
+      }
       continue;
     }
-    const body = content.slice(i + 1, end);
     // Static template and Go raw-string bodies count too: the blank span above excludes `${…}` interpolation.
-    if ((end - i - 1 <= 64 && FIELD_NAME.test(body)) || SQL_STATEMENT.test(body) ||
-        (SQL_STATEMENT_ANY_CASE.test(body) &&
-          (SQL_PUNCTUATION.test(body) || DB_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i))))) {
+    if ((end - i - 1 <= 64 && FIELD_NAME.test(body)) || sql) {
       parts.push(code.slice(kept, i + 1), body);
       kept = end;
     }

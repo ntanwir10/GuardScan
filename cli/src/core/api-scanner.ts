@@ -46,7 +46,10 @@ function routesOn(code: string, line: string, following: () => [string, string] 
       [argCode, argLine] = [`${code} ${nextCode}`, `${line} ${nextLine}`];
     }
     const framework = /app|router/i.test(call[1]);
-    const pathLiteral = /['"`]/.test(argCode[end] ?? '') && argLine[end + 1] === '/';
+    // A path literal, also passed by keyword (FastAPI `path="/x"`, Flask `rule="/x"`).
+    const keyword = /^(?:path|rule)\s*=\s*/.exec(argCode.slice(end, end + 32));
+    const pathStart = end + (keyword ? keyword[0].length : 0);
+    const pathLiteral = /['"`]/.test(argCode[pathStart] ?? '') && argLine[pathStart + 1] === '/';
     if (pathLiteral || (framework && ROUTE_ARGUMENT.test(argCode.slice(end, end + 2048)))) {
       routes.push({verb: call[2].toLowerCase(), framework, server: SERVER_RECEIVER.test(call[1])});
     }

@@ -223,6 +223,9 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
  * undefined when the scanner hit an unterminated token and the view could be misaligned. Scanner only, no parse:
  * the parser's error recovery costs about 2 µs per character on hostile input, the scanner about 20 ns.
  */
+const STRING_CODE_SINK =
+  /\b(?:setTimeout|setInterval|setImmediate|Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction)\s*\(\s*['"`]/;
+
 export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
   const jsx = /\.[jt]sx$/i.test(filePath) || language === 'javascript';
   // shortcut: JSX text has no string delimiters (`<p>don't {eval(x)}</p>`), which only the parser can tell apart;
@@ -231,7 +234,8 @@ export function maskJs(content: string, filePath: string, language: 'javascript'
     return undefined;
   }
   const lexed = lexJs(getTs(), content, jsx, undefined, new Map(), true);
-  return lexed.lexError ? undefined : lexed.code;
+  // A string passed to a code-executing sink (`setTimeout('eval(x)')`, `Function('…')`) is code: keep the file raw.
+  return lexed.lexError || STRING_CODE_SINK.test(lexed.code) ? undefined : lexed.code;
 }
 
 export function analyzeJs(content: string, filePath: string, language: 'javascript' | 'typescript', verbatim = false): SourceAnalysis {

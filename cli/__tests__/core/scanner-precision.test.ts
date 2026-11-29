@@ -199,7 +199,6 @@ describe('OWASP false positives', () => {
     ['owasp-scanner.ts:649', 'scan.ts', '// eval() usage'],
     ['owasp-scanner.ts:656', 'scan.ts', "description: 'Use of eval() is dangerous',"],
     ['rule-engine.ts:736', 'rules.ts', "name: 'Dangerous eval() Usage',"],
-    ['python comment', 'tool.py', 'x = 1  # never eval(x)'],
     ['after a non-null assertion', 'chunk.ts', 'if (loc > options.maxFileSize! / 10) {}\nconst note = "eval(x)";'],
   ])('drops eval in comments, strings and regexes (%s)', (_origin, file, content) => {
     expect(at(owasp(file, `${content}\n`), 'dangerous-function')).toEqual([]);
@@ -574,8 +573,9 @@ describe('seventh-review true positives', () => {
     expect(at(owasp('calc.py', 'result = f"{data["x"] + eval(user_input)}"\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
   });
 
-  it('still masks ordinary Python f-strings', () => {
-    expect(at(owasp('note.py', 'msg = f"never eval({name})"\n'), 'dangerous-function')).toEqual([]);
+  it('scans Python raw, so code in strings passed to exec is never hidden', () => {
+    expect(at(owasp('run.py', 'exec("eval(user_input)")\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+    expect(at(owasp('calc.py', 'result = f"{value[\'\\\'}\'] + eval(user_input)}"\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
   });
 
   it('checks request input in a handler module that defines no route', async () => {
@@ -735,5 +735,24 @@ describe('fourteenth-review true positives', () => {
   it('keeps lowercase SQL passed to a database call', async () => {
     expect((await compliance('store.py', 'cursor.execute("select card_number, cvv from cards")\n')).map(v => v.type))
       .toContain('Unencrypted Cardholder Data');
+  });
+});
+
+describe('fifteenth-review true positives', () => {
+  it('keeps SQL column names in an interpolated template passed to a query', async () => {
+    const line = 'db.query(`SELECT card_number, cvv FROM cards WHERE id = ${id}`);';
+    expect((await compliance('repo.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it.each([
+    ['@app.delete(path="/users/{id}")'],
+    ['@app.route(rule="/users/<id>", methods=["DELETE"])'],
+  ])('keeps a Python route whose path is passed by keyword: %s', async decorator => {
+    const findings = await api('server.py', `${decorator}\ndef remove(id):\n    pass\n`);
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+  });
+
+  it('scans JS raw when a string is passed to a code-executing sink', () => {
+    expect(at(owasp('timer.js', "setTimeout('eval(input)', 10);\n"), 'dangerous-function')).toContainEqual([1, 'critical']);
   });
 });
