@@ -305,8 +305,8 @@ describe('compliance false positives', () => {
   it.each([
     ['resume-release-checkpoint.js:53', 'check.js', "const zip = path.join(directory, 'canonical.zip');"],
     ['verify-artifact-download.py:71', 'verify.py', 'def verify_zip(transport, directory):'],
-    ['sarif-schema-2.1.0.json:58', 'schema.json', '      "absoluteAddress": {'],
-    ['sarif-schema-2.1.0.json:59', 'schema.json', '        "description": "The address expressed as a byte offset from the start of the addressable region.",'],
+    ['sarif-schema-2.1.0.json:58', 'schema.json', '{"$schema": "http://json-schema.org/draft-07/schema#",\n      "absoluteAddress": {'],
+    ['sarif-schema-2.1.0.json:59', 'schema.json', '{"$schema": "http://json-schema.org/draft-07/schema#",\n        "description": "The address expressed as a byte offset from the start of the addressable region.",'],
     ['compliance-checker.ts:33', 'checker.ts', '/**\n * Same matches as /(email|e-mail).*[:=]\\s*[^\\s]+@[^\\s]+/i, in linear time\n */'],
   ])('drops GDPR PII on words that are not personal data (%s)', async (_origin, file, line) => {
     expect((await compliance(file, `${line}\n`)).filter(v => v.type === 'Unprotected PII')).toEqual([]);
@@ -754,5 +754,37 @@ describe('fifteenth-review true positives', () => {
 
   it('scans JS raw when a string is passed to a code-executing sink', () => {
     expect(at(owasp('timer.js', "setTimeout('eval(input)', 10);\n"), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+});
+
+describe('sixteenth-review true positives', () => {
+  it('keeps a Python decorator route whose path is a variable', async () => {
+    const findings = await api('server.py', '@app.delete(DELETE_PATH)\ndef remove(id):\n    pass\n');
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it.each([
+    ['eval?.("eval(input)");'],
+    ['(0, eval)("eval(input)");'],
+  ])('scans JS raw for optional and indirect eval of a string: %s', line => {
+    expect(at(owasp('run.js', `${line}\n`), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('does not take response text in a long handler as authentication', async () => {
+    const content = [
+      "app.delete('/users/:id', (req, res) => {",
+      '  users.remove(req.params.id);',
+      "  res.json({message: 'Ask an administrator to authorize a replacement account'});",
+      '});',
+    ].join('\n') + '\n';
+    expect(at(await api('server.js', content), 'Missing Authentication')).toEqual([[1, 'critical']]);
+  });
+
+  it.each([
+    ['{"address":{"line1":"123 Main St","city":"Boston","country":"US"}}'],
+    ['{"addresses":["123 Main St","45 Oak Ave"]}'],
+  ])('keeps structured address values in JSON data: %s', async line => {
+    expect((await compliance('users.json', `${line}\n`)).map(v => v.type)).toContain('Unprotected PII');
   });
 });

@@ -223,8 +223,9 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
  * undefined when the scanner hit an unterminated token and the view could be misaligned. Scanner only, no parse:
  * the parser's error recovery costs about 2 µs per character on hostile input, the scanner about 20 ns.
  */
+// Direct, optional (`eval?.(…)`) and indirect (`(0, eval)(…)`) calls.
 const STRING_CODE_SINK =
-  /\b(?:setTimeout|setInterval|setImmediate|Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction)\s*\(\s*['"`]/;
+  /\b(?:setTimeout|setInterval|setImmediate|Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction)\s*(?:\?\.\s*)?\(\s*['"`]|\(\s*0\s*,\s*eval\s*\)\s*\(\s*['"`]/;
 
 export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
   const jsx = /\.[jt]sx$/i.test(filePath) || language === 'javascript';

@@ -129,6 +129,10 @@ const GDPR_BIRTH_DATE = /\b(?:dob|birthday|birthdate|birth date|date of birth)\b
 const SOC2_DATA_STORE = /\b(?:database|databases|db|datastore|storage)\b/;
 // Every `"key": scalar` on a JSON line, so compact objects (`{"name":"A","address":"1 Main St"}`) show all their fields.
 const JSON_SCALAR_KEY = /"((?:[^"\\\n]|\\.){1,128})"\s*:(?!\s*[{[])/g;
+// Every key, for JSON data: an address may hold an object or an array (`{"address": {"city": …}}`).
+const JSON_ANY_KEY = /"((?:[^"\\\n]|\\.){1,128})"\s*:/g;
+// A JSON Schema describes fields (`"absoluteAddress": {`) rather than holding data.
+const JSON_SCHEMA_FILE = /"\$schema"\s*:|"properties"\s*:\s*\{/;
 
 /** Emits each file-level rule (one decided by what the whole file lacks) at most once per file, at its first line. */
 function oncePerFile(): (key: string) => boolean {
@@ -267,17 +271,19 @@ export class ComplianceChecker {
     const codeLines = codeContent.split('\n');
     const once = oncePerFile();
     const structured = language === 'json' || language === 'yaml';
+    const jsonSchema = language === 'json' && JSON_SCHEMA_FILE.test(content);
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (line.length > MAX_CHECKED_LINE_LENGTH) {continue;}
       const code = codeLines[i] ?? line;
       const lineNum = i + 1;
-      // Field-name rules read the name being assigned: code before the last `:`/`=`, or in JSON/YAML the key, and only
-      // when it holds a scalar (`"addresses": {` is a schema node, and prose in a "description" value is not a field).
+      // Field-name rules read the name being assigned: code before the last `:`/`=`, or in JSON/YAML the key (every key
+      // in JSON data; in a JSON Schema or YAML only one holding a scalar, since `"addresses": {` is a schema node there).
+      // Prose in a "description" value is never a field.
       const colon = line.indexOf(':');
       const fieldName = language === 'json'
-        ? [...line.matchAll(JSON_SCALAR_KEY)].map(match => wordLine(match[1])).join(' ')
+        ? [...line.matchAll(jsonSchema ? JSON_SCALAR_KEY : JSON_ANY_KEY)].map(match => wordLine(match[1])).join(' ')
         : structured
           ? (colon >= 0 && /^\s*[^\s{[]/.test(line.slice(colon + 1)) ? wordLine(line.slice(0, colon)) : '')
           : wordLine(code.slice(0, Math.max(code.lastIndexOf(':'), code.lastIndexOf('='), 0)));

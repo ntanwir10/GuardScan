@@ -50,7 +50,9 @@ function routesOn(code: string, line: string, following: () => [string, string] 
     const keyword = /^(?:path|rule)\s*=\s*/.exec(argCode.slice(end, end + 32));
     const pathStart = end + (keyword ? keyword[0].length : 0);
     const pathLiteral = /['"`]/.test(argCode[pathStart] ?? '') && argLine[pathStart + 1] === '/';
-    if (pathLiteral || (framework && ROUTE_ARGUMENT.test(argCode.slice(end, end + 2048)))) {
+    // A decorator (`@app.delete(DELETE_PATH)`) registers the decorated function, so any path argument counts.
+    const decorator = code[call.index - 1] === '@';
+    if (pathLiteral || (framework && (decorator || ROUTE_ARGUMENT.test(argCode.slice(end, end + 2048))))) {
       routes.push({verb: call[2].toLowerCase(), framework, server: SERVER_RECEIVER.test(call[1])});
     }
   }
@@ -223,7 +225,7 @@ export class APIScanner {
       // Missing authentication/authorization
       // A multi-line registration lists its middleware on the following lines.
       const argsEnd = routes[i].length > 0 ? callEnd(codeLines, i) : i;
-      if (framework && this.isMissingAuth(lines, i, argsEnd)) {
+      if (framework && this.isMissingAuth(lines, codeLines, i, argsEnd)) {
         findings.push({
           type: 'Missing Authentication',
           file,
@@ -236,7 +238,7 @@ export class APIScanner {
       }
 
       // Missing rate limiting
-      if (framework && this.isMissingRateLimit(lines, i, argsEnd)) {
+      if (framework && this.isMissingRateLimit(lines, codeLines, i, argsEnd)) {
         findings.push({
           type: 'Missing Rate Limiting',
           file,
@@ -249,7 +251,7 @@ export class APIScanner {
       }
 
       // Insecure HTTP methods: a DELETE/PUT/PATCH route definition, not any `.delete(` call (Map, cache and ORM calls).
-      if (routes[i].some(route => route.server && /^(delete|put|patch)$/.test(route.verb)) && !this.hasAuthCheck(lines, i, argsEnd)) {
+      if (routes[i].some(route => route.server && /^(delete|put|patch)$/.test(route.verb)) && !this.hasAuthCheck(lines, codeLines, i, argsEnd)) {
         findings.push({
           type: 'Unprotected Destructive Operation',
           file,
@@ -546,9 +548,9 @@ export class APIScanner {
   /**
    * Check if endpoint is missing authentication
    */
-  private isMissingAuth(lines: string[], index: number, argsEnd = index): boolean {
+  private isMissingAuth(lines: string[], codeLines: string[], index: number, argsEnd = index): boolean {
     // Check surrounding lines of the route definition for auth middleware/decorators
-    const contextLines = lines.slice(Math.max(0, index - 3), argsEnd + 1).join('\n');
+    const contextLines = routeContext(lines, codeLines, index - 3, index + 1, argsEnd + 1);
     const hasAuth = /(authenticate|authorize|@auth|requireAuth|isAuthenticated|protected|middleware.*auth)/i.test(contextLines);
 
     return !hasAuth;
@@ -557,8 +559,8 @@ export class APIScanner {
   /**
    * Check if endpoint is missing rate limiting
    */
-  private isMissingRateLimit(lines: string[], index: number, argsEnd = index): boolean {
-    const contextLines = lines.slice(Math.max(0, index - 3), argsEnd + 1).join('\n');
+  private isMissingRateLimit(lines: string[], codeLines: string[], index: number, argsEnd = index): boolean {
+    const contextLines = routeContext(lines, codeLines, index - 3, index + 1, argsEnd + 1);
     const hasRateLimit = /(rateLimit|limiter|throttle|@RateLimit)/i.test(contextLines);
 
     return !hasRateLimit;
@@ -567,8 +569,8 @@ export class APIScanner {
   /**
    * Check if there's an auth check in surrounding context
    */
-  private hasAuthCheck(lines: string[], index: number, argsEnd = index): boolean {
-    const contextLines = lines.slice(Math.max(0, index - 5), Math.min(lines.length, Math.max(index + 5, argsEnd + 1))).join('\n');
+  private hasAuthCheck(lines: string[], codeLines: string[], index: number, argsEnd = index): boolean {
+    const contextLines = routeContext(lines, codeLines, index - 5, index + 5, argsEnd + 1);
     return /(authenticate|authorize|checkAuth|requireAuth|isAuthenticated|@auth)/i.test(contextLines);
   }
 
@@ -610,6 +612,16 @@ function callEnd(codeLines: string[], index: number): number {
     if (depth <= 0) {return j;}
   }
   return last;
+}
+
+/**
+ * Lines [from, rawEnd) as written (the window these checks have always read), then (rawEnd, codeEnd) of a multi-line
+ * registration from the code view, so a response string or comment in the handler ('…authorize…') is not auth evidence.
+ */
+function routeContext(lines: string[], codeLines: string[], from: number, rawEnd: number, codeEnd: number): string {
+  const raw = lines.slice(Math.max(0, from), Math.min(lines.length, rawEnd));
+  const code = codeEnd > rawEnd ? codeLines.slice(rawEnd, Math.min(codeLines.length, codeEnd)) : [];
+  return [...raw, ...code].join('\n');
 }
 
 function isCodeFile(filename: string): boolean {
