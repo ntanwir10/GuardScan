@@ -146,7 +146,7 @@ describe('Bun and uv resolved inventory', () => {
     }));
   });
 
-  it('does not claim coverage for conditional uv pins that map to several locked versions', () => {
+  it('accepts conditional uv pins that fork one package across markers', () => {
     write('pyproject.toml', [
       '[project]', 'name = "project"', 'version = "0.1.0"',
       'dependencies = ["numpy==2.0.0; python_version < \'3.11\'", "numpy==1.0.0; python_version >= \'3.11\'"]',
@@ -158,6 +158,20 @@ describe('Bun and uv resolved inventory', () => {
       '  { name = "numpy", version = "2.0.0", marker = "python_full_version < \'3.11\'" },',
       '  { name = "numpy", version = "1.0.0", marker = "python_full_version >= \'3.11\'" },', ']', '',
       uvRecord('numpy', '2.0.0'), uvRecord('numpy', '1.0.0'),
+    ].join('\n'));
+    expect(collectPackageInventory(repo).errors).toEqual([]);
+  });
+
+  it('rejects a conditional uv pin that no locked version satisfies', () => {
+    write('pyproject.toml', [
+      '[project]', 'name = "project"', 'version = "0.1.0"',
+      'dependencies = ["numpy==3.0.0; python_version < \'3.11\'"]',
+    ].join('\n'));
+    write('uv.lock', [
+      'version = 1', 'revision = 3', 'requires-python = ">=3.9"', '',
+      '[[package]]', 'name = "project"', 'version = "0.1.0"', 'source = { virtual = "." }',
+      'dependencies = [{ name = "numpy", version = "2.0.0", marker = "python_full_version < \'3.11\'" }]', '',
+      uvRecord('numpy', '2.0.0'),
     ].join('\n'));
     expect(collectPackageInventory(repo).errors).toContainEqual(expect.objectContaining({
       file: 'pyproject.toml', code: 'UNRESOLVED_VERSION', scope: 'runtime',

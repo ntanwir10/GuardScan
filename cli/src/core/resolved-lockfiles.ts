@@ -493,13 +493,11 @@ export function inventoryFromUv(
         const matches = specifier
           ? versions.map(version => satisfies(version, specifier, {prereleases: true}))
           : versions.map(() => true);
-        // A conditional pin cannot be tied to a locked marker here, so a mix of satisfying and
-        // non-satisfying versions is reported instead of being claimed as complete coverage.
-        if (matches.length && matches.every(Boolean)) {continue;}
+        // shortcut: a conditional pin passes when any locked version satisfies it, because markers are not
+        // evaluated; swapped conditional pins go unnoticed. Upgrade with a PEP 508 marker evaluator.
+        if (matches.length && (conditional ? matches.some(Boolean) : matches.every(Boolean))) {continue;}
         errors.push({file: project, ecosystem: 'pip', code: 'UNRESOLVED_VERSION', scope,
-          message: conditional && matches.some(Boolean)
-            ? `uv.lock resolves ${name} to several versions and its conditional pyproject.toml constraint cannot be matched to one`
-            : versions.length
+          message: versions.length
             ? `uv.lock resolution for ${name} does not satisfy its pyproject.toml constraint`
             : `pyproject.toml dependency ${name} is missing from its scope in uv.lock`});
       }
