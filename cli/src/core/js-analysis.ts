@@ -78,7 +78,7 @@ function lexJs(
     t.length < open + close ? t : t.slice(0, open) + blank(t.slice(open, t.length - close)) + t.slice(t.length - close);
   const templateDepth: number[] = [];
   let previous: TS.SyntaxKind | undefined;
-  let spaced = false;
+  let lineBreak = false;
 
   for (;;) {
     const start = scanner.getTextPos();
@@ -110,16 +110,17 @@ function lexJs(
     } else if (kind === K.CloseBraceToken && templateDepth.length > 0) {
       templateDepth[templateDepth.length - 1]--;
     }
-    if (kind === K.WhitespaceTrivia || kind === K.NewLineTrivia || kind === K.SingleLineCommentTrivia ||
-        kind === K.MultiLineCommentTrivia || kind === K.ShebangTrivia) {
-      spaced = true;
-    } else {
-      // A `!` glued to an operand is TypeScript's non-null assertion (`size! / 2`), which ends the operand.
-      const nonNull = kind === K.ExclamationToken && !spaced && !regexAllowedAfter(K, previous);
-      previous = nonNull ? K.CloseParenToken : kind;
-      spaced = false;
-    }
     const text = scanner.getTokenText();
+    if (kind === K.NewLineTrivia || (kind === K.MultiLineCommentTrivia && text.includes('\n'))) {
+      lineBreak = true;
+    } else if (kind !== K.WhitespaceTrivia && kind !== K.SingleLineCommentTrivia && kind !== K.ShebangTrivia &&
+        kind !== K.MultiLineCommentTrivia) {
+      // After an operand on the same line, `!` is TypeScript's non-null assertion (`size! / 2`, `size ! / 2`), which
+      // ends the operand; after a line break it may start a new statement, where it is the prefix operator.
+      const nonNull = kind === K.ExclamationToken && !lineBreak && !regexAllowedAfter(K, previous);
+      previous = nonNull ? K.CloseParenToken : kind;
+      lineBreak = false;
+    }
     if (kind === K.SingleLineCommentTrivia || kind === K.MultiLineCommentTrivia || kind === K.ShebangTrivia) {
       if (!codeOnly) {
         comments.push(text);

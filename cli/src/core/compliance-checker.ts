@@ -124,6 +124,8 @@ const PHI_DATA = chain([/\b(?:patients?|medical|health)\b/, /\bdata\b/]);
 const GDPR_ADDRESS = /\b(?:address|addresses|street|zip code|zipcode|postal|postcode)\b/;
 const GDPR_BIRTH_DATE = /\b(?:dob|birthday|birthdate|birth date|date of birth)\b/;
 const SOC2_DATA_STORE = /\b(?:database|databases|db|datastore|storage)\b/;
+// Every `"key": scalar` on a JSON line, so compact objects (`{"name":"A","address":"1 Main St"}`) show all their fields.
+const JSON_SCALAR_KEY = /"((?:[^"\\\n]|\\.){1,128})"\s*:(?!\s*[{[])/g;
 
 /** Emits each file-level rule (one decided by what the whole file lacks) at most once per file, at its first line. */
 function oncePerFile(): (key: string) => boolean {
@@ -271,9 +273,11 @@ export class ComplianceChecker {
       // Field-name rules read the name being assigned: code before the last `:`/`=`, or in JSON/YAML the key, and only
       // when it holds a scalar (`"addresses": {` is a schema node, and prose in a "description" value is not a field).
       const colon = line.indexOf(':');
-      const fieldName = structured
-        ? (colon >= 0 && /^\s*[^\s{[]/.test(line.slice(colon + 1)) ? wordLine(line.slice(0, colon)) : '')
-        : wordLine(code.slice(0, Math.max(code.lastIndexOf(':'), code.lastIndexOf('='), 0)));
+      const fieldName = language === 'json'
+        ? [...line.matchAll(JSON_SCALAR_KEY)].map(match => wordLine(match[1])).join(' ')
+        : structured
+          ? (colon >= 0 && /^\s*[^\s{[]/.test(line.slice(colon + 1)) ? wordLine(line.slice(0, colon)) : '')
+          : wordLine(code.slice(0, Math.max(code.lastIndexOf(':'), code.lastIndexOf('='), 0)));
 
       // PII detection (Personal Identifiable Information). Values live in strings, so value rules read the raw
       // line, but their field name must be code: a comment or regex that describes an email field is not one.

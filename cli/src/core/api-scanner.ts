@@ -4,10 +4,13 @@ import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan
 import { codeView, withFieldNames } from './source-analysis';
 
 const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
-// Route definitions, matched on the code view (comments and string bodies blanked, quotes kept). Dotted forms must
-// pass a path literal that starts with `/`, so `app.get('env')`, `map.delete(key)` and `@patch('mod.fn')` do not count.
-// The dotted form also covers Flask/FastAPI `@app.route('/x')` and `@router.get('/x')`.
-const DOTTED_ROUTE = /(?<![\w$.])(?:this\.)?([\w$]+)\.(get|post|put|patch|delete|all|route)\s*\(\s*['"`]/;
+// Route definitions, matched on the code view (comments and string bodies blanked, quotes kept). A dotted call is a
+// route when it passes a path literal that starts with `/` (any receiver: `fastify.delete('/x', h)`), or, on an app or
+// router receiver, a first argument followed by a handler (`app.delete('*', h)`, `router.get(routePath, h)`). So
+// `app.get('env')`, `map.delete(key)` and `@patch('mod.fn')` do not count. The dotted form also covers Flask/FastAPI
+// `@app.route('/x')` and `@router.get('/x')`.
+const DOTTED_CALL = /(?<![\w$.])(?:this\.)?([\w$]+)\.(get|post|put|patch|delete|all|route)\s*\(\s*/g;
+const ROUTE_ARGUMENT = /^(?:(['"])\s*\1|`[^`]{0,200}`|[\w$.]+)\s*,/;
 const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete)\s*\(\s*['"]/;
 const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete)(?:Mapping)?\s*\(/;
 
@@ -19,9 +22,13 @@ interface Route {
 
 /** The route this line defines, if any. `code` is the line's code view; `line` the raw text at the same offsets. */
 function routeOn(code: string, line: string): Route | undefined {
-  const dotted = DOTTED_ROUTE.exec(code);
-  if (dotted && line[dotted.index + dotted[0].length] === '/') {
-    return {verb: dotted[2].toLowerCase(), framework: /app|router/i.test(dotted[1])};
+  for (const call of code.matchAll(DOTTED_CALL)) {
+    const end = call.index + call[0].length;
+    const framework = /app|router/i.test(call[1]);
+    const pathLiteral = /['"`]/.test(code[end] ?? '') && line[end + 1] === '/';
+    if (pathLiteral || (framework && ROUTE_ARGUMENT.test(code.slice(end, end + 256)))) {
+      return {verb: call[2].toLowerCase(), framework};
+    }
   }
   const lower = LOWER_DECORATOR_ROUTE.exec(code);
   if (lower && line[lower.index + lower[0].length] === '/') {

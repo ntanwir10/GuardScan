@@ -62,7 +62,9 @@ const SPAWN_OR_EXEC = [shellCall('spawn|exec', false), shellCall('spawn|exec', t
 const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];
 // Module specifiers in the code view (string bodies blanked): `from '…'`, `require('…')`, `import('…')`, `import '…'`.
 const MODULE_SPECIFIER = /(?:\bfrom|\brequire\s*\(|\bimport\s*\(?)\s*(['"`]) *\1/g;
-const MODULE_ANCHORED_PATH = /\bpath\.(?:join|resolve)\(\s*(?:__dirname|__filename|import\.meta\.dirname)\b/;
+// A fixed path under the module's own directory, in the code view: every argument after the anchor is a string literal.
+// `path.join(__dirname, '../uploads', req.query.path)` has a dynamic part and stays a finding.
+const MODULE_ANCHORED_PATH = /\bpath\.(?:join|resolve)\(\s*(?:__dirname|__filename|import\.meta\.dirname)(?:\s*,\s*(['"`])\s*\1)*\s*\)/;
 export const ARRAY_WITH_IDENTIFIER = chain([/\[/, /[a-zA-Z_$]/, /\]/]);
 export const LDAP_FILTER_CONCAT = chain([/ldap/, /filter/, /\+/]);
 const FILE_OP = /(readFile|writeFile|readFileSync|writeFileSync|open|createReadStream|createWriteStream)\s*\(/;
@@ -271,7 +273,7 @@ export class OwaspScanner {
         description: 'File operation with filename/path variable - potential path traversal',
         suggestion: 'Validate and sanitize file paths, use path.join() and restrict to allowed directories',
       });
-    } else if (!MODULE_ANCHORED_PATH.test(line) && /\.\.\/|\.\.\\/.test(line)) {
+    } else if (!MODULE_ANCHORED_PATH.test(code) && /\.\.\/|\.\.\\/.test(line)) {
       // A `../` that names a source module (`import … from '../x'`, `require('../x')`), or a path built from the
       // module's own directory, is not a runtime path.
       const runtimeText = withoutModuleSpecifiers(line, code);

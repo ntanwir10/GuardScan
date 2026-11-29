@@ -417,3 +417,39 @@ describe('keeps review-probe true positives', () => {
     expect(violations.map(v => v.type)).toContain('Missing Audit Trail');
   });
 });
+
+// ---------------------------------------------------------------------------
+// True positives from the PR #85 review
+// ---------------------------------------------------------------------------
+
+describe('keeps review-comment true positives', () => {
+  it.each([
+    ["app.delete('*', h);"],
+    ['router.delete(routePath, h);'],
+  ])('keeps an app/router route without a /-prefixed literal: %s', async line => {
+    const findings = await api('server.js', `${line}\n`);
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it('keeps a module-anchored path with a dynamic part', () => {
+    expect(at(owasp('read.ts', "const data = fs.readFileSync(path.join(__dirname, '../uploads', req.query.path));\n"), 'path-traversal'))
+      .toEqual([[1, 'high']]);
+  });
+
+  it('keeps eval after a spaced non-null assertion', () => {
+    expect(at(owasp('ratio.ts', 'const ratio = numerator ! / eval(input) / scale;\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('still treats a ! after a line break as a prefix operator', () => {
+    expect(at(owasp('flag.js', 'const a = b\n!/eval\\(/.test(c);\n'), 'dangerous-function')).toEqual([]);
+  });
+
+  it.each([
+    ['{"name":"Alice","address":"123 Main St","dob":"1990-01-01"}'],
+    ['{"user":{"address":"123 Main St","dob":"1990-01-01"}}'],
+  ])('keeps every scalar field of a compact JSON object: %s', async line => {
+    const pii = (await compliance('people.json', `${line}\n`)).filter(v => v.type === 'Unprotected PII').map(v => v.description);
+    expect(pii).toEqual(expect.arrayContaining([expect.stringContaining('Physical Address'), expect.stringContaining('Date of Birth')]));
+  });
+});
