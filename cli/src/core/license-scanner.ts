@@ -754,11 +754,16 @@ export class LicenseScanner {
     }
 
     // High risks
-    if (normalized === 'UNLICENSED' || normalized === 'Unknown') {
-      return 'high'; // Unknown license is risky
+    if (normalized === 'UNLICENSED') {
+      return 'high';
     }
 
     // Medium risks
+    // 'Unknown' means no license was resolved (no installed metadata, or none declared); the two are not told apart.
+    if (normalized === 'Unknown') {
+      return 'medium';
+    }
+
     if (category === 'weak-copyleft' && projectType === 'proprietary') {
       return 'medium'; // LGPL requires compliance
     }

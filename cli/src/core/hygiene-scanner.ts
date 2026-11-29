@@ -19,7 +19,7 @@ import { MAX_SECRET_FILE_BYTES, secretsDetector } from './secrets-detector';
  */
 
 export type HygieneKind = 'code' | 'config' | 'agent-config' | 'instructions' | 'package-json';
-export const HYGIENE_RULE_SET_VERSION = '2';
+export const HYGIENE_RULE_SET_VERSION = '3';
 
 export interface HygieneContext {
   /** A payment SDK is a declared dependency of this repository. */
@@ -96,6 +96,8 @@ interface Matcher {
 
 interface TextRule extends Meta {
   matchers: readonly Matcher[];
+  /** In shell files, match against text where plain quoted strings are blanked out. */
+  skipShellData?: boolean;
 }
 
 /** Built from fragments so this source never contains the literal markers it looks for. */
@@ -143,12 +145,15 @@ function runMatcher(text: string, matcher: Matcher): number[] {
   return hits;
 }
 
-function runTextRules(rules: readonly TextRule[], file: string, text: string, starts: readonly number[]): Finding[] {
+function runTextRules(
+  rules: readonly TextRule[], file: string, text: string, starts: readonly number[], shellMasked?: string
+): Finding[] {
   const findings: Finding[] = [];
   for (const rule of rules) {
     const lines = new Set<number>();
+    const source = rule.skipShellData && shellMasked !== undefined ? shellMasked : text;
     for (const matcher of rule.matchers) {
-      for (const index of runMatcher(text, matcher)) {lines.add(lineAt(starts, index));}
+      for (const index of runMatcher(source, matcher)) {lines.add(lineAt(starts, index));}
     }
     for (const line of [...lines].sort((a, b) => a - b).slice(0, MAX_HITS_PER_RULE)) {
       findings.push(emit(rule, file, line));
@@ -235,6 +240,7 @@ const MALWARE_RULES: readonly TextRule[] = [
     ruleId: 'guardscan.malware.download-execute',
     severity: 'medium',
     category: 'Malware Hygiene: Download and Execute',
+    skipShellData: true,
     description: 'A download is piped into a shell, or a downloaded file is made executable and run.',
     suggestion: 'Download to a file, verify a pinned checksum or signature, then run it.',
     matchers: [
@@ -558,6 +564,50 @@ function shellCode(script: string, powershell = false): string {
     }
   }
   return code.join('');
+}
+
+const SHELL_FILE_EXTENSIONS = new Set(['.sh', '.bash', '.zsh']);
+/** A quote right after `eval` or `sh -c` opens a command, not data. Tested on a short bounded tail only. */
+const COMMAND_STRING_PREFIX = /(?:\beval|\b(?:ba|z|da|k)?sh\s{1,3}(?:-[a-z]{1,3}\s{1,3}){0,2}-[a-z]{0,3}c)\s{1,3}$/;
+
+/**
+ * Same-length copy of a shell script with plain quoted strings blanked (newlines kept, so line numbers hold).
+ * Strings after `eval` or `sh -c`, and anything inside `$(...)` or backticks, stay visible because they run.
+ * One linear pass; shortcut: heredoc bodies and `ssh host '...'` strings are treated as plain quoting.
+ */
+function maskShellData(text: string): string {
+  const out = Array.from(text);
+  const blank = (i: number): void => {if (i < out.length && out[i] !== '\n') {out[i] = ' ';}};
+  const frames: {quote: string; end: string; depth: number; keep: boolean}[] = [{quote: '', end: '', depth: 0, keep: true}];
+  for (let i = 0; i < text.length; i++) {
+    const frame = frames[frames.length - 1];
+    const ch = text[i];
+    const masked = frame.quote !== '' && !frame.keep;
+    if (ch === '\\' && frame.quote !== "'") {
+      if (masked) {blank(i); blank(i + 1);}
+      i++;
+    } else if (frame.quote) {
+      if (ch === frame.quote) {frame.quote = '';}
+      else if (frame.quote === '"' && (ch === '`' || (ch === '$' && text[i + 1] === '('))) {
+        frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true});
+        if (ch === '$') {i++;}
+      } else if (masked) {blank(i);}
+    } else if (ch === frame.end && frames.length > 1 && (frame.end !== ')' || frame.depth === 0)) {
+      frames.pop();
+    } else if (ch === '"' || ch === "'") {
+      frame.quote = ch;
+      frame.keep = COMMAND_STRING_PREFIX.test(text.slice(Math.max(0, i - 40), i));
+    } else if (ch === '`' || (ch === '$' && text[i + 1] === '(')) {
+      frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true});
+      if (ch === '$') {i++;}
+    } else if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) {
+      const eol = text.indexOf('\n', i);
+      i = eol < 0 ? text.length : eol - 1; // a comment may hold a lone apostrophe
+    } else if (frame.end === ')') {
+      if (ch === '(') {frame.depth++;} else if (ch === ')') {frame.depth--;}
+    }
+  }
+  return out.join('');
 }
 
 function inlineShellScript(shell: string, args: unknown[]): string | undefined {
@@ -911,7 +961,8 @@ export function scanHygieneText(file: string, relativePath: string, text: string
   if (kind === 'package-json') {return packageJsonFindings(file, text);}
   const starts = lineStarts(text);
   if (kind === 'instructions') {return instructionFindings(file, text, starts);}
-  const findings = runTextRules(MALWARE_RULES, file, text, starts);
+  const shellMasked = SHELL_FILE_EXTENSIONS.has(path.posix.extname(relativePath.toLowerCase())) ? maskShellData(text) : undefined;
+  const findings = runTextRules(MALWARE_RULES, file, text, starts, shellMasked);
   if (kind === 'code') {
     findings.push(...runTextRules([BIDI_RULE, ...CODE_RULES], file, text, starts));
     const credential = CREDENTIAL_FILE.exec(text);
