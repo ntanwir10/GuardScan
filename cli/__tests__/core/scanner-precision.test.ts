@@ -125,13 +125,13 @@ describe('API REST checks', () => {
     expect(at(findings, 'Missing Input Validation')).toContainEqual([3, 'high']);
   });
 
-  it('keeps routers, decorators and Flask routes', async () => {
-    expect(at(await api('users.controller.ts', "@Get(':id')\nfindOne(@Param('id') id: string) {}\n"), 'Missing Authentication'))
-      .toContainEqual([1, 'critical']);
-    expect(at(await api('admin.py', "@app.route('/admin')\ndef admin():\n    return 'ok'\n"), 'Missing Authentication'))
-      .toContainEqual([1, 'critical']);
-    expect(at(await api('routes.js', "router.put('/items/:id', update);\n"), 'Unprotected Destructive Operation'))
-      .toContainEqual([1, 'critical']);
+  // One file per test: api() scans the whole temp directory.
+  it.each([
+    ['users.controller.ts', "@Get(':id')\nfindOne(@Param('id') id: string) {}\n", 'Missing Authentication'],
+    ['admin.py', "@app.route('/admin')\ndef admin():\n    return 'ok'\n", 'Missing Authentication'],
+    ['routes.js', "router.put('/items/:id', update);\n", 'Unprotected Destructive Operation'],
+  ])('keeps routers, decorators and Flask routes: %s', async (file, content, type) => {
+    expect(at(await api(file, content), type)).toContainEqual([1, 'critical']);
   });
 
   it('keeps general API checks in files that are not route files', async () => {
@@ -620,7 +620,7 @@ describe('ninth-review cases', () => {
   });
 
   it('keeps lowercase embedded SQL that has SQL punctuation', async () => {
-    const violations = await compliance('store.py', 'database.execute("insert into cards (cvv) values (?)", [value])\n');
+    const violations = await compliance('store.js', 'database.execute("insert into cards (cvv) values (?)", [value])\n');
     expect(violations.map(v => v.type)).toEqual(expect.arrayContaining(['CVV/CVC Storage', 'Unencrypted Cardholder Data']));
   });
 
@@ -740,7 +740,7 @@ describe('fourteenth-review true positives', () => {
   });
 
   it('keeps lowercase SQL passed to a database call', async () => {
-    expect((await compliance('store.py', 'cursor.execute("select card_number, cvv from cards")\n')).map(v => v.type))
+    expect((await compliance('store.js', 'cursor.execute("select card_number, cvv from cards")\n')).map(v => v.type))
       .toContain('Unencrypted Cardholder Data');
   });
 });
@@ -793,5 +793,60 @@ describe('sixteenth-review true positives', () => {
     ['{"addresses":["123 Main St","45 Oak Ave"]}'],
   ])('keeps structured address values in JSON data: %s', async line => {
     expect((await compliance('users.json', `${line}\n`)).map(v => v.type)).toContain('Unprotected PII');
+  });
+});
+
+describe('eighteenth-review cases', () => {
+  it('keeps an indexed route path', async () => {
+    const findings = await api('routes.js', 'router.delete(paths[index], remove);\n');
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it('keeps JSON data that has a properties key', async () => {
+    const violations = await compliance('users.json', '{"properties":{"address":{"city":"Boston"}}}\n');
+    expect(violations.map(v => v.type)).toContain('Unprotected PII');
+  });
+
+  it('still skips object-valued declarations in a type: object schema', async () => {
+    const schema = '{\n  "type": "object",\n  "properties": {\n    "address": {"type": "string"}\n  }\n}\n';
+    expect((await compliance('user.schema.json', schema)).map(v => v.type)).not.toContain('Unprotected PII');
+  });
+
+  it('scans raw when a regex starts the line after continue label', () => {
+    const content = 'outer: for (const x of xs) {\n  if (skip) continue outer\n  /[//]/.test(text); eval(expression);\n}\n';
+    expect(at(owasp('loop.js', content), 'dangerous-function')).toContainEqual([3, 'critical']);
+  });
+
+  it('keeps the string passed to a parenthesized eval', () => {
+    expect(at(owasp('run.js', "(eval)('eval(input)');\n"), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it.each([['exec('.repeat(400_000) + ' +'], ["exec('a') ".repeat(200_000) + '+'], ["exec(')".repeat(300_000)]])(
+    'reads shell-call arguments in linear time on a hostile line %#', line => {
+      const start = process.hrtime.bigint();
+      owasp('big.ts', line);
+      expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(5);
+    });
+
+  it('drops a template after a constant shell call ends', () => {
+    expect(at(owasp('run.ts', "exec('status'); const message = `done ${name}`;\n"), 'command-injection')).toEqual([]);
+  });
+
+  it.each([
+    ['run.ts', 'exec(command(x) + flags);'],
+    ['run.ts', 'exec(`ls ${dir}`, (err) => done(err));'],
+    ['run.py', "os.system('echo ) ' + name)"],
+  ])('keeps a command built inside the shell call: %s %s', (file, line) => {
+    expect(at(owasp(file, `${line}\n`), 'command-injection').length).toBe(1);
+  });
+
+  it('exempts a fixed module specifier in a raw-fallback file', () => {
+    const content = "setTimeout('noop()', 1);\nconst file = require('../lib/file');\nconst loaded = require('../files/' + name);\n";
+    expect(at(owasp('load.js', content), 'path-traversal')).toEqual([[3, 'high']]);
+  });
+
+  it('drops a log call whose only argument is a field-like word', async () => {
+    expect(at(await api('log.js', "console.log('password');\n"), 'Sensitive Data in Logs')).toEqual([]);
   });
 });

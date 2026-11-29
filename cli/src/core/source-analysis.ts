@@ -147,6 +147,8 @@ const SQL_STATEMENT_ANY_CASE = /^\s*(?:insert\s+into|delete\s+from|update\s+\S+\
 const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
 // The string is the first argument of a database call (`cursor.execute("select card_number from cards")`).
 const DB_CALL_BEFORE = /\b(?:execute|executemany|query|run|prepare|raw|exec)\s*\(\s*$/;
+// A log or print call's sole argument is a message, not a field: `console.log('password')`.
+const LOG_CALL_BEFORE = /\b(?:console\.\w{1,10}|logger\.\w{1,10}|log\.\w{1,10}|print|println|fmt\.Print\w{0,3})\s*\(\s*$/;
 
 /**
  * `code` (the codeView of `content`) with field-naming string bodies put back: short identifier-like ones
@@ -185,7 +187,8 @@ export function withFieldNames(content: string, code: string): string {
       continue;
     }
     // Static template and Go raw-string bodies count too: the blank span above excludes `${…}` interpolation.
-    if ((end - i - 1 <= 64 && FIELD_NAME.test(body)) || sql) {
+    const logMessage = /^\s*\)/.test(code.slice(end + 1, end + 9)) && LOG_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i));
+    if ((end - i - 1 <= 64 && FIELD_NAME.test(body) && !logMessage) || sql) {
       parts.push(code.slice(kept, i + 1), body);
       kept = end;
     }

@@ -60,11 +60,13 @@ export const JS_COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, true), /\+/]);
 export const JS_COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, true), /`/, /\$\{/]);
 // A shell call that opens at the end of the line (`exec(` then the argument on the next line).
 const SHELL_CALL_AT_LINE_END = new RegExp(`\\b(?:${SHELL_VERBS})\\s*\\(\\s*$`);
+const SHELL_CALLS = [new RegExp(shellCall(SHELL_VERBS, false).source, 'g'), new RegExp(shellCall(SHELL_VERBS, true).source, 'g')];
 const SPAWN_OR_EXEC = [shellCall('spawn|exec', false), shellCall('spawn|exec', true)];
 const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];
-// Module specifiers in the code view (string bodies blanked): `from '…'`, `require('…')`, `import('…')`, `import '…'`.
-// Only a complete specifier: `require('../plugins/' + name)` builds a runtime path and stays a finding.
-const MODULE_SPECIFIER = /(?:\bfrom|\brequire\s*\(|\bimport(?:\s*\()?)\s*(['"`]) *\1(?!\s*\+)/g;
+// Module specifiers: `from '…'`, `require('…')`, `import('…')`, `import '…'`, in the code view (bodies blanked) or a raw
+// fallback (bodies kept). Only a complete specifier: `require('../plugins/' + name)` builds a runtime path and stays
+// a finding, as does a template with `${…}`.
+const MODULE_SPECIFIER = /(?:\bfrom|\brequire\s*\(|\bimport(?:\s*\()?)\s*((['"])[^'"\n]{0,500}\2|`[^`$\n]{0,500}`)(?!\s*\+)/g;
 // A fixed path under the module's own directory, in the code view: every argument after the anchor is a string literal.
 // `path.join(__dirname, '../uploads', req.query.path)` has a dynamic part and stays a finding.
 const MODULE_ANCHORED_PATH = /\bpath\.(?:join|resolve)\(\s*(?:__dirname|__filename|import\.meta\.dirname)(?:\s*,\s*(['"`])\s*\1)*\s*\)/g;
@@ -426,7 +428,7 @@ export class OwaspScanner {
     const js = receiverRule;
     const shellCallConcat = js ? JS_COMMAND_CONCAT : COMMAND_CONCAT;
     const shellCallTemplate = js ? JS_COMMAND_TEMPLATE : COMMAND_TEMPLATE;
-    if (shellCallConcat.test(code) || shellCallTemplate.test(code)) {
+    if ((shellCallConcat.test(code) || shellCallTemplate.test(code)) && shellArgumentsBuildCommand(code, js)) {
       const severity = EXEC_CALL[js].test(code) ? 'critical' : 'medium';
       findings.push({
         severity,
@@ -772,6 +774,43 @@ export class OwaspScanner {
 
     return findings;
   }
+}
+
+/**
+ * Some shell call's own arguments build the command: a `+` or a `${…}` template before the call's closing `)`, so
+ * `exec('status'); log(`${x}`)` does not count. Quote-aware, so a `)` inside a string (raw view) does not end the call;
+ * an unclosed call runs to the end of `code`. Linear: a call nested in one already read is skipped.
+ */
+function shellArgumentsBuildCommand(code: string, js: 0 | 1): boolean {
+  let end = 0;
+  for (const call of code.matchAll(SHELL_CALLS[js])) {
+    let i = call.index + call[0].length;
+    if (i <= end) {continue;}
+    let depth = 1;
+    let quote = '';
+    for (; i < code.length && depth > 0; i++) {
+      const ch = code[i];
+      if (quote) {
+        if (ch === '\\') {
+          i++;
+        } else if (ch === quote) {
+          quote = '';
+        } else if (quote === '`' && ch === '$' && code[i + 1] === '{') {
+          return true;
+        }
+      } else if (ch === '"' || ch === "'" || ch === '`') {
+        quote = ch;
+      } else if (ch === '+') {
+        return true;
+      } else if (ch === '(') {
+        depth++;
+      } else if (ch === ')') {
+        depth--;
+      }
+    }
+    end = i;
+  }
+  return false;
 }
 
 /** `line` with each module specifier string (found in the aligned code view) blanked. */

@@ -580,12 +580,14 @@ function shellCode(script: string, powershell = false): string {
 
 const SHELL_FILE_EXTENSIONS = new Set(['.sh', '.bash', '.zsh']);
 // A shell launcher after a pipe: `sh`, `bash`, `/bin/sh`, `env bash`, `/usr/bin/env zsh`, optionally under sudo.
-const SHELL_LAUNCHER = /^\s{0,4}(?:sudo\s{1,3})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?(?:env\s{1,3}(?:(?:\/[\w.-]{1,40}){0,4}\/)?)?(?:ba|z|da|k)?sh\b/;
+// A grouped consumer (`| (bash)`, `| { sh; }`) runs it too.
+const SHELL_LAUNCHER = /^\s{0,4}(?:[({]\s{0,4})?(?:sudo\s{1,3})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?(?:env\s{1,3}(?:(?:\/[\w.-]{1,40}){0,4}\/)?)?(?:ba|z|da|k)?sh\b/;
 
 /**
  * The text after a closing quote reaches a shell at some later stage of the same pipeline (`| bash`, `| cat | sh`,
  * `| /bin/sh`), or is written to a file that may be run later (`> install.sh`, `| tee x.sh`). Quote-aware, so a
- * `| bash` inside another quoted argument is data. Looks at most 400 chars ahead.
+ * `| bash` inside another quoted argument is data. Looks at most 400 chars ahead; text not resolved by then counts as
+ * reaching a shell (the string stays visible).
  */
 function pipesToShell(text: string, from: number): boolean {
   let quote = '';
@@ -625,11 +627,12 @@ function pipesToShell(text: string, from: number): boolean {
       afterPipe = false;
     }
   }
-  return false;
+  return from + 400 < text.length;
 }
 
 // `printf -v var …` assigns to a variable instead of printing, so its text is not masked.
-const ECHO_COMMAND = /^\s{0,32}(?:echo\b|printf\b(?!\s{1,8}-v\b))/;
+// The command word itself, so `echo=1 sh -c '…'` (an assignment) and `echo.sh '…'` do not count.
+const ECHO_COMMAND = /^\s{0,32}(?:echo(?=\s)|printf(?=\s)(?!\s{1,8}-v\b))/;
 const SEGMENT_BREAK = '\n;&|(';
 
 /**

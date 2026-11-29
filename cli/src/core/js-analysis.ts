@@ -102,9 +102,11 @@ function lexJs(
     // which only the parser can tell; a wrong guess could turn `/[//]/` into a comment that hides code, so report the
     // file as unlexable (raw fallback).
     // The same holds after `await`, `of` and `yield`, which start an expression (`await /re/`) or are identifiers
-    // (`let of = 2; of / x`).
+    // (`let of = 2; of / x`), and on a new line after `break label`/`continue label`, which a newline ends.
     if (!regexStarts && (previous === K.CloseBraceToken || previous === K.GreaterThanToken ||
-        previous === K.AwaitKeyword || previous === K.OfKeyword || previous === K.YieldKeyword) &&
+        previous === K.AwaitKeyword || previous === K.OfKeyword || previous === K.YieldKeyword ||
+        (lineBreak && previous === K.Identifier &&
+          (beforePrevious === K.BreakKeyword || beforePrevious === K.ContinueKeyword))) &&
         (kind === K.SlashToken || kind === K.SlashEqualsToken)) {
       lexError = true;
     }
@@ -223,9 +225,11 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
  * undefined when the scanner hit an unterminated token and the view could be misaligned. Scanner only, no parse:
  * the parser's error recovery costs about 2 µs per character on hostile input, the scanner about 20 ns.
  */
-// Direct, optional (`eval?.(…)`) and indirect (`(0, eval)(…)`) calls.
-const STRING_CODE_SINK =
-  /\b(?:setTimeout|setInterval|setImmediate|Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction)\s*(?:\?\.\s*)?\(\s*['"`]|\(\s*0\s*,\s*eval\s*\)\s*\(\s*['"`]/;
+// Direct, optional (`eval?.(…)`), parenthesized (`(eval)(…)`) and indirect (`(0, eval)(…)`) calls.
+const STRING_SINKS = 'setTimeout|setInterval|setImmediate|Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction';
+const STRING_START = String.raw`\(\s*['"\x60]`;
+const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?${STRING_START}|` +
+  String.raw`\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*${STRING_START}`);
 
 export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
   const jsx = /\.[jt]sx$/i.test(filePath) || language === 'javascript';

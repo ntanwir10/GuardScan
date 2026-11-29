@@ -132,7 +132,8 @@ const JSON_SCALAR_KEY = /"((?:[^"\\\n]|\\.){1,128})"\s*:(?!\s*[{[])/g;
 // Every key, for JSON data: an address may hold an object or an array (`{"address": {"city": …}}`).
 const JSON_ANY_KEY = /"((?:[^"\\\n]|\\.){1,128})"\s*:/g;
 // A JSON Schema describes fields (`"absoluteAddress": {`) rather than holding data.
-const JSON_SCHEMA_FILE = /"\$schema"\s*:|"properties"\s*:\s*\{/;
+const JSON_SCHEMA_FILE = {test: (content: string): boolean => /"\$schema"\s*:/.test(content) ||
+  (/"type"\s*:\s*"object"/.test(content) && /"properties"\s*:\s*\{/.test(content))};
 
 /** Emits each file-level rule (one decided by what the whole file lacks) at most once per file, at its first line. */
 function oncePerFile(): (key: string) => boolean {
