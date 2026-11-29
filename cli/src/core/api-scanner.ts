@@ -11,7 +11,7 @@ const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // `@app.route('/x')` and `@router.get('/x')`.
 const DOTTED_CALL = /(?<![\w$.])(?:this\.)?([\w$]+)\.(get|post|put|patch|delete|all|route)\s*\(\s*/g;
 // First argument then a handler: a path string, a static template, an identifier, an array of paths or a regex path.
-const ROUTE_ARGUMENT = /^(?:(['"])\s*\1|`[^`]{0,200}`|[\w$.]+|\[[^\]]{0,200}\]|\/[^/\n]{0,200}\/[a-z]{0,8})\s*,/;
+const ROUTE_ARGUMENT = /^(?:(['"])\s*\1|`[^`]{0,200}`|[\w$.]+|\[[^\]]{0,2000}\]|\/[^/\n]{0,200}\/[a-z]{0,8})\s*,/;
 const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete)\s*\(\s*['"]/;
 const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete)(?:Mapping)?\s*\(/;
 
@@ -27,21 +27,27 @@ const SERVER_RECEIVER = /app|router|server|fastify|koa|hapi|restify|express/i;
 
 /**
  * Every route this line defines (`app.get('/a', f); app.delete('/b', g);` holds two). `code` is the line's code view;
- * `line` the raw text at the same offsets; `nextCode`/`nextLine` the following line, read when the first argument
- * starts there (`app.delete(\n  '/x',`).
+ * `line` the raw text at the same offsets; `following` yields the next lines (code view and raw, joined), read when
+ * the first argument starts or continues past this line.
  */
-function routesOn(code: string, line: string, nextCode = '', nextLine = ''): Route[] {
+function routesOn(code: string, line: string, following: () => [string, string] = () => ['', '']): Route[] {
   const routes: Route[] = [];
   for (const call of code.matchAll(DOTTED_CALL)) {
     let end = call.index + call[0].length;
     let [argCode, argLine] = [code, line];
-    if (end >= code.length && nextCode) {
+    if (end >= code.length) {
+      // The first argument starts on a following line (`app.delete(\n  '/x',`).
+      const [nextCode, nextLine] = following();
       end = Math.max(0, nextCode.search(/\S/));
       [argCode, argLine] = [nextCode, nextLine];
+    } else if (/^\[[^\]]*$/.test(code.slice(end))) {
+      // An array of paths continues on the following lines (`app.delete([\n  '/a',\n], h)`).
+      const [nextCode, nextLine] = following();
+      [argCode, argLine] = [`${code} ${nextCode}`, `${line} ${nextLine}`];
     }
     const framework = /app|router/i.test(call[1]);
     const pathLiteral = /['"`]/.test(argCode[end] ?? '') && argLine[end + 1] === '/';
-    if (pathLiteral || (framework && ROUTE_ARGUMENT.test(argCode.slice(end, end + 256)))) {
+    if (pathLiteral || (framework && ROUTE_ARGUMENT.test(argCode.slice(end, end + 2048)))) {
       routes.push({verb: call[2].toLowerCase(), framework, server: SERVER_RECEIVER.test(call[1])});
     }
   }
@@ -197,7 +203,10 @@ export class APIScanner {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
     const codeLines = codeContent.split('\n');
-    const routes = lines.map((line, i) => routesOn(codeLines[i] ?? line, line, codeLines[i + 1] ?? '', lines[i + 1] ?? ''));
+    // Following lines (code view and raw, same offsets) for arguments that continue past the line.
+    const following = (i: number) => (): [string, string] =>
+      [codeLines.slice(i + 1, i + 9).join(' '), lines.slice(i + 1, i + 9).join(' ')];
+    const routes = lines.map((line, i) => routesOn(codeLines[i] ?? line, line, following(i)));
     // Route-shaped REST checks run only in API code or a file that defines a route. Request input (`req.body`) is
     // itself handler evidence, so input validation runs everywhere (handlers often live apart from their routes).
     const restFile = apiFile || routes.some(lineRoutes => lineRoutes.length > 0);

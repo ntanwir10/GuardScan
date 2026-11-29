@@ -46,11 +46,8 @@ function regexAllowedAfter(K: typeof TS.SyntaxKind, kind: TS.SyntaxKind | undefi
   case K.CloseParenToken: case K.CloseBracketToken: case K.CloseBraceToken: case K.PlusPlusToken: case K.MinusMinusToken:
   case K.ThisKeyword: case K.SuperKeyword: case K.NullKeyword: case K.TrueKeyword: case K.FalseKeyword:
     return false;
-  // `await` and `of` start an expression (`await /re/.test(x)`, `for (x of /re/.exec(y))`).
-  case K.AwaitKeyword: case K.OfKeyword:
-    return true;
   default:
-    // Other contextual keywords (`type`, `get`, …) are usually identifiers. The public typings do not export the
+    // Contextual keywords (`type`, `get`, …) are usually identifiers (`await`/`of`/`yield` fail open in lexJs). The public typings do not export the
     // compiler's FirstContextualKeyword..LastContextualKeyword bounds; AbstractKeyword..OfKeyword covers that range.
     return !(kind >= K.AbstractKeyword && kind <= K.OfKeyword);
   }
@@ -104,7 +101,10 @@ function lexJs(
     // After `}` (object literal or block end) or `>` (`fn<T> / x` or `n > /re/`) a `/` may divide or start a regex,
     // which only the parser can tell; a wrong guess could turn `/[//]/` into a comment that hides code, so report the
     // file as unlexable (raw fallback).
-    if (!regexStarts && (previous === K.CloseBraceToken || previous === K.GreaterThanToken) &&
+    // The same holds after `await`, `of` and `yield`, which start an expression (`await /re/`) or are identifiers
+    // (`let of = 2; of / x`).
+    if (!regexStarts && (previous === K.CloseBraceToken || previous === K.GreaterThanToken ||
+        previous === K.AwaitKeyword || previous === K.OfKeyword || previous === K.YieldKeyword) &&
         (kind === K.SlashToken || kind === K.SlashEqualsToken)) {
       lexError = true;
     }

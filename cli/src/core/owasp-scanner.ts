@@ -52,7 +52,7 @@ export const NOSQL_OPERATOR = chain([/(find|findOne|update|remove)\s*\(/, /\$/])
 // PHP `shell_exec(…)` and Python `os.system(…)` still match the general form.
 const JS_SHELL_RECEIVER = String.raw`(?:(?<![\w$.])|\b(?:child_process|childProcess|cp|shell)\.)`;
 const shellCall = (verbs: string, js: boolean): RegExp => new RegExp(`${js ? JS_SHELL_RECEIVER : ''}(?:${verbs})\\s*\\(`);
-const SHELL_VERBS = 'exec|spawn|system|popen';
+const SHELL_VERBS = 'exec|execSync|spawn|spawnSync|system|popen';
 export const COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, false), /\+/]);
 // A template literal counts only as an argument after a shell call, not anywhere on the line.
 export const COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, false), /`/, /\$\{/]);

@@ -162,7 +162,10 @@ function hasComplexFString(content: string): boolean {
       F_STRING_START.lastIndex = end < 0 ? content.length : end + 3;
       continue;
     }
-    for (; i < content.length && content[i] !== '\n'; i++) {
+    for (; i < content.length && (content[i] !== '\n' || depth > 0); i++) {
+      if (content[i] === '\n') {
+        return true; // a replacement expression spans lines (Python 3.12+)
+      }
       const ch = content[i];
       if (ch === '{') {
         depth++;
@@ -196,6 +199,8 @@ const FIELD_NAME = /^[A-Za-z_$][\w$-]{0,63}$/;
 const SQL_STATEMENT = /^\s*(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|SELECT\s[^]*?\sFROM|CREATE\s+TABLE)\s/;
 const SQL_STATEMENT_ANY_CASE = /^\s*(?:insert\s+into|delete\s+from|update\s+\S+\s+set|select\s[^]*?\sfrom|create\s+table)\s/i;
 const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
+// The string is the first argument of a database call (`cursor.execute("select card_number from cards")`).
+const DB_CALL_BEFORE = /\b(?:execute|executemany|query|run|prepare|raw|exec)\s*\(\s*$/;
 
 /**
  * `code` (the codeView of `content`) with field-naming string bodies put back: short identifier-like ones
@@ -226,7 +231,8 @@ export function withFieldNames(content: string, code: string): string {
     const body = content.slice(i + 1, end);
     // Static template and Go raw-string bodies count too: the blank span above excludes `${…}` interpolation.
     if ((end - i - 1 <= 64 && FIELD_NAME.test(body)) || SQL_STATEMENT.test(body) ||
-        (SQL_STATEMENT_ANY_CASE.test(body) && SQL_PUNCTUATION.test(body))) {
+        (SQL_STATEMENT_ANY_CASE.test(body) &&
+          (SQL_PUNCTUATION.test(body) || DB_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i))))) {
       parts.push(code.slice(kept, i + 1), body);
       kept = end;
     }

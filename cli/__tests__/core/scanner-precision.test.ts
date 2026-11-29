@@ -711,3 +711,29 @@ describe('thirteenth-review true positives', () => {
     expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
   });
 });
+
+describe('fourteenth-review true positives', () => {
+  it('scans raw when a / follows of, await or yield used as identifiers', () => {
+    expect(at(owasp('ratio.js', 'let of = 2; const ratio = of / eval(input) / scale;\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('scans raw when an ordinary f-string expression spans lines', () => {
+    expect(at(owasp('calc.py', 'result = f"{(\n value\n)}"; eval(user_input)\n'), 'dangerous-function')).toContainEqual([3, 'critical']);
+  });
+
+  it('reads a route path array that spans lines', async () => {
+    const findings = await api('server.js', "app.delete([\n  '/users/:id',\n  '/accounts/:id',\n], remove);\n");
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it('keeps an interpolated execSync command', () => {
+    const content = "import { execSync } from 'node:child_process';\nexecSync(`rm -rf ${req.query.path}`);\n";
+    expect(at(owasp('run.ts', content), 'command-injection').length).toBeGreaterThan(0);
+  });
+
+  it('keeps lowercase SQL passed to a database call', async () => {
+    expect((await compliance('store.py', 'cursor.execute("select card_number, cvv from cards")\n')).map(v => v.type))
+      .toContain('Unencrypted Cardholder Data');
+  });
+});
