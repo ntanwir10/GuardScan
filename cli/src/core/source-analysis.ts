@@ -152,6 +152,16 @@ function hasComplexFString(content: string): boolean {
     const quote = match[1];
     let depth = 0;
     let i = F_STRING_START.lastIndex;
+    if (content.startsWith(quote + quote, i)) {
+      // Triple-quoted: any quote inside `{…}` before the closing delimiter is treated as complex (conservative).
+      const end = content.indexOf(quote.repeat(3), i + 2);
+      const body = content.slice(i + 2, end < 0 ? content.length : end);
+      if (/\{[^}]*["']/.test(body)) {
+        return true;
+      }
+      F_STRING_START.lastIndex = end < 0 ? content.length : end + 3;
+      continue;
+    }
     for (; i < content.length && content[i] !== '\n'; i++) {
       const ch = content[i];
       if (ch === '{') {

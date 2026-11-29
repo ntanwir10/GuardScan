@@ -688,3 +688,26 @@ describe('twelfth-review true positives', () => {
     expect(at(owasp('ratio.ts', 'const ratio = 1 as const / eval(input) / scale;\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
   });
 });
+
+describe('thirteenth-review true positives', () => {
+  it.each([
+    ['async function run() { await /[//]/.test(value); eval(input); }'],
+    ['for (const x of /[//]/.exec(value)) eval(input);'],
+  ])('keeps eval after a regex that follows await or of: %s', line => {
+    expect(at(owasp('run.js', `${line}\n`), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('scans raw when a triple-quoted f-string has a quote inside braces', () => {
+    expect(at(owasp('calc.py', 'result = f"""{value.rstrip(\'}\') + eval(user_input)}"""\n'), 'dangerous-function'))
+      .toContainEqual([1, 'critical']);
+  });
+
+  it.each([
+    ["app.delete(['/users/:id', '/accounts/:id'], remove);"],
+    ['app.delete(/^\\/users\\/[^/]+$/, remove);'],
+  ])('keeps array and regex route paths: %s', async line => {
+    const findings = await api('server.js', `${line}\n`);
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+});
