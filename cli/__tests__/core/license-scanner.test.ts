@@ -508,7 +508,7 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     packageInventory.errors.push({
       file: 'requirements.txt',
       code: 'UNRESOLVED_VERSION',
-      message: 'dependency is not pinned: pkg @ https://ci:placeholder-pass@example.test/pkg.whl',
+      message: 'dependency is not pinned: pkg @ https://ci:placeholder-pass@example.test/pkg.whl https://placeholder-token@example.test/x',
     });
     const report = await scanner.scan(repository, 'proprietary', {
       offline: true,
@@ -540,5 +540,6 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     expect(output.error?.message).toContain('dependency is not pinned');
     // URL credentials in the inventory message are redacted like thrown scanner errors.
     expect(output.error?.message).not.toContain('placeholder-pass');
+    expect(output.error?.message).not.toContain('placeholder-token');
   });
 });

@@ -17,6 +17,19 @@ describe('collectPackageInventory', () => {
 
   afterEach(() => fs.rmSync(repository, {recursive: true, force: true}));
 
+  it('drops URL credentials from requirement excerpts even when the line is cut short', () => {
+    const token = 'placeholdertoken'.repeat(10);
+    fs.writeFileSync(path.join(repository, 'requirements.txt'), [
+      `--extra-index-url https://${token}@example.test/simple`,
+      `example-pkg @ https://ci:${token}@example.test/pkg.whl`,
+    ].join('\n') + '\n');
+
+    const messages = collectPackageInventory(repository).errors.map(error => error.message).join('\n');
+
+    expect(messages).toContain('example.test');
+    expect(messages).not.toContain('placeholdertoken');
+  });
+
   it('follows relative Python requirement includes', () => {
     fs.writeFileSync(path.join(repository, 'requirements.txt'), '-r requirements/base.txt\n');
     fs.mkdirSync(path.join(repository, 'requirements'));
