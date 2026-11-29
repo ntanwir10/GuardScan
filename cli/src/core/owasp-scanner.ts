@@ -58,6 +58,8 @@ export const COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, false), /\+/]);
 export const COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, false), /`/, /\$\{/]);
 export const JS_COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, true), /\+/]);
 export const JS_COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, true), /`/, /\$\{/]);
+// A shell call that opens at the end of the line (`exec(` then the argument on the next line).
+const SHELL_CALL_AT_LINE_END = new RegExp(`\\b(?:${SHELL_VERBS})\\s*\\(\\s*$`);
 const SPAWN_OR_EXEC = [shellCall('spawn|exec', false), shellCall('spawn|exec', true)];
 const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];
 // Module specifiers in the code view (string bodies blanked): `from '…'`, `require('…')`, `import('…')`, `import '…'`.
@@ -201,8 +203,8 @@ export class OwaspScanner {
       findings.push(...this.checkCryptography(line, filePath, lineNum, language, lines, i));
 
       // A03: Injection
-      // A call that opens at the end of the line (`exec(` then the argument) is checked with its next line.
-      const callCode = /\b(?:exec|spawn|system|popen)\s*\(\s*$/.test(code) ? `${code} ${codeLines[i + 1] ?? ''}` : code;
+      // A call that opens at the end of the line is checked with its next line.
+      const callCode = SHELL_CALL_AT_LINE_END.test(code) ? `${code} ${codeLines[i + 1] ?? ''}` : code;
       findings.push(...this.checkInjection(line, callCode, filePath, lineNum, receiverRule));
 
       // A04: Insecure Design

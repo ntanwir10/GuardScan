@@ -665,8 +665,15 @@ describe('tenth-review cases', () => {
 });
 
 describe('eleventh-review true positives', () => {
-  it('keeps a shell call whose template argument is on the next line', () => {
-    const content = "import {exec} from 'node:child_process';\nexec(\n  `rm -rf ${req.query.path}`\n);\n";
+  it.each(['exec', 'execSync', 'spawnSync'])('keeps a %s call whose template argument is on the next line', (verb) => {
+    const call = (args: string): string => `import {${verb}} from 'node:child_process';\n${verb}(${args});\n`;
+    const sameLine = at(owasp('run.ts', call('`cat ${req.query.path}`')), 'command-injection');
+    expect(sameLine).toHaveLength(1);
+    expect(at(owasp('run.ts', call('\n  `cat ${req.query.path}`\n')), 'command-injection')).toEqual(sameLine);
+  });
+
+  it('reports a multi-line exec template as critical', () => {
+    const content = "import {exec} from 'node:child_process';\nexec(\n  `cat ${req.query.path}`\n);\n";
     expect(at(owasp('run.ts', content), 'command-injection')).toContainEqual([2, 'critical']);
   });
 
