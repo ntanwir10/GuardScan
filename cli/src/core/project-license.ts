@@ -68,8 +68,13 @@ function fromComposer(data: Record<string, unknown>): string | undefined {
   return text(license);
 }
 
+// Only a GPL-family project license can absorb strong-copyleft dependencies; permissive and other licenses
+// keep the proprietary risk rules, so a GPL dependency in an MIT project is still reported.
+const ABSORBS_COPYLEFT = /(?:^|[^A-Za-z0-9])(?:AGPL|GPL)(?=$|[^A-Za-z0-9])/i;
+
 function classified(license: string, source: ProjectLicense['source']): ProjectLicense {
-  return {license, projectType: NOT_OPEN_SOURCE.test(license) ? 'proprietary' : 'open-source', source, assumed: false};
+  const projectType = !NOT_OPEN_SOURCE.test(license) && ABSORBS_COPYLEFT.test(license) ? 'open-source' : 'proprietary';
+  return {license, projectType, source, assumed: false};
 }
 
 /**

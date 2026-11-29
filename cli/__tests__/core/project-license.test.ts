@@ -13,18 +13,19 @@ describe('project license resolver', () => {
   afterEach(() => fs.rmSync(repo, {recursive: true, force: true}));
 
   it.each([
-    ['package.json', JSON.stringify({license: 'GPL-3.0'}), 'GPL-3.0'],
-    ['package.json', JSON.stringify({license: {type: 'MIT'}}), 'MIT'],
-    ['package.json', JSON.stringify({licenses: [{type: 'MIT'}, {type: 'Apache-2.0'}]}), '(MIT OR Apache-2.0)'],
-    ['pyproject.toml', '[project]\nname = "x"\nlicense = "Apache-2.0"\n', 'Apache-2.0'],
-    ['pyproject.toml', '[project]\nname = "x"\nlicense = {text = "BSD-3-Clause"}\n', 'BSD-3-Clause'],
-    ['pyproject.toml', '[tool.poetry]\nname = "x"\nlicense = "MIT"\n', 'MIT'],
-    ['Cargo.toml', '[package]\nname = "x"\nlicense = "MIT OR Apache-2.0"\n', 'MIT OR Apache-2.0'],
-    ['composer.json', JSON.stringify({license: 'GPL-2.0-only'}), 'GPL-2.0-only'],
-    ['composer.json', JSON.stringify({license: ['MIT', 'GPL-2.0-only']}), '(MIT OR GPL-2.0-only)'],
-  ])('reads %s', (file, content, expected) => {
+    ['package.json', JSON.stringify({license: 'GPL-3.0'}), 'GPL-3.0', 'open-source'],
+    ['package.json', JSON.stringify({license: {type: 'MIT'}}), 'MIT', 'proprietary'],
+    ['package.json', JSON.stringify({licenses: [{type: 'MIT'}, {type: 'Apache-2.0'}]}), '(MIT OR Apache-2.0)', 'proprietary'],
+    ['pyproject.toml', '[project]\nname = "x"\nlicense = "Apache-2.0"\n', 'Apache-2.0', 'proprietary'],
+    ['pyproject.toml', '[project]\nname = "x"\nlicense = {text = "BSD-3-Clause"}\n', 'BSD-3-Clause', 'proprietary'],
+    ['pyproject.toml', '[tool.poetry]\nname = "x"\nlicense = "MIT"\n', 'MIT', 'proprietary'],
+    ['Cargo.toml', '[package]\nname = "x"\nlicense = "MIT OR Apache-2.0"\n', 'MIT OR Apache-2.0', 'proprietary'],
+    ['composer.json', JSON.stringify({license: 'GPL-2.0-only'}), 'GPL-2.0-only', 'open-source'],
+    ['composer.json', JSON.stringify({license: ['MIT', 'GPL-2.0-only']}), '(MIT OR GPL-2.0-only)', 'open-source'],
+    ['package.json', JSON.stringify({license: 'LGPL-2.1-only'}), 'LGPL-2.1-only', 'proprietary'],
+  ])('reads %s', (file, content, expected, projectType) => {
     write(file, content);
-    expect(resolveProjectLicense(repo)).toEqual({license: expected, projectType: 'open-source', source: file, assumed: false});
+    expect(resolveProjectLicense(repo)).toEqual({license: expected, projectType, source: file, assumed: false});
   });
 
   it('treats UNLICENSED and "SEE LICENSE IN" as proprietary but declared', () => {
@@ -66,6 +67,9 @@ describe('project license resolver', () => {
     expect(licenseFindings(declared)).toEqual([]);
     expect(declared.scannerResults.find(s => s.scanner === 'licenses')?.metadata)
       .toMatchObject({projectLicense: {license: 'GPL-3.0', source: 'package.json', assumed: false}});
+
+    write('package.json', JSON.stringify({name: 'app', version: '1.0.0', license: 'MIT', dependencies: {dep: '1.0.0'}}));
+    expect(licenseFindings(await run()).map(f => f.severity)).toEqual(['critical']);
 
     write('package.json', JSON.stringify({name: 'app', version: '1.0.0', dependencies: {dep: '1.0.0'}}));
     const assumed = await run();
