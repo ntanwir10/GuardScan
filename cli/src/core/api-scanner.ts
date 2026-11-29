@@ -176,7 +176,8 @@ export class APIScanner {
       }
 
       // Insecure HTTP methods
-      if (/\.(delete|put|patch)\s*\(/i.test(line) && !this.hasAuthCheck(lines, i)) {
+      // Route definitions only (as isMissingAuth): a bare `.delete(` also matches Map, cache and ORM calls.
+      if (/\b(?:app|router|server)\.(?:delete|put|patch)\s*\(|@(?:Delete|Put|Patch)\s*\(/i.test(line) && !this.hasAuthCheck(lines, i)) {
         findings.push({
           type: 'Unprotected Destructive Operation',
           file,

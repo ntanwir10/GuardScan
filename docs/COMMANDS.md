@@ -282,7 +282,7 @@ Under `--ci` the default threshold is `high`; without `--ci`, no severity blocks
 Notes:
 
 - Agent checks report literal secret options, remote plain HTTP, shell launchers, blanket tool grants, and risky instruction text. The high-severity download rule requires a pipe into a shell in a supported POSIX shell's inline command. Unreadable or malformed agent configs mark hygiene coverage partial.
-- `--staged` does not run these checks; it keeps its secrets and line checks only.
+- `--staged` runs the agent-config, instruction-file, and malware checks on the staged blob content only; the payment checks stay off.
 - Every pattern is linear time: it finds a literal marker, then checks a bounded window around it. Each rule reports at most 25 hits per file.
 - Files over 2 MiB and files containing a NUL byte are skipped. A symlink is skipped and marks the scanner's coverage partial, as for the other scanners.
 - A repository that names a payment SDK only in a manifest that GuardScan cannot parse gets no payment findings.

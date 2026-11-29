@@ -65,6 +65,19 @@ describe('Next.js App Router route handlers', () => {
     expect(found.some(f => f.file.includes('items') || f.file.includes('admin'))).toBe(false);
   });
 
+  it('reports destructive route definitions, not Map, cache or ORM delete calls', async () => {
+    write('server.ts', [
+      "app.delete('/users/:id', (req, res) => res.sendStatus(204));",
+      'cache.delete(key);',
+      'await prisma.user.delete({where: {id}});',
+      "router.put('/items/:id', update);",
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    const destructive = found.filter(f => f.type === 'Unprotected Destructive Operation').map(f => f.line);
+    expect(destructive).toEqual([1, 4]);
+  });
+
   it('does not treat other files or non-handler exports as endpoints', async () => {
     write('app/api/users/page.tsx', 'export async function GET() { return null; }\n');
     write('app/api/health/route.ts', 'export const dynamic = "force-dynamic";\nexport function helper() {}\n');
