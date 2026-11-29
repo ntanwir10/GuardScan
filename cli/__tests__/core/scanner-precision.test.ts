@@ -635,3 +635,26 @@ describe('ninth-review cases', () => {
     expect(at(owasp('calc.py', 'result = f"{value.rstrip(\'}\') + eval(user_input)}"\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
   });
 });
+
+describe('tenth-review cases', () => {
+  const longRoute = (middleware: string) => [
+    'app.delete(',
+    "  '/users/:id',",
+    ...middleware ? [middleware] : [],
+    ...Array.from({length: 14}, (_, n) => `  // step ${n}`),
+    '  handler',
+    ');',
+  ].join('\n') + '\n';
+
+  it('reads middleware in a registration longer than a dozen lines', async () => {
+    const findings = await api('server.js', longRoute('  requireAuth, rateLimit,'));
+    expect(at(findings, 'Missing Authentication')).toEqual([]);
+    expect(at(findings, 'Missing Rate Limiting')).toEqual([]);
+  });
+
+  it('still reports a long unprotected registration', async () => {
+    const findings = await api('server.js', longRoute(''));
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(findings, 'Missing Rate Limiting')).toEqual([[1, 'high']]);
+  });
+});

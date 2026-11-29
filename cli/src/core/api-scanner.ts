@@ -581,16 +581,22 @@ export class APIScanner {
   }
 }
 
-/** Index of the line that closes the call starting on `index` (code view, so parentheses in strings do not count), up to 12 lines on. */
+const CALL_LINES = 40;
+
+/**
+ * Index of the line that closes the call starting on `index` (code view, so parentheses in strings do not count),
+ * looking at most CALL_LINES lines on; an unclosed call keeps every line it scanned.
+ */
 function callEnd(codeLines: string[], index: number): number {
   let depth = 0;
-  for (let j = index; j < Math.min(codeLines.length, index + 12); j++) {
+  const last = Math.min(codeLines.length, index + CALL_LINES) - 1;
+  for (let j = index; j <= last; j++) {
     for (const ch of codeLines[j]) {
       if (ch === '(') {depth++;} else if (ch === ')') {depth--;}
     }
     if (depth <= 0) {return j;}
   }
-  return index;
+  return last;
 }
 
 function isCodeFile(filename: string): boolean {

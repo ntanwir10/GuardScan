@@ -601,6 +601,10 @@ function pipesToShell(text: string, from: number): boolean {
       afterPipe = false;
     } else if (ch === '\n' && afterPipe) {
       continue;
+    } else if (ch === '&' && (text[i - 1] === '>' || text[i - 1] === '<')) {
+      continue; // descriptor duplication (`2>&1`, `<&3`), not a command boundary
+    } else if (ch === '&' && text[i + 1] === '>') {
+      return true; // `&> file` writes stdout and stderr to a file
     } else if (ch === '\n' || ch === ';' || ch === '&') {
       return false;
     } else if (ch === '>' && text[i + 1] !== '&' && text[i + 1] !== '(') {
