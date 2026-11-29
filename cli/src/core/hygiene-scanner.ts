@@ -644,11 +644,12 @@ function maskShellData(text: string): string {
     } else if (ch === '"' || ch === "'") {
       frame.quote = ch;
       frame.start = i;
-      // Inside `$(…)` or backticks the printed text feeds another command (`eval "$(echo '…')"`), so it stays visible.
+      // Inside `$(…)`, `<(…)` or backticks the printed text feeds another command (`eval "$(echo '…')"`), so it stays visible.
       frame.keep = frames.length > 1 || !ECHO_COMMAND.test(text.slice(frame.segment, Math.min(i, frame.segment + 40)));
-    } else if (ch === '`' || (ch === '$' && text[i + 1] === '(')) {
-      frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '$' ? 2 : 1)});
-      if (ch === '$') {i++;}
+    } else if (ch === '`' || ((ch === '$' || ch === '<' || ch === '>') && text[i + 1] === '(')) {
+      // Command substitution `$(…)`, backticks, or process substitution `<(…)`/`>(…)` (`bash <(echo '…')`).
+      frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '`' ? 1 : 2)});
+      if (ch !== '`') {i++;}
     } else if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) {
       const eol = text.indexOf('\n', i);
       i = eol < 0 ? text.length : eol - 1; // a comment may hold a lone apostrophe

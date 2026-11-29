@@ -494,8 +494,8 @@ describe('keeps third-review true positives', () => {
       .toContainEqual([1, 'critical']);
   });
 
-  it('still masks a file that is PHP throughout', () => {
-    expect(at(owasp('tool.php', "<?php\n$note = 'never eval($x)';\n"), 'dangerous-function')).toEqual([]);
+  it('scans PHP raw, so string interpolation that runs code is never hidden', () => {
+    expect(at(owasp('tool.php', "<?php\n$str = \"{$obj->{eval($_GET['expr'])}}\";\n"), 'dangerous-function')).toContainEqual([2, 'critical']);
   });
 });
 
@@ -542,5 +542,25 @@ describe('fifth-review true positives', () => {
 
   it('keeps a lowercase compound PHI field', async () => {
     expect((await compliance('records.js', 'const patientid = req.params.patientid;\n')).map(v => v.type)).toContain('Unencrypted PHI');
+  });
+});
+
+describe('sixth-review true positives', () => {
+  it('scans Ruby raw, so a multi-line string cannot hide later code', () => {
+    expect(at(owasp('app.rb', 'message = "hello\nworld"; eval(input)\n'), 'dangerous-function')).toContainEqual([2, 'critical']);
+  });
+
+  it.each([
+    ['main.go', 'password := "hunter2"'],
+    ['app.rb', 'password ||= "hunter2"'],
+  ])('keeps credentials assigned with := and ||=: %s', async (file, line) => {
+    expect((await compliance(file, `${line}\n`)).map(v => v.type)).toContain('Hardcoded Credentials');
+  });
+
+  it.each([
+    ["const plugin = require('../plugins/' + req.query.path);"],
+    ["const plugin = await import('../plugins/' + req.query.path);"],
+  ])('keeps a module path built from user input: %s', line => {
+    expect(at(owasp('load.js', `${line}\n`), 'path-traversal')).toEqual([[1, 'high']]);
   });
 });

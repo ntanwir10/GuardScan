@@ -127,9 +127,9 @@ export function codeView(content: string, file: string): string {
     if (language === 'javascript' || language === 'typescript') {
       return maskJs(content, file, language) ?? content;
     }
-    // A PHP template mixes HTML with `<?php … ?>` regions; HTML quotes are not PHP strings and could hide code inside
-    // them (`value="<?php echo eval($x); ?>"`), so only a file that is PHP throughout is masked.
-    if (language === 'php' && (!/^\s*<\?php\b/.test(content) || content.includes('?>'))) {
+    // shortcut: PHP and Ruby strings can span lines and run code inside them (`"{$o->{eval($x)}}"`, `#{…}`), which
+    // the line-oriented lexer does not model, and PHP templates mix in HTML quotes; scan both raw until it does.
+    if (language === 'php' || language === 'ruby') {
       return content;
     }
     return lexSource(content, language).code;

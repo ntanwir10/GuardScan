@@ -61,7 +61,8 @@ export const JS_COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, true), /`/, /\$
 const SPAWN_OR_EXEC = [shellCall('spawn|exec', false), shellCall('spawn|exec', true)];
 const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];
 // Module specifiers in the code view (string bodies blanked): `from '…'`, `require('…')`, `import('…')`, `import '…'`.
-const MODULE_SPECIFIER = /(?:\bfrom|\brequire\s*\(|\bimport(?:\s*\()?)\s*(['"`]) *\1/g;
+// Only a complete specifier: `require('../plugins/' + name)` builds a runtime path and stays a finding.
+const MODULE_SPECIFIER = /(?:\bfrom|\brequire\s*\(|\bimport(?:\s*\()?)\s*(['"`]) *\1(?!\s*\+)/g;
 // A fixed path under the module's own directory, in the code view: every argument after the anchor is a string literal.
 // `path.join(__dirname, '../uploads', req.query.path)` has a dynamic part and stays a finding.
 const MODULE_ANCHORED_PATH = /\bpath\.(?:join|resolve)\(\s*(?:__dirname|__filename|import\.meta\.dirname)(?:\s*,\s*(['"`])\s*\1)*\s*\)/;
