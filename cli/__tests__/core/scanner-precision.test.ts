@@ -677,3 +677,9 @@ describe('multi-line shell call reporting', () => {
     expect(at(owasp('run.ts', content), 'command-injection').map(([line]) => line)).toEqual([3]);
   });
 });
+
+describe('twelfth-review true positives', () => {
+  it('keeps eval after a TypeScript const assertion', () => {
+    expect(at(owasp('ratio.ts', 'const ratio = 1 as const / eval(input) / scale;\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+});

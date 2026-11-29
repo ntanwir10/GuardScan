@@ -129,8 +129,9 @@ function lexJs(
       // ends the operand; after a line break it may start a new statement, where it is the prefix operator.
       const nonNull = kind === K.ExclamationToken && !lineBreak && !regexAllowedAfter(K, previous);
       // A keyword right after `.` or `?.` is a property name (`obj.default / 2`): an operand, like an identifier.
-      const property = (previous === K.DotToken || previous === K.QuestionDotToken) &&
-        kind >= K.FirstKeyword && kind <= K.LastKeyword;
+      // `as const` names a type, so `1 as const / x` divides like after an identifier.
+      const property = ((previous === K.DotToken || previous === K.QuestionDotToken) &&
+        kind >= K.FirstKeyword && kind <= K.LastKeyword) || (previous === K.AsKeyword && kind === K.ConstKeyword);
       // The `)` closing `if (…)`, `while (…)`, `for (…)`, `for await (…)` or `with (…)` ends a condition, so a regex may
       // follow it.
       if (kind === K.OpenParenToken) {
