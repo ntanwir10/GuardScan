@@ -1,0 +1,71 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { APIScanner, nextRoutePath } from '../../src/core/api-scanner';
+
+describe('Next.js App Router route handlers', () => {
+  let root: string;
+  const write = (file: string, content: string): void => {
+    fs.mkdirSync(path.dirname(path.join(root, file)), {recursive: true});
+    fs.writeFileSync(path.join(root, file), content);
+  };
+
+  beforeEach(() => {root = fs.mkdtempSync(path.join(os.tmpdir(), 'api-scan-'));});
+  afterEach(() => fs.rmSync(root, {recursive: true, force: true}));
+
+  it('derives route paths: static, dynamic, catch-all, grouped, src/app', () => {
+    expect(nextRoutePath('app/api/users/route.ts')).toBe('/api/users');
+    expect(nextRoutePath('app/route.js')).toBe('/');
+    expect(nextRoutePath('app/api/users/[id]/route.tsx')).toBe('/api/users/[id]');
+    expect(nextRoutePath('src/app/(shop)/api/[...slug]/route.mjs')).toBe('/api/[...slug]');
+    expect(nextRoutePath('apps/web/app/(a)/(b)/items/route.jsx')).toBe('/items');
+    expect(nextRoutePath('src/app/api/route.ts')).toBe('/api');
+    expect(nextRoutePath('app/api/users/page.ts')).toBeUndefined();
+    expect(nextRoutePath('lib/route.ts')).toBeUndefined();
+    expect(nextRoutePath('app/api/route.py')).toBeUndefined();
+  });
+
+  it('reports each exported method as its own endpoint with the derived path', async () => {
+    write('app/api/users/route.ts', [
+      'export async function GET(req: Request) {',
+      '  return Response.json([]);',
+      '}',
+      'export const POST = async (req: Request) => {',
+      '  await authenticate(req);',
+      '  return Response.json({});',
+      '};',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    const auth = found.filter(f => f.type === 'Missing Authentication');
+    expect(auth).toHaveLength(1);
+    expect(auth[0]).toMatchObject({line: 1, severity: 'critical', category: 'REST'});
+    expect(auth[0].description).toContain('GET /api/users');
+    const rate = found.filter(f => f.type === 'Missing Rate Limiting').map(f => f.description);
+    expect(rate).toEqual(expect.arrayContaining([expect.stringContaining('GET /api/users'), expect.stringContaining('POST /api/users')]));
+  });
+
+  it('handles dynamic, grouped and src/app routes, and destructive methods', async () => {
+    write('src/app/(admin)/api/items/[id]/route.tsx', 'export async function DELETE(req: Request) {\n  return new Response(null);\n}\n');
+    const found = await new APIScanner().scan(root);
+    const destructive = found.filter(f => f.type === 'Unprotected Destructive Operation');
+    expect(destructive).toHaveLength(1);
+    expect(destructive[0].description).toContain('DELETE /api/items/[id]');
+    expect(destructive[0].file).toBe(path.join(root, 'src/app/(admin)/api/items/[id]/route.tsx'));
+  });
+
+  it('does not treat other files or non-handler exports as endpoints', async () => {
+    write('app/api/users/page.tsx', 'export async function GET() { return null; }\n');
+    write('app/api/health/route.ts', 'export const dynamic = "force-dynamic";\nexport function helper() {}\n');
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => f.type === 'Missing Authentication')).toEqual([]);
+    expect(found.filter(f => f.type === 'Missing Rate Limiting')).toEqual([]);
+  });
+
+  it('stays linear on a hostile long line', async () => {
+    write('app/api/x/route.ts', `export const GET = ${'middleware '.repeat(30_000)}\n`);
+    const start = Date.now();
+    await new APIScanner().scan(root);
+    expect(Date.now() - start).toBeLessThan(3000);
+  });
+});
