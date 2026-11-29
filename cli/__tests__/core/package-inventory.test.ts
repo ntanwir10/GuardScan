@@ -1857,6 +1857,12 @@ describe('collectPackageInventory', () => {
       'dependencies = ["requests>=2"]',
     ].join('\n'));
     fs.writeFileSync(path.join(repository, 'uv/uv.lock'), 'version = 1\n');
+    fs.mkdirSync(path.join(repository, 'unlocked'));
+    fs.writeFileSync(path.join(repository, 'unlocked/pyproject.toml'), [
+      '[project]',
+      'name = "fixture"',
+      'dependencies = ["requests>=2"]',
+    ].join('\n'));
     fs.mkdirSync(path.join(repository, 'pipenv'));
     fs.writeFileSync(path.join(repository, 'pipenv/Pipfile'), '[packages]\nrequests = "*"\n');
 
@@ -1864,7 +1870,9 @@ describe('collectPackageInventory', () => {
 
     expect(inventory.coordinates).toEqual([]);
     expect(inventory.errors).toEqual(expect.arrayContaining([
-      expect.objectContaining({file: 'uv/pyproject.toml', ecosystem: 'pip', code: 'UNSUPPORTED_FORMAT'}),
+      // uv.lock is now read: a lock that omits a declared dependency is incomplete coverage, not an unsupported format.
+      expect.objectContaining({file: 'uv/pyproject.toml', ecosystem: 'pip', code: 'UNRESOLVED_VERSION'}),
+      expect.objectContaining({file: 'unlocked/pyproject.toml', ecosystem: 'pip', code: 'UNSUPPORTED_FORMAT'}),
       expect.objectContaining({file: 'pipenv/Pipfile', ecosystem: 'pip', code: 'UNSUPPORTED_FORMAT'}),
     ]));
   });

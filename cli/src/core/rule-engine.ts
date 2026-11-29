@@ -2,7 +2,10 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { createHash } from 'node:crypto';
+import { Script } from 'node:vm';
 import * as yaml from 'js-yaml';
+import { isWithinRoot, readInventoryText } from './package-inventory';
 
 export interface Rule {
   id: string;
@@ -76,6 +79,88 @@ export interface RuleResult {
     info: number;
   };
   timestamp: string;
+  errors?: RuleDiagnostic[];
+}
+
+export interface RuleDiagnostic {
+  code: 'RULE_INPUT_UNREADABLE' | 'RULE_INVALID' | 'RULE_UNSUPPORTED' |
+    'RULE_TIMEOUT' | 'RULE_LIMIT' | 'SEMGREP_UNAVAILABLE' | 'SEMGREP_TIMEOUT' | 'SEMGREP_FAILED' | 'SEMGREP_INVALID_OUTPUT';
+  message: string;
+}
+
+export type CustomRuleMode = 'optional' | 'required';
+
+export function resolveCustomRuleMode(
+  options: {rules?: boolean; requireRules?: boolean},
+  configuration?: {enabled: boolean; required: boolean}
+): CustomRuleMode | undefined {
+  if (options.requireRules === true) {
+    if (options.rules === false) {throw new Error('--require-rules conflicts with --no-rules.');}
+    return 'required';
+  }
+  if (options.rules === false) {return undefined;}
+  if (configuration?.required === true) {return 'required';}
+  return options.rules === true || configuration?.enabled === true ? 'optional' : undefined;
+}
+
+const SOURCE_LIMIT = 2 * 1024 * 1024;
+const FINDING_LIMIT = 10_000;
+const RUN_TIMEOUT_MS = 30_000;
+const RULE_LIMIT = 256;
+const SOURCE_EXTENSIONS: Record<string, string[]> = {
+  typescript: ['ts', 'tsx', 'mts', 'cts'], javascript: ['js', 'jsx', 'mjs', 'cjs'], python: ['py'], java: ['java'],
+  go: ['go'], rust: ['rs'], ruby: ['rb'], yaml: ['yml', 'yaml'], json: ['json'], kotlin: ['kt', 'kts'],
+  csharp: ['cs'], php: ['php'], scala: ['scala'], swift: ['swift'], bash: ['sh', 'bash'], c: ['c', 'h'],
+  cpp: ['cc', 'cpp', 'cxx', 'hpp', 'h'], html: ['html', 'htm'], terraform: ['tf'],
+};
+const DEFAULT_SEMGREP_LANGUAGES = ['javascript', 'typescript'];
+
+export function ruleAppliesToFile(rule: Rule, file: string, semgrep = false): boolean {
+  const languages = rule.languages ?? (semgrep ? DEFAULT_SEMGREP_LANGUAGES : []);
+  const extension = path.extname(file).slice(1).toLowerCase();
+  return languages.length === 0 || languages.some(language =>
+    (semgrep && (language === 'generic' || language === 'regex')) ||
+    (Object.prototype.hasOwnProperty.call(SOURCE_EXTENSIONS, language) ? SOURCE_EXTENSIONS[language].includes(extension) : language === extension)
+  );
+}
+
+// The script is fixed. Repository rules enter the context only as plain data.
+const regexScan = new Script(`
+  (() => {
+    const hits = [];
+    const lines = text.split('\\n');
+    for (const [index, pattern] of patterns.entries()) {
+      const regex = new RegExp(pattern.pattern, 'gm');
+      const exclusions = (pattern.exclude ?? []).map(source => new RegExp(source));
+      for (const [lineIndex, line] of lines.entries()) {
+        if (exclusions.some(exclusion => exclusion.test(line))) {continue;}
+        regex.lastIndex = 0;
+        const match = regex.exec(line);
+        if (!match) {continue;}
+        if (hits.length >= limit) {return {hits, truncated: true};}
+        let patch;
+        if (autofix) {
+          switch (autofix.type) {
+            case 'replace': patch = autofix.pattern && autofix.replacement
+              ? line.replace(new RegExp(autofix.pattern), autofix.replacement) : line;
+              break;
+            case 'insert-before': patch = autofix.replacement ? autofix.replacement + '\\n' + line : line; break;
+            case 'insert-after': patch = autofix.replacement ? line + '\\n' + autofix.replacement : line; break;
+            case 'remove': patch = ''; break;
+          }
+        }
+        hits.push({index, line: lineIndex + 1, column: match.index, patch});
+      }
+    }
+    return {hits, truncated: false};
+  })()
+`);
+
+interface RegexHit {
+  index: number;
+  line: number;
+  column: number;
+  patch?: string;
 }
 
 export class RuleEngine {
@@ -83,8 +168,8 @@ export class RuleEngine {
   private readonly RULES_DIR = '.guardscan/rules';
   private readonly BUILTIN_RULES_DIR = path.join(__dirname, '../../rules');
 
-  constructor() {
-    this.loadBuiltinRules();
+  constructor(includeBuiltins = true) {
+    if (includeBuiltins) {this.loadBuiltinRules();}
   }
 
   /**
@@ -97,62 +182,143 @@ export class RuleEngine {
     }
   }
 
+  loadRepositoryRules(repoRoot: string, required = false): RuleDiagnostic[] {
+    try {
+      const root = fs.realpathSync(repoRoot);
+      const dir = fs.realpathSync(path.join(root, this.RULES_DIR));
+      if (isWithinRoot(root, dir)) {return this.loadCustomRules(dir);}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return required ? [{code: 'RULE_INPUT_UNREADABLE', message: `No custom rules directory found at ${this.RULES_DIR}.`}] : [];
+      }
+    }
+    return [{code: 'RULE_INPUT_UNREADABLE', message: 'Unable to read the repository custom rule directory.'}];
+  }
+
   /**
    * Load custom rules from directory
    */
-  loadCustomRules(rulesDir?: string): void {
-    const dir = rulesDir || this.RULES_DIR;
-
-    if (!fs.existsSync(dir)) {
-      return;
+  loadCustomRules(rulesDir?: string): RuleDiagnostic[] {
+    const dir = rulesDir ?? this.RULES_DIR;
+    const diagnostics: RuleDiagnostic[] = [];
+    let files: string[];
+    try {
+      files = fs.readdirSync(dir).filter(file => /\.ya?ml$/.test(file)).sort();
+    } catch (error) {
+      return !rulesDir && (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : [
+        {code: 'RULE_INPUT_UNREADABLE', message: 'Unable to read the custom rule directory.'},
+      ];
     }
-
-    const files = fs.readdirSync(dir).filter(f => f.endsWith('.yml') || f.endsWith('.yaml'));
-
+    if (files.length > RULE_LIMIT) {
+      return [{code: 'RULE_LIMIT', message: 'The custom rule directory contains too many rule files.'}];
+    }
+    const loadedIds = new Set<string>();
     for (const file of files) {
+      const label = 'Custom rule file ' + JSON.stringify(file);
+      let content: string;
       try {
-        const content = fs.readFileSync(path.join(dir, file), 'utf-8');
-        const ruleData = yaml.load(content) as any;
-
-        // Support multiple rules per file
-        const rules = Array.isArray(ruleData) ? ruleData : [ruleData];
-
-        for (const rule of rules) {
-          if (this.validateRule(rule)) {
-            this.rules.set(rule.id, rule as Rule);
+        content = readInventoryText(path.join(dir, file), {maxBytes: 256 * 1024, noFollow: true});
+      } catch {
+        diagnostics.push({code: 'RULE_INPUT_UNREADABLE', message: label + ' could not be read.'});
+        continue;
+      }
+      let data: unknown;
+      try {
+        data = yaml.load(content);
+      } catch {
+        diagnostics.push({code: 'RULE_INVALID', message: label + ' contains invalid YAML.'});
+        continue;
+      }
+      const records = Array.isArray(data) ? data : [data];
+      if (records.length > RULE_LIMIT || loadedIds.size + records.length > RULE_LIMIT) {
+        diagnostics.push({code: 'RULE_LIMIT', message: 'The custom rule directory contains too many rules.'});
+        break;
+      }
+      for (const [ruleIndex, candidate] of records.entries()) {
+        const entry = label + ', rule ' + (ruleIndex + 1);
+        const diagnostic = this.validateRule(candidate);
+        if (diagnostic) {
+          diagnostics.push({code: diagnostic, message: entry + ' has an invalid or unsupported definition.'});
+        } else {
+          const rule = candidate as Rule;
+          if (loadedIds.has(rule.id)) {
+            diagnostics.push({code: 'RULE_INVALID', message: entry + ' repeats an earlier rule ID.'});
+            continue;
           }
+          loadedIds.add(rule.id);
+          this.rules.set(rule.id, rule);
         }
-      } catch (error) {
-        console.error(`Failed to load rule from ${file}:`, error);
       }
     }
+    return diagnostics;
   }
 
   /**
    * Validate rule structure
    */
-  private validateRule(rule: any): boolean {
-    if (!rule.id || !rule.name || !rule.severity || !rule.category) {
-      return false;
+  private validateRule(value: unknown): 'RULE_INVALID' | 'RULE_UNSUPPORTED' | undefined {
+    if (!value || typeof value !== 'object') {return 'RULE_INVALID';}
+    const rule = value as Partial<Rule>;
+    const present = (text: unknown): text is string => typeof text === 'string' && text.trim().length > 0;
+    if (!present(rule.id) || !present(rule.name) || !present(rule.category) ||
+        !rule.severity || !['critical', 'high', 'medium', 'low', 'info'].includes(rule.severity)) {
+      return 'RULE_INVALID';
     }
-
-    if (!rule.patterns && !rule.semgrep) {
-      return false;
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(rule.id) ||
+        (rule.description !== undefined && typeof rule.description !== 'string')) {return 'RULE_INVALID';}
+    if (rule.languages !== undefined && !(Array.isArray(rule.languages) && rule.languages.every(present))) {
+      return 'RULE_INVALID';
     }
-
-    const validSeverities = ['critical', 'high', 'medium', 'low', 'info'];
-    if (!validSeverities.includes(rule.severity)) {
-      return false;
+    if ((!rule.patterns?.length && !rule.semgrep) ||
+        (rule.patterns !== undefined && (!Array.isArray(rule.patterns) || rule.patterns.length > 64))) {
+      return 'RULE_INVALID';
     }
-
-    return true;
+    for (const pattern of rule.patterns ?? []) {
+      if (!pattern || !present(pattern.pattern) ||
+          (pattern.message !== undefined && typeof pattern.message !== 'string') ||
+          (pattern.exclude !== undefined && !(Array.isArray(pattern.exclude) &&
+            pattern.exclude.length <= 64 && pattern.exclude.every(present)))) {
+        return 'RULE_INVALID';
+      }
+      if (pattern.type !== 'regex') {return 'RULE_UNSUPPORTED';}
+      try {
+        for (const source of [pattern.pattern, ...(pattern.exclude ?? [])]) {new RegExp(source);}
+      } catch {return 'RULE_INVALID';}
+    }
+    if (rule.autofix !== undefined) {
+      if (!rule.autofix || !['replace', 'insert-before', 'insert-after', 'remove'].includes(rule.autofix.type) ||
+          [rule.autofix.pattern, rule.autofix.replacement, rule.autofix.message].some(
+            entry => entry !== undefined && typeof entry !== 'string'
+          )) {return 'RULE_INVALID';}
+      try {if (rule.autofix.pattern) {new RegExp(rule.autofix.pattern);}}
+      catch {return 'RULE_INVALID';}
+    }
+    if (rule.semgrep) {
+      const {pattern, patterns, patternEither, patternNot} = rule.semgrep;
+      if (Object.keys(rule.semgrep).some(key => !['pattern', 'patterns', 'patternEither', 'patternNot'].includes(key))) {
+        return 'RULE_UNSUPPORTED';
+      }
+      if (typeof rule.semgrep !== 'object' ||
+          (pattern !== undefined && !present(pattern)) ||
+          [patterns, patternEither, patternNot].some(value => value !== undefined &&
+            !(Array.isArray(value) && value.length <= 64 && value.every(present))) ||
+          (!pattern && !patterns?.length && !patternEither?.length)) {return 'RULE_INVALID';}
+    }
+    return undefined;
   }
 
   /**
    * Run all enabled rules
    */
-  async runRules(files: string[], ruleIds?: string[]): Promise<RuleResult> {
+  async runRules(
+    files: string[], ruleIds?: string[], options: {includeAutofix?: boolean; semgrepFixtures?: ReadonlySet<string>} = {}
+  ): Promise<RuleResult> {
     const violations: RuleViolation[] = [];
+    const errors: RuleDiagnostic[] = [];
+    const deadline = Date.now() + RUN_TIMEOUT_MS;
+    if (ruleIds?.some(id => !this.rules.has(id))) {
+      errors.push({code: 'RULE_INVALID', message: 'At least one requested rule ID is not loaded.'});
+    }
     const rulesToRun = ruleIds
       ? Array.from(this.rules.values()).filter(r => ruleIds.includes(r.id))
       : Array.from(this.rules.values());
@@ -160,16 +326,24 @@ export class RuleEngine {
     // Run regex-based rules
     for (const rule of rulesToRun) {
       if (rule.patterns) {
-        const ruleViolations = await this.runRegexRule(rule, files);
-        violations.push(...ruleViolations);
+        this.runRegexRule(rule, files, errors, violations, deadline, options.includeAutofix !== false);
+        if (errors.some(error => error.code === 'RULE_LIMIT') || Date.now() >= deadline) {break;}
       }
     }
 
     // Run semgrep-based rules if available
     const semgrepRules = rulesToRun.filter(r => r.semgrep);
-    if (semgrepRules.length > 0 && this.isSemgrepAvailable()) {
-      const semgrepViolations = await this.runSemgrepRules(semgrepRules, files);
-      violations.push(...semgrepViolations);
+    if (semgrepRules.length > 0 && files.length > 0 && Date.now() < deadline) {
+      if (violations.length >= FINDING_LIMIT) {
+        if (files.some(file => semgrepRules.some(rule => ruleAppliesToFile(rule, file, true)))) {
+          this.addError(errors, 'RULE_LIMIT', 'The finding limit prevented Semgrep rules from running.');
+        }
+      } else {
+        this.runSemgrepRules(semgrepRules, files, errors, violations, deadline, options.semgrepFixtures);
+      }
+    }
+    if (Date.now() >= deadline && !errors.some(error => error.code === 'RULE_TIMEOUT' || error.code === 'SEMGREP_TIMEOUT')) {
+      errors.push({code: 'RULE_TIMEOUT', message: 'The rule scan exceeded its execution timeout.'});
     }
 
     // Build summary
@@ -179,6 +353,7 @@ export class RuleEngine {
       rulesSummary: this.buildRulesSummary(violations),
       severitySummary: this.buildSeveritySummary(violations),
       timestamp: new Date().toISOString(),
+      ...(errors.length ? {errors} : {}),
     };
 
     return result;
@@ -187,145 +362,143 @@ export class RuleEngine {
   /**
    * Run regex-based rule
    */
-  private async runRegexRule(rule: Rule, files: string[]): Promise<RuleViolation[]> {
-    const violations: RuleViolation[] = [];
-
+  private runRegexRule(
+    rule: Rule, files: string[], errors: RuleDiagnostic[], violations: RuleViolation[], deadline: number, includeAutofix: boolean
+  ): void {
+    const autofix = includeAutofix ? rule.autofix : undefined;
     for (const file of files) {
-      // Check language match
-      if (rule.languages && rule.languages.length > 0) {
-        const ext = path.extname(file).slice(1);
-        const languageMap: { [key: string]: string[] } = {
-          'typescript': ['ts', 'tsx'],
-          'javascript': ['js', 'jsx'],
-          'python': ['py'],
-          'java': ['java'],
-          'go': ['go'],
-          'rust': ['rs'],
-          'ruby': ['rb'],
-        };
-
-        let matches = false;
-        for (const lang of rule.languages) {
-          const exts = languageMap[lang] || [lang];
-          if (exts.includes(ext)) {
-            matches = true;
-            break;
-          }
-        }
-
-        if (!matches) {
-          continue;
-        }
-      }
-
+      if (Date.now() >= deadline) {return;}
+      if (!ruleAppliesToFile(rule, file)) {continue;}
+      let text: string;
       try {
-        const content = fs.readFileSync(file, 'utf-8');
-        const lines = content.split('\n');
-
-        for (const pattern of rule.patterns || []) {
-          if (pattern.type !== 'regex') {continue;}
-
-          const regex = new RegExp(pattern.pattern, 'gm');
-          let match;
-
-          for (let i = 0; i < lines.length; i++) {
-            const line = lines[i];
-
-            // Check exclusion patterns
-            if (pattern.exclude) {
-              let excluded = false;
-              for (const excludePattern of pattern.exclude) {
-                if (new RegExp(excludePattern).test(line)) {
-                  excluded = true;
-                  break;
-                }
-              }
-              if (excluded) {continue;}
-            }
-
-            regex.lastIndex = 0;  // Reset regex
-            match = regex.exec(line);
-
-            if (match) {
-              violations.push({
-                ruleId: rule.id,
-                ruleName: rule.name,
-                severity: rule.severity,
-                category: rule.category,
-                file,
-                line: i + 1,
-                column: match.index,
-                message: pattern.message || rule.description,
-                suggestion: this.generateSuggestion(rule),
-                autofix: rule.autofix ? {
-                  available: true,
-                  description: rule.autofix.message || 'Auto-fix available',
-                  patch: this.generatePatch(rule.autofix, line, match),
-                } : undefined,
-              });
-            }
-          }
-        }
+        text = readInventoryText(file, {maxBytes: SOURCE_LIMIT, noFollow: true});
+      } catch {
+        this.addError(errors, 'RULE_INPUT_UNREADABLE', 'At least one applicable source file could not be read within the rule scan limit.');
+        continue;
+      }
+      if (text.includes('\0')) {continue;}
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {return;}
+      let result: {hits: RegexHit[]; truncated: boolean};
+      try {
+        result = regexScan.runInNewContext({text, patterns: rule.patterns, autofix, limit: FINDING_LIMIT - violations.length}, {
+          timeout: Math.max(1, Math.min(remainingMs, 250)),
+          contextCodeGeneration: {strings: false, wasm: false},
+        }) as typeof result;
       } catch (error) {
-        // Skip files that can't be read
+        if ((error as NodeJS.ErrnoException).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') {
+          this.addError(errors, 'RULE_TIMEOUT', 'At least one regex rule exceeded its execution timeout.');
+        } else {
+          this.addError(errors, 'RULE_INVALID', 'At least one regex rule could not be evaluated.');
+        }
+        continue;
+      }
+      for (const hit of result.hits) {
+        violations.push({
+          ruleId: rule.id, ruleName: rule.name, severity: rule.severity, category: rule.category,
+          file, line: hit.line, column: hit.column,
+          message: rule.patterns?.[hit.index].message || rule.description || rule.name,
+          suggestion: this.generateSuggestion(rule),
+          autofix: autofix ? {available: true, description: autofix.message || 'Auto-fix available', patch: hit.patch} : undefined,
+        });
+      }
+      if (result.truncated) {
+        this.addError(errors, 'RULE_LIMIT', 'The rule scan exceeded its finding limit.');
+        return;
       }
     }
-
-    return violations;
   }
 
-  /**
-   * Run semgrep-based rules
-   */
-  private async runSemgrepRules(rules: Rule[], files: string[]): Promise<RuleViolation[]> {
-    const violations: RuleViolation[] = [];
+  private addError(errors: RuleDiagnostic[], code: RuleDiagnostic['code'], message: string): void {
+    if (!errors.some(error => error.code === code)) {errors.push({code, message});}
+  }
+
+  private runSemgrepRules(
+    rules: Rule[], files: string[], errors: RuleDiagnostic[], violations: RuleViolation[], deadline: number,
+    fixtures?: ReadonlySet<string>
+  ): void {
+    const targets = new Set<string>();
+    for (const file of files) {
+      if (Date.now() >= deadline) {return;}
+      try {
+        const stat = fs.lstatSync(file);
+        if (!stat.isFile() || stat.size > SOURCE_LIMIT) {throw new Error('invalid input');}
+        fs.accessSync(file, fs.constants.R_OK);
+        targets.add(path.resolve(file));
+      } catch {
+        this.addError(errors, 'RULE_INPUT_UNREADABLE', 'At least one Semgrep input could not be read within the rule scan limit.');
+      }
+    }
+    if (targets.size === 0) {return;}
 
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-semgrep-'));
     const configPath = path.join(tempDir, 'rules.yml');
-    const config = {
-      rules: rules.map(rule => this.convertToSemgrepConfig(rule)),
-    };
-
-    fs.writeFileSync(configPath, yaml.dump(config));
-
+    let output: string;
     try {
-      // Run semgrep
-      const output = execFileSync('semgrep', ['--config', configPath, '--json', ...files], {
-        encoding: 'utf-8',
-        maxBuffer: 10 * 1024 * 1024,  // 10MB
+      fs.writeFileSync(configPath, yaml.dump({rules: rules.map(rule => this.convertToSemgrepConfig(rule))}), {mode: 0o600});
+      const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^SEMGREP_|^OTEL_/i.test(name)));
+      env.SEMGREP_LOG_FILE = path.join(tempDir, 'semgrep.log');
+      env.SEMGREP_SETTINGS_FILE = path.join(tempDir, 'settings.yml');
+      output = execFileSync('semgrep', [
+        'scan', '--config', configPath, '--json', '--metrics=off', '--disable-version-check',
+        '--no-rewrite-rule-ids', '--max-target-bytes', String(SOURCE_LIMIT), '--', ...targets,
+      ], {
+        encoding: 'utf-8', env, timeout: Math.max(1, deadline - Date.now()), killSignal: 'SIGKILL',
+        stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 10 * 1024 * 1024,
       });
-
-      const results = JSON.parse(output);
-
-      // Parse semgrep results
-      for (const result of results.results || []) {
-        const rule = this.rules.get(result.check_id);
-        if (!rule) {continue;}
-
-        violations.push({
-          ruleId: rule.id,
-          ruleName: rule.name,
-          severity: rule.severity,
-          category: rule.category,
-          file: result.path,
-          line: result.start.line,
-          column: result.start.col,
-          message: result.extra.message || rule.description,
-          suggestion: this.generateSuggestion(rule),
-          autofix: rule.autofix && result.extra.fix ? {
-            available: true,
-            description: rule.autofix.message || 'Auto-fix available',
-            patch: result.extra.fix,
-          } : undefined,
-        });
+    } catch (error) {
+      const failure = error as NodeJS.ErrnoException & {stdout?: string};
+      if (failure.code === 'ENOENT') {
+        this.addError(errors, 'SEMGREP_UNAVAILABLE', 'Semgrep is unavailable.');
+        return;
       }
-    } catch (error: any) {
-      // Semgrep might fail, but we still have regex rules
+      if (failure.code === 'ETIMEDOUT') {
+        this.addError(errors, 'SEMGREP_TIMEOUT', 'Semgrep exceeded its execution timeout.');
+        return;
+      }
+      this.addError(errors, 'SEMGREP_FAILED', 'Semgrep did not complete successfully.');
+      if (typeof failure.stdout !== 'string' || !failure.stdout.trim()) {return;}
+      output = failure.stdout;
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
-
-    return violations;
+    try {
+      const results = JSON.parse(output);
+      if (!Array.isArray(results?.results) || (results.errors !== undefined && !Array.isArray(results.errors))) {
+        throw new Error('invalid Semgrep output');
+      }
+      if (results.errors?.length) {this.addError(errors, 'SEMGREP_FAILED', 'Semgrep reported incomplete coverage.');}
+      if (fixtures?.size) {
+        const scanned = new Set<string>(Array.isArray(results.paths?.scanned)
+          ? results.paths.scanned.filter((file: unknown): file is string => typeof file === 'string').map((file: string) => path.resolve(file))
+          : []);
+        if ([...fixtures].some(file => !scanned.has(path.resolve(file)))) {
+          this.addError(errors, 'SEMGREP_FAILED', 'Semgrep did not report scanning all annotated fixtures.');
+        }
+      }
+      const rulesById = new Map(rules.map(rule => [rule.id, rule]));
+      for (const result of results.results) {
+        if (violations.length >= FINDING_LIMIT) {
+          this.addError(errors, 'RULE_LIMIT', 'The rule scan exceeded its finding limit.');
+          break;
+        }
+        const rule = rulesById.get(result?.check_id);
+        const file = typeof result?.path === 'string' ? path.resolve(result.path) : '';
+        const line = result?.start?.line;
+        if (!rule || !targets.has(file) || !Number.isSafeInteger(line) || line < 1) {
+          this.addError(errors, 'SEMGREP_INVALID_OUTPUT', 'Semgrep returned malformed results.');
+          continue;
+        }
+        violations.push({
+          ruleId: rule.id, ruleName: rule.name, severity: rule.severity, category: rule.category,
+          file, line, column: Number.isSafeInteger(result.start.col) ? result.start.col : undefined,
+          message: rule.description || rule.name,
+          suggestion: this.generateSuggestion(rule, false),
+        });
+      }
+    } catch {
+      this.addError(errors, 'SEMGREP_INVALID_OUTPUT', 'Semgrep returned malformed results.');
+    }
   }
 
   /**
@@ -334,33 +507,20 @@ export class RuleEngine {
   private convertToSemgrepConfig(rule: Rule): Record<string, any> {
     const semgrepRule: Record<string, any> = {
       id: rule.id,
-      message: rule.description,
-      severity: rule.severity.toUpperCase(),
-      languages: rule.languages || ['javascript', 'typescript'],
+      message: rule.description || rule.name,
+      severity: rule.severity === 'critical' || rule.severity === 'high' ? 'ERROR' : rule.severity === 'medium' ? 'WARNING' : 'INFO',
+      languages: rule.languages ?? DEFAULT_SEMGREP_LANGUAGES,
     };
 
-    if (rule.semgrep) {
-      if (rule.semgrep.pattern) {
-        semgrepRule.pattern = rule.semgrep.pattern;
-      }
-      if (rule.semgrep.patterns) {
-        semgrepRule.patterns = rule.semgrep.patterns.map(p => ({ pattern: p }));
-      }
-      if (rule.semgrep.patternEither) {
-        semgrepRule['pattern-either'] = rule.semgrep.patternEither.map(p => ({ pattern: p }));
-      }
-      if (rule.semgrep.patternNot) {
-        semgrepRule['pattern-not'] = rule.semgrep.patternNot.map(p => ({ pattern: p }));
-      }
-    }
-
-    if (rule.autofix) {
-      semgrepRule.fix = rule.autofix.replacement;
-    }
-
-    if (rule.metadata) {
-      semgrepRule.metadata = rule.metadata;
-    }
+    const clauses = [
+      ...(rule.semgrep?.pattern ? [{pattern: rule.semgrep.pattern}] : []),
+      ...(rule.semgrep?.patterns ?? []).map(pattern => ({pattern})),
+      ...(rule.semgrep?.patternEither?.length ? [{'pattern-either': rule.semgrep.patternEither.map(pattern => ({pattern}))}] : []),
+      ...(rule.semgrep?.patternNot ?? []).map(pattern => ({'pattern-not': pattern})),
+    ];
+    if (clauses.length === 1) {Object.assign(semgrepRule, clauses[0]);}
+    else {semgrepRule.patterns = clauses;}
+    // The fix writer accepts whole lines, whereas Semgrep replacements describe match ranges.
 
     return semgrepRule;
   }
@@ -368,10 +528,9 @@ export class RuleEngine {
   /**
    * Generate suggestion from rule
    */
-  private generateSuggestion(rule: Rule): string {
-    if (rule.autofix) {
-      return rule.autofix.message || 'Apply auto-fix to resolve this issue';
-    }
+  private generateSuggestion(rule: Rule, includeAutofix = true): string {
+    if (rule.autofix?.message) {return rule.autofix.message;}
+    if (includeAutofix && rule.autofix) {return 'Apply auto-fix to resolve this issue';}
 
     // Generate generic suggestion based on category
     const suggestions: { [key: string]: string } = {
@@ -382,34 +541,8 @@ export class RuleEngine {
       'best-practices': 'Follow best practices for this pattern',
     };
 
-    return suggestions[rule.category.toLowerCase()] || 'Review and fix this issue';
-  }
-
-  /**
-   * Generate patch for autofix
-   */
-  private generatePatch(autofix: AutofixConfig, line: string, match: RegExpExecArray): string {
-    switch (autofix.type) {
-      case 'replace':
-        if (autofix.pattern && autofix.replacement) {
-          return line.replace(new RegExp(autofix.pattern), autofix.replacement);
-        }
-        break;
-      case 'insert-before':
-        if (autofix.replacement) {
-          return `${autofix.replacement}\n${line}`;
-        }
-        break;
-      case 'insert-after':
-        if (autofix.replacement) {
-          return `${line}\n${autofix.replacement}`;
-        }
-        break;
-      case 'remove':
-        return '';
-    }
-
-    return line;
+    const category = rule.category.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(suggestions, category) ? suggestions[category] : 'Review and fix this issue';
   }
 
   /**
@@ -463,7 +596,7 @@ export class RuleEngine {
     const summary: { [ruleId: string]: { count: number; severity: string } } = {};
 
     for (const violation of violations) {
-      if (!summary[violation.ruleId]) {
+      if (!Object.prototype.hasOwnProperty.call(summary, violation.ruleId)) {
         summary[violation.ruleId] = {
           count: 0,
           severity: violation.severity,
@@ -501,18 +634,6 @@ export class RuleEngine {
   }
 
   /**
-   * Check if semgrep is available
-   */
-  private isSemgrepAvailable(): boolean {
-    try {
-      execFileSync('semgrep', ['--version'], { stdio: 'ignore' });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  /**
    * Export rule to file
    */
   exportRule(rule: Rule, filePath: string): void {
@@ -525,6 +646,18 @@ export class RuleEngine {
    */
   getRules(): Rule[] {
     return Array.from(this.rules.values());
+  }
+
+  /** Hash effective matcher and finding fields in a stable order. */
+  ruleSetVersion(): string {
+    const rules = this.getRules().sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    return createHash('sha256').update(JSON.stringify([
+      rules.map(rule => [
+        rule.id, rule.name, rule.description, rule.severity, rule.category, rule.languages,
+        rule.patterns?.map(pattern => [pattern.type, pattern.pattern, pattern.message, pattern.exclude]),
+        rule.semgrep && [rule.semgrep.pattern, rule.semgrep.patterns, rule.semgrep.patternEither, rule.semgrep.patternNot],
+      ]),
+    ])).digest('hex');
   }
 
   /**

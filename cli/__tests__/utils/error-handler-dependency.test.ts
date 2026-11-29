@@ -2,7 +2,7 @@
  * Tests for error handler dependency error detection
  */
 
-import { handleCommandError } from "../../src/utils/error-handler";
+import { handleCommandError, GuardScanError } from "../../src/utils/error-handler";
 import {
   describe,
   it,
@@ -64,5 +64,20 @@ describe("Error Handler - Dependency Errors", () => {
     const error = new Error("Some other error");
 
     expect(() => handleCommandError(error, "Test Command")).toThrow();
+  });
+});
+
+describe("Error Handler - option validation output", () => {
+  it("prints only the one-line message, without a stack trace, unless debugging", () => {
+    delete process.env.GUARDSCAN_DEBUG;
+    const errors = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const error = new GuardScanError("Choose exactly one baseline option.", "BASELINE_INCOMPLETE");
+
+    expect(() => handleCommandError(error, "Scan", 2)).toThrow("process.exit(2)");
+
+    const output = errors.mock.calls.map(call => call.join(" ")).join("\n");
+    errors.mockRestore();
+    expect(output).toContain("Scan failed: Choose exactly one baseline option.");
+    expect(output).not.toMatch(/stack|\n\s+at /);
   });
 });

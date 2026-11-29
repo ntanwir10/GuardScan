@@ -1427,6 +1427,10 @@ function analyzeInstallScripts(run: Run, inventory: PackageInventory, locks: Map
     const file = path.join(run.root, manifest);
     if (basename === 'yarn.lock') {
       undetermined(manifest, 'yarn.lock does not record which packages have install scripts');
+    } else if (basename === 'bun.lock') {
+      undetermined(manifest, 'bun.lock does not record which packages have install scripts');
+    } else if (basename === 'bun.lockb' && !inventory.manifests.includes(path.posix.join(path.posix.dirname(manifest), 'bun.lock'))) {
+      undetermined(manifest, 'binary bun.lockb is unsupported');
     } else if (basename === 'package-lock.json' || basename === 'npm-shrinkwrap.json') {
       const lock = locks.get(path.dirname(file));
       // Only the lockfile npm reads counts; package-lock.json is inactive beside npm-shrinkwrap.json.

@@ -55,6 +55,77 @@ guardscan vuln . --format sarif --output vulns.sarif
 
 Formats for `scan` and `security` are `markdown`, `json` and `sarif`. `vuln` supports `table`, `json` and `sarif`.
 
+### Finding identity for comparisons
+
+Scan reports continue to use their v1 fingerprints. The in-memory comparison
+API also provides an `occurrence/v2` index from a live scan. Each entry links a
+versioned occurrence ID to its v1 fingerprints.
+
+- Secret identities use the rule, repository path, and a SHA-256 digest of
+  the credential before masking. Only the final occurrence ID is available to
+  comparison callers. Repeated detections of that credential at different
+  lines in one file receive separate occurrence IDs. When a marker is detected
+  without a complete credential, the finding stays active and has no occurrence
+  ID. Baseline comparisons that include such findings report incomplete coverage.
+- Dependency identities use the advisory ID and the exact package name,
+  ecosystem and version. The same advisory on the same coordinate can link
+  to findings in several lockfiles.
+- Other findings use the rule, repository path, normalized description, and
+  a source-order count for that rule and description in that file. Inserting unrelated lines
+  preserves identity. Reordering matching findings can change their IDs.
+
+Comparisons reject changed identity or engine versions, changed rule sets,
+and incomplete coverage. A caller may supply verified, one-to-one old-to-new
+path mappings for the base scan. A copied file keeps its own path and produces
+new source occurrences. These identities are available to comparison and
+suppression code through `findingOccurrences` from the scan engine result.
+
+## Secrets baseline comparison
+
+From a Git checkout root, pass a trusted base commit selected by your CI workflow. Fetch full history and the objects for both commits before running the scan.
+
+```bash
+guardscan scan --offline --ci --baseline-ref "$TRUSTED_BASE_SHA" --format sarif
+```
+
+Ref mode reads the Git objects for the base and checked-out `HEAD`. Standard GuardScan secret-scan exclusions apply. Binary files and symlinks are excluded. Submodules, Git LFS pointers, blobs over 2 MiB, and unreadable objects make the comparison incomplete. Git-proven exact renames retain identity. Copies and replacements produce new occurrences.
+
+To save a working-tree baseline, choose a new file in an existing directory outside the project and its checkout. A protected job can restore the artifact into that directory for subsequent comparisons. Both capture and comparison also work without Git.
+
+```bash
+guardscan scan --offline --write-baseline "$TRUSTED_STATE/secrets-baseline.json"
+guardscan scan --offline --baseline-file "$TRUSTED_STATE/secrets-baseline.json" --format json
+```
+
+The baseline file includes opaque occurrence IDs, report fingerprints, and compatibility information. It contains no source paths, snippets, or credential values. Capture and compare with the same GuardScan version. Select the trusted ref or restore the trusted file through CI configuration controlled outside the pull request. Use a separate path for the scan report.
+
+The full scan still includes working-tree and Git-history findings. Only secrets in the comparison scope receive labels. JSON's optional `baseline` section counts occurrences and `baselineState` marks matching findings as `new`, `unchanged`, or `updated`. `updated` means the occurrence matches but its report fingerprint changed, for example after a line move. SARIF includes `absent` results for removed occurrences. Markdown shows the counts and labels. Existing CI policies still apply to the full scan. Incomplete comparison exits `2` even with `--allow-partial`.
+
+## Reviewed suppressions
+
+Create `.guardscan/suppressions.yml` at the project root. Each entry needs a review reason and an expiry date. The owner is optional. An entry stays active through its expiry date in UTC, and reports list expired entries by number.
+
+```yaml
+suppressions:
+  - id: "<occurrence ID from a GuardScan report>"
+    reason: "Approved exception tracked in SEC-123"
+    expires: "2027-01-31"
+    owner: "application-security"
+  - ruleId: guardscan.dependency-hygiene.unused
+    path: package.json
+    reason: "The dependency is loaded by the deployment launcher"
+    expires: "2027-01-31"
+```
+
+Use an exact, slash-separated repository-relative path with a rule selector. Secrets and critical findings require an occurrence ID. Enable suppressions on a local scan to see occurrence IDs, including when the policy file is absent. Replacing a credential changes its occurrence ID. Reports cite policy entry numbers to keep review notes and owner fields in the policy file.
+
+```bash
+guardscan security --offline --suppressions --format json
+guardscan scan --offline --ci --suppressions-ref "$TRUSTED_BASE_SHA" --format sarif
+```
+
+Select the trusted ref in CI configuration controlled outside the pull request. Commit the reviewed policy to that ref and fetch its objects before scanning. CI and staged scans require the Git source for suppressions. Findings remain visible in JSON, SARIF, Markdown, and the `vuln` table. Severity and count gates apply to active findings. Invalid policies, duplicate selectors, and overlapping selectors exit `2`. Scanner coverage errors still follow their existing exit rules, and `--allow-partial` does not relax invalid suppression policies.
+
 ## GitHub Actions
 
 ```yaml
