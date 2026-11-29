@@ -15,6 +15,8 @@ concurrency:
 
 env:
   RELEASE_NODE_VERSION: 22.23.1
+  # Ordinary pull requests run a light set; pushes and the release-please pull request run everything.
+  FULL_CI: ${{ github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main' }}
 
 jobs:
   source-contract:
@@ -84,6 +86,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
         node: [22.23.1, 24.18.0, 26.5.0]
+        # Light runs skip the newest Node; 'none' matches nothing, so full runs keep every entry.
+        exclude:
+          - node: ${{ (github.event_name == 'pull_request' && github.head_ref != 'release-please--branches--main') && '26.5.0' || 'none' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -141,6 +146,7 @@ jobs:
     name: npm package smoke (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
     needs: [npm-artifact]
+    if: github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main'
     strategy:
       fail-fast: false
       matrix:
@@ -170,6 +176,7 @@ jobs:
     name: Package manager smoke (${{ matrix.id }})
     runs-on: ubuntu-24.04
     needs: [npm-artifact]
+    if: github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main'
     strategy:
       fail-fast: false
       matrix:
@@ -222,6 +229,7 @@ jobs:
     name: Required standalone SEA (${{ matrix.id }})
     runs-on: ${{ matrix.os }}
     needs: [source-contract, lint, test]
+    if: github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main'
     strategy:
       fail-fast: false
       matrix:
@@ -314,5 +322,10 @@ jobs:
         env:
           RESULTS: >-
             ${{ join(needs.*.result, ' ') }}
+        # Light pull-request runs skip only installed-package, package-manager and standalone; all else must pass.
         run: |
-          test "$RESULTS" = "success success success success success success success success"
+          if [ "$FULL_CI" = true ]; then
+            test "$RESULTS" = "success success success success success success success success"
+          else
+            test "$RESULTS" = "success success success success skipped skipped skipped success"
+          fi

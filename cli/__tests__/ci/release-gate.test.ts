@@ -52,6 +52,31 @@ describe('required GitHub release gate', () => {
     }
   });
 
+  it('runs the full gate on pushes and the release pull request, and a light set on other pull requests', () => {
+    const workflow = yaml.load(fs.readFileSync(
+      path.resolve(__dirname, '../../../.github/workflows/ci.yml'),
+      'utf8'
+    )) as {
+      env?: Record<string, string>;
+      jobs?: Record<string, {if?: string; strategy?: {matrix?: {exclude?: Array<{node?: string}>}}; steps?: Array<{run?: string}>}>;
+    };
+    const full = "github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main'";
+    expect(workflow.env?.FULL_CI).toBe(`\${{ ${full} }}`);
+    for (const job of ['installed-package', 'package-manager', 'standalone']) {
+      expect(workflow.jobs?.[job]?.if).toBe(full);
+    }
+    for (const job of ['source-contract', 'lint', 'test', 'npm-artifact', 'integration']) {
+      expect(workflow.jobs?.[job]?.if).toBeUndefined();
+    }
+    expect(workflow.jobs?.test?.strategy?.matrix?.exclude).toEqual([
+      {node: "${{ (github.event_name == 'pull_request' && github.head_ref != 'release-please--branches--main') && '26.5.0' || 'none' }}"},
+    ]);
+    const gate = workflow.jobs?.['release-gate']?.steps?.[0]?.run || '';
+    // Only the three full-run job groups may be skipped, and only when FULL_CI is false.
+    expect(gate).toContain('if [ "$FULL_CI" = true ]; then');
+    expect(gate).toContain('success success success success skipped skipped skipped success');
+  });
+
   it('runs every Node CLI workflow job on the package-supported runtime', () => {
     const workflowText = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/ci.yml'), 'utf8');
     const workflow = yaml.load(workflowText) as {
