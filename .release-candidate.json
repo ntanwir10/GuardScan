@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "guardscan.release-candidate.v1",
+  "stableVersion": "1.2.0",
+  "candidateVersion": "1.2.0-rc.1",
+  "sourcePr": 87,
+  "sourcePrHead": "b00d589dbacbf7eb31aeb2a8cf51c90ca82af01a",
+  "sourcePrBase": "0a5523cc41af2d20e2d6c5ed7a91f08198372515",
+  "sourcePrTree": "67b7d62f8c25e30b9a678f2a34070e2c2fa531b5",
+  "createdAt": "2026-11-29T19:08:05.000Z"
+}
