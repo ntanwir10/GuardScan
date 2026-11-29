@@ -56,7 +56,10 @@ function regexAllowedAfter(K: typeof TS.SyntaxKind, kind: TS.SyntaxKind | undefi
  * Split source into comment text and comment-free text with the TypeScript scanner. Regex literal starts come from
  * the parser when `regexStarts` is given, and from the previous significant token otherwise.
  */
-function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<number> | undefined, jsxRanges: Map<number, number>): LexedJs {
+function lexJs(
+  ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<number> | undefined, jsxRanges: Map<number, number>,
+  codeOnly = false
+): LexedJs {
   let lexError = false;
   const scanner = ts.createScanner(
     ts.ScriptTarget.Latest,
@@ -82,8 +85,10 @@ function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<nu
     const jsxEnd = jsxRanges.get(start);
     if (jsxEnd !== undefined) {
       const text = content.slice(start, jsxEnd);
-      noComments.push(text);
-      comments.push(blank(text));
+      if (!codeOnly) {
+        noComments.push(text);
+        comments.push(blank(text));
+      }
       code.push(blank(text));
       scanner.setTextPos(jsxEnd);
       continue;
@@ -116,12 +121,16 @@ function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<nu
     }
     const text = scanner.getTokenText();
     if (kind === K.SingleLineCommentTrivia || kind === K.MultiLineCommentTrivia || kind === K.ShebangTrivia) {
-      comments.push(text);
-      noComments.push(blank(text));
+      if (!codeOnly) {
+        comments.push(text);
+        noComments.push(blank(text));
+      }
       code.push(blank(text));
     } else {
-      comments.push(blank(text));
-      noComments.push(text);
+      if (!codeOnly) {
+        comments.push(blank(text));
+        noComments.push(text);
+      }
       if (kind === K.StringLiteral || kind === K.NoSubstitutionTemplateLiteral || kind === K.TemplateTail) {
         code.push(literal(text, 1, 1));
       } else if (kind === K.TemplateHead || kind === K.TemplateMiddle) {
@@ -189,7 +198,7 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
  * the parser's error recovery costs about 2 µs per character on hostile input, the scanner about 20 ns.
  */
 export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
-  const lexed = lexJs(getTs(), content, /\.[jt]sx$/i.test(filePath) || language === 'javascript', undefined, new Map());
+  const lexed = lexJs(getTs(), content, /\.[jt]sx$/i.test(filePath) || language === 'javascript', undefined, new Map(), true);
   return lexed.lexError ? undefined : lexed.code;
 }
 
