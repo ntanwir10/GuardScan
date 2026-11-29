@@ -20,13 +20,21 @@ interface Route {
   framework: boolean;
 }
 
-/** The route this line defines, if any. `code` is the line's code view; `line` the raw text at the same offsets. */
-function routeOn(code: string, line: string): Route | undefined {
+/**
+ * The route this line defines, if any. `code` is the line's code view; `line` the raw text at the same offsets;
+ * `nextCode`/`nextLine` the following line, read when the first argument starts there (`app.delete(\n  '/x',`).
+ */
+function routeOn(code: string, line: string, nextCode = '', nextLine = ''): Route | undefined {
   for (const call of code.matchAll(DOTTED_CALL)) {
-    const end = call.index + call[0].length;
+    let end = call.index + call[0].length;
+    let [argCode, argLine] = [code, line];
+    if (end >= code.length && nextCode) {
+      end = Math.max(0, nextCode.search(/\S/));
+      [argCode, argLine] = [nextCode, nextLine];
+    }
     const framework = /app|router/i.test(call[1]);
-    const pathLiteral = /['"`]/.test(code[end] ?? '') && line[end + 1] === '/';
-    if (pathLiteral || (framework && ROUTE_ARGUMENT.test(code.slice(end, end + 256)))) {
+    const pathLiteral = /['"`]/.test(argCode[end] ?? '') && argLine[end + 1] === '/';
+    if (pathLiteral || (framework && ROUTE_ARGUMENT.test(argCode.slice(end, end + 256)))) {
       return {verb: call[2].toLowerCase(), framework};
     }
   }
@@ -181,7 +189,7 @@ export class APIScanner {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
     const codeLines = codeContent.split('\n');
-    const routes = lines.map((line, i) => routeOn(codeLines[i] ?? line, line));
+    const routes = lines.map((line, i) => routeOn(codeLines[i] ?? line, line, codeLines[i + 1] ?? '', lines[i + 1] ?? ''));
     if (!apiFile && !routes.some(Boolean)) {return findings;}
 
     for (let i = 0; i < lines.length; i++) {

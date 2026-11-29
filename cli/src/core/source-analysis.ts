@@ -127,6 +127,11 @@ export function codeView(content: string, file: string): string {
     if (language === 'javascript' || language === 'typescript') {
       return maskJs(content, file, language) ?? content;
     }
+    // A PHP template mixes HTML with `<?php … ?>` regions; HTML quotes are not PHP strings and could hide code inside
+    // them (`value="<?php echo eval($x); ?>"`), so only a file that is PHP throughout is masked.
+    if (language === 'php' && (!/^\s*<\?php\b/.test(content) || content.includes('?>'))) {
+      return content;
+    }
     return lexSource(content, language).code;
   } catch {
     return content;

@@ -477,3 +477,24 @@ describe('keeps second-review true positives', () => {
     expect((await compliance('ui.js', "const tip = 'Select a card from the list';\n")).filter(v => v.standard === 'PCI-DSS')).toEqual([]);
   });
 });
+
+describe('keeps third-review true positives', () => {
+  it('keeps a route whose first argument starts on the next line, reported at the call', async () => {
+    const findings = await api('server.js', "app.delete(\n  '/users/:id',\n  handler\n);\n");
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it('keeps eval after a keyword used as a property name', () => {
+    expect(at(owasp('ratio.js', 'const ratio = obj.default / eval(input) / scale;\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('keeps eval inside a PHP region of an HTML template', () => {
+    expect(at(owasp('form.php', '<input value="<?php echo eval($_GET[\'expr\']); ?>">\n'), 'dangerous-function'))
+      .toContainEqual([1, 'critical']);
+  });
+
+  it('still masks a file that is PHP throughout', () => {
+    expect(at(owasp('tool.php', "<?php\n$note = 'never eval($x)';\n"), 'dangerous-function')).toEqual([]);
+  });
+});

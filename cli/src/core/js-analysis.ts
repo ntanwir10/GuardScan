@@ -118,7 +118,10 @@ function lexJs(
       // After an operand on the same line, `!` is TypeScript's non-null assertion (`size! / 2`, `size ! / 2`), which
       // ends the operand; after a line break it may start a new statement, where it is the prefix operator.
       const nonNull = kind === K.ExclamationToken && !lineBreak && !regexAllowedAfter(K, previous);
-      previous = nonNull ? K.CloseParenToken : kind;
+      // A keyword right after `.` or `?.` is a property name (`obj.default / 2`): an operand, like an identifier.
+      const property = (previous === K.DotToken || previous === K.QuestionDotToken) &&
+        kind >= K.FirstKeyword && kind <= K.LastKeyword;
+      previous = nonNull ? K.CloseParenToken : property ? K.Identifier : kind;
       lineBreak = false;
     }
     if (kind === K.SingleLineCommentTrivia || kind === K.MultiLineCommentTrivia || kind === K.ShebangTrivia) {
