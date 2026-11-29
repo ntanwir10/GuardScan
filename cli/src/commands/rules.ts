@@ -49,6 +49,7 @@ export async function rulesCommand(options: RulesOptions): Promise<void> {
 
     // Export rule
     if (options.export) {
+      if (loadErrors.length) {return;}
       const [ruleId, outputPath] = options.export.split(':');
       exportRule(ruleId, outputPath);
       return;

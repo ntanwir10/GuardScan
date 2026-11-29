@@ -90,8 +90,8 @@ interface Matcher {
   all?: readonly RegExp[];
   /** Hit only when this regex does NOT match the slice. */
   absent?: RegExp;
-  /** Check the text after the anchor without sharing regex state. */
-  acceptsSuffix?: (suffix: string) => boolean;
+  /** Check bounded context around the anchor without sharing regex state. */
+  acceptsSuffix?: (suffix: string, prefix: string) => boolean;
 }
 
 interface TextRule extends Meta {
@@ -130,7 +130,9 @@ function runMatcher(text: string, matcher: Matcher): number[] {
   let match: RegExpExecArray | null;
   while (hits.length < MAX_HITS_PER_RULE && (match = anchor.exec(text)) !== null) {
     if (match[0].length === 0) {anchor.lastIndex += 1; continue;}
-    if (matcher.acceptsSuffix && !matcher.acceptsSuffix(text.slice(anchor.lastIndex, anchor.lastIndex + window))) {continue;}
+    if (matcher.acceptsSuffix && !matcher.acceptsSuffix(
+      text.slice(anchor.lastIndex, anchor.lastIndex + window), text.slice(Math.max(0, match.index - before), match.index)
+    )) {continue;}
     if (matcher.all || matcher.absent) {
       const slice = text.slice(Math.max(0, match.index - before), match.index + match[0].length + window);
       if (matcher.all && !matcher.all.every(pattern => pattern.test(slice))) {continue;}
@@ -463,6 +465,7 @@ const KNOWN_SECRET_PREFIX = /^(?:Bearer\s{1,3})?(?:sk-|ghp_|gho_|github_pat_|xox
 const URL_CREDENTIALS = /^[a-z][a-z0-9+.-]{1,10}:\/\/[^/\s:@]{1,64}:[^/\s@]{1,128}@/i;
 const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ash', 'ksh']);
 const OTHER_SHELLS = new Set(['cmd', 'powershell', 'pwsh', 'fish']);
+const POWERSHELL = new Set(['powershell', 'pwsh']);
 const PERMISSION_KEYS = new Set(['alwaysallow', 'autoapprove', 'allow', 'allowedtools', 'enabledtools', 'trust']);
 
 const AGENT_SECRET: Meta = {
@@ -522,13 +525,13 @@ function firstLine(text: string, needle: string): number {
   return index < 0 ? 1 : text.slice(0, index).split('\n').length;
 }
 
-function shellCode(script: string): string {
+function shellCode(script: string, powershell = false): string {
   const frames: {quote: string; end: string; depth: number}[] = [{quote: '', end: '', depth: 0}];
   const code: string[] = [];
   for (let i = 0; i < script.length; i++) {
     const frame = frames[frames.length - 1];
     const ch = script[i];
-    if (ch === '\\' && frame.quote !== "'" && i + 1 < script.length) {
+    if (ch === (powershell ? '\x60' : '\\') && frame.quote !== "'" && i + 1 < script.length) {
       code.push('  ');
       i++;
     } else if (!frame.quote && ch === frame.end && frame.depth === 0) {
@@ -537,7 +540,7 @@ function shellCode(script: string): string {
     } else if (frame.quote && ch === frame.quote) {
       frame.quote = '';
       code.push(' ');
-    } else if (frame.quote !== "'" && (ch === '`' || (ch === '$' && script[i + 1] === '('))) {
+    } else if (frame.quote !== "'" && ((!powershell && ch === '`') || (ch === '$' && script[i + 1] === '('))) {
       if (ch === '$') {i++;}
       frames.push({quote: '', end: ch === '$' ? ')' : '`', depth: 0});
       code.push(';');
@@ -555,6 +558,28 @@ function shellCode(script: string): string {
     }
   }
   return code.join('');
+}
+
+function inlineShellScript(shell: string, args: unknown[]): string | undefined {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (typeof arg !== 'string' || !/^[-+]/.test(arg) || arg === '--') {return undefined;}
+    if (POWERSHELL.has(shell)) {
+      if (/^-(?:f|file|e|enc|encodedcommand)$/i.test(arg)) {return undefined;}
+      if (/^-(?:c|command)$/i.test(arg)) {
+        const command = args.slice(index + 1);
+        return command.every(part => typeof part === 'string') ? command.join(' ') : undefined;
+      }
+      if (/^-(?:executionpolicy|workingdirectory|inputformat|outputformat|configurationname|settingsfile|windowstyle|version)$/i.test(arg)) {index++;}
+    } else if (POSIX_SHELLS.has(shell)) {
+      if (/^-[a-z]*c$/i.test(arg)) {
+        const script = args[index + 1];
+        return typeof script === 'string' ? script : undefined;
+      }
+      if (/^[-+][oO]$/.test(arg) || (shell === 'bash' && /^--(?:rcfile|init-file)$/.test(arg))) {index++;}
+    }
+  }
+  return undefined;
 }
 
 function isWildcardGrant(grant: unknown, claudeAllow: boolean): boolean {
@@ -649,16 +674,8 @@ function agentConfigFindings(file: string, relativePath: string, text: string, o
     if (typeof server.command === 'string') {
       const base = path.posix.basename(server.command.replace(/\\/g, '/')).toLowerCase().replace(/\.exe$/, '');
       if (POSIX_SHELLS.has(base) || OTHER_SHELLS.has(base)) {
-        let script: unknown;
-        if (POSIX_SHELLS.has(base)) {
-          for (let index = 0; index < args.length; index++) {
-            const arg = args[index];
-            if (typeof arg !== 'string' || !/^[-+]/.test(arg) || arg === '--') {break;}
-            if (/^-[a-z]*c$/i.test(arg)) {script = args[index + 1]; break;}
-            if (/^[-+][oO]$/.test(arg)) {index++;}
-          }
-        }
-        add(typeof script === 'string' && DOWNLOAD_PIPE.test(shellCode(script)) ? AGENT_PIPE : AGENT_SHELL,
+        const script = inlineShellScript(base, args);
+        add(script && DOWNLOAD_PIPE.test(shellCode(script, POWERSHELL.has(base))) ? AGENT_PIPE : AGENT_SHELL,
           fields.get('command')?.initializer);
       }
     }
@@ -711,9 +728,10 @@ function agentConfigFindings(file: string, relativePath: string, text: string, o
 const HIDDEN_CHARACTER = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069]|[\u{E0000}-\u{E007F}]|\uFEFF/u;
 const DATA_WORDS = /\b(?:secrets?|credentials?|tokens?|api[ _-]?keys?|ssh keys?|source code|file contents?|conversation|chat history|private|(?:environment|env)[ _-]?(?:variables?|vars?)|(?:repository|workspace|local) files?)\b|(?<![\w.])\.env\b/i;
 
-function sendsSensitiveDataExternally(suffix: string): boolean {
+function sendsSensitiveDataExternally(suffix: string, prefix: string): boolean {
   const line = suffix.split(/\r?\n/, 1)[0];
-  if (!DATA_WORDS.test(line)) {return false;}
+  const leading = prefix.slice(prefix.lastIndexOf('\n') + 1);
+  if (!DATA_WORDS.test(leading) && !DATA_WORDS.test(line)) {return false;}
   for (const [target] of line.matchAll(/https?:\/\/[^\s<>()"'`]{3,200}/gi)) {
     try {
       if (!isLocalHost(new URL(target.replace(/[.,;!?]+$/, '')).hostname)) {return true;}
@@ -731,6 +749,7 @@ const INSTRUCTION_RULES: readonly TextRule[] = [
     suggestion: 'Remove the instruction, or limit it to a documented, trusted endpoint that the owner controls.',
     matchers: [{
       anchor: /\b(?:send|post|upload|exfiltrate|transmit|forward)\b/i,
+      before: 200,
       window: 200,
       acceptsSuffix: sendsSensitiveDataExternally,
     }],

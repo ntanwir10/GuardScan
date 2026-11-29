@@ -64,12 +64,14 @@ versioned occurrence ID to its v1 fingerprints.
 - Secret identities use the rule, repository path, and a SHA-256 digest of
   the credential before masking. Only the final occurrence ID is available to
   comparison callers. Repeated detections of that credential at different
-  lines in one file receive separate occurrence IDs.
+  lines in one file receive separate occurrence IDs. When a marker is detected
+  without a complete credential, the finding stays active and has no occurrence
+  ID. Baseline comparisons that include such findings report incomplete coverage.
 - Dependency identities use the advisory ID and the exact package name,
   ecosystem and version. The same advisory on the same coordinate can link
   to findings in several lockfiles.
 - Other findings use the rule, repository path, normalized description, and
-  a source-order count for that rule in that file. Inserting unrelated lines
+  a source-order count for that rule and description in that file. Inserting unrelated lines
   preserves identity. Reordering matching findings can change their IDs.
 
 Comparisons reject changed identity or engine versions, changed rule sets,

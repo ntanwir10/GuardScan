@@ -150,3 +150,76 @@ it('compares fixture expectations using file, line and rule identity', async () 
     process.exitCode = exitCode;
   }
 });
+
+it('keeps an exact regex finding cap complete only when it leaves no Semgrep work', async () => {
+  fs.writeFileSync(path.join(dir, 'regex.yml'), regexRule);
+  fs.writeFileSync(source, 'exampleMarker();\n'.repeat(10_000));
+  const engine = new RuleEngine(false);
+  expect(engine.loadRepositoryRules(root, true)).toEqual([]);
+  const exact = await engine.runRules([source]);
+  expect(exact.violations).toHaveLength(10_000);
+  expect(exact.errors).toBeUndefined();
+  fs.writeFileSync(path.join(dir, 'semgrep.yml'), semgrepRule);
+  expect(engine.loadRepositoryRules(root, true)).toEqual([]);
+  const exec = jest.spyOn(childProcess, 'execFileSync');
+  const partial = await engine.runRules([source]);
+  expect(partial.violations).toHaveLength(10_000);
+  expect(partial.errors).toMatchObject([{code: 'RULE_LIMIT'}]);
+  expect(exec).not.toHaveBeenCalled();
+});
+
+it('scans escaped text and skips actual NUL bytes', async () => {
+  fs.writeFileSync(path.join(dir, 'rule.yml'), regexRule);
+  fs.writeFileSync(source, 'exampleMarker();\nconst text = "\\0";\n');
+  const binary = path.join(root, 'binary.js');
+  fs.writeFileSync(binary, 'exampleMarker();\n\0');
+  const engine = new RuleEngine(false);
+  expect(engine.loadRepositoryRules(root, true)).toEqual([]);
+  expect((await engine.runRules([source, binary])).violations).toMatchObject([{file: source, line: 1}]);
+});
+
+it('keeps Semgrep suggestions manual and the digest independent of eligible inputs', async () => {
+  fs.writeFileSync(path.join(dir, 'rule.yml'), semgrepRule +
+    '\nautofix:\n  type: replace\n  replacement: other()\n');
+  const engine = new RuleEngine(false);
+  expect(engine.loadRepositoryRules(root, true)).toEqual([]);
+  const empty = await engine.runRules([]);
+  expect(empty.errors).toBeUndefined();
+  const digest = engine.ruleSetVersion();
+  jest.spyOn(childProcess, 'execFileSync').mockReturnValueOnce(JSON.stringify({
+    version: '1.0.0', results: [
+      {check_id: 'example-structure', path: source, start: {line: 1, col: 2}, extra: {fix: 'other()'}},
+    ],
+  }) as never);
+  const before = fs.readFileSync(source, 'utf8');
+  const result = await engine.runRules([source]);
+  expect(result.violations).toHaveLength(1);
+  expect(result.violations[0].autofix).toBeUndefined();
+  await expect(engine.applyAutofixes(result.violations)).resolves.toBe(0);
+  expect(fs.readFileSync(source, 'utf8')).toBe(before);
+  expect(engine.ruleSetVersion()).toBe(digest);
+});
+
+it('reports skipped and inapplicable negative fixtures as incomplete', async () => {
+  fs.writeFileSync(path.join(dir, 'regex.yml'), regexRule);
+  fs.writeFileSync(path.join(dir, 'semgrep.yml'), semgrepRule);
+  const fixtures = path.join(root, 'fixtures');
+  fs.mkdirSync(fixtures);
+  const negative = path.join(fixtures, 'ok.js');
+  fs.writeFileSync(negative, '// guardscan: ok example-structure\nconst valid = true;\n');
+  fs.writeFileSync(path.join(fixtures, 'ok.py'), '# guardscan: ok example-style\nvalid = True\n');
+  fs.mkdirSync(path.join(fixtures, 'vendor'));
+  const exitCode = process.exitCode;
+  try {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    jest.spyOn(childProcess, 'execFileSync').mockReturnValueOnce(JSON.stringify({results: [], paths: {scanned: []}}) as never);
+    await rulesTestCommand(fixtures, {customRules: dir});
+    expect(process.exitCode).toBe(2);
+    expect(error.mock.calls.map(call => call[0])).toEqual(expect.arrayContaining([
+      expect.stringContaining('excluded subdirectories'), expect.stringContaining('does not apply'),
+      expect.stringContaining('Semgrep did not report scanning all annotated fixtures'),
+    ]));
+  } finally {
+    process.exitCode = exitCode;
+  }
+});

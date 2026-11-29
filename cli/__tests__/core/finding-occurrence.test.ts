@@ -163,3 +163,38 @@ it('rejects rule, engine and identity version changes and incomplete scanner cov
   expect(compareFindingOccurrences(before, findingOccurrences(await scan())))
     .toEqual({status: 'incompatible', reason: 'incomplete-coverage'});
 });
+
+it('does not renumber a finding when a different description appears earlier for the same rule', async () => {
+  const before = findingOccurrences(await mockScan([finding('example.js', 8)]));
+  const after = findingOccurrences(await mockScan([finding('example.js', 2, 'Another detail'), finding('example.js', 8)]));
+  expect(compareFindingOccurrences(before, after)).toMatchObject({
+    status: 'compatible', unchanged: [before.occurrences[0].id], removed: [],
+  });
+});
+
+it.each(['pem', 'gcp'])('binds %s identities to the actual credential while retaining v1 fingerprints', async kind => {
+  const filename = kind === 'pem' ? 'fixture.pem' : 'fixture.json';
+  function text(payload: string): string {
+    return kind === 'pem' ? [
+      ['-----BEGIN', ' PRIVATE KEY-----'].join(''), payload, ['-----END', ' PRIVATE KEY-----'].join(''), '',
+    ].join('\n') : JSON.stringify({type: 'service_account', private_key: payload});
+  }
+  const content = path.join(root, filename);
+  fs.writeFileSync(content, text('Rml4dHVyZQ'));
+  const first = await workingTree();
+  fs.writeFileSync(content, text('RXhhbXBsZQ'));
+  const second = await workingTree();
+  const a = findingOccurrences(first);
+  const b = findingOccurrences(second);
+  expect(a.occurrences).toHaveLength(1);
+  expect(b.occurrences).toHaveLength(1);
+  expect(first.findings[0].fingerprint).toBe(second.findings[0].fingerprint);
+  expect(compareFindingOccurrences(a, b)).toEqual({
+    status: 'compatible', unchanged: [], added: [b.occurrences[0].id], removed: [a.occurrences[0].id],
+  });
+  expect(serializeScanResult(second, 'json', root)).not.toContain('RXhhbXBsZQ');
+  fs.writeFileSync(content, text('').split('\n')[0]);
+  const markerOnly = await workingTree();
+  expect(markerOnly.findings).toHaveLength(1);
+  expect(findingOccurrences(markerOnly)).toMatchObject({complete: false, occurrences: []});
+});

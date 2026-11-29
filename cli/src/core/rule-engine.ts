@@ -107,6 +107,20 @@ const SOURCE_LIMIT = 2 * 1024 * 1024;
 const FINDING_LIMIT = 10_000;
 const RUN_TIMEOUT_MS = 30_000;
 const RULE_LIMIT = 256;
+const SOURCE_EXTENSIONS: Record<string, string[]> = {
+  typescript: ['ts', 'tsx', 'mts', 'cts'], javascript: ['js', 'jsx', 'mjs', 'cjs'], python: ['py'], java: ['java'],
+  go: ['go'], rust: ['rs'], ruby: ['rb'],
+};
+const DEFAULT_SEMGREP_LANGUAGES = ['javascript', 'typescript'];
+
+export function ruleAppliesToFile(rule: Rule, file: string, semgrep = false): boolean {
+  const languages = rule.languages ?? (semgrep ? DEFAULT_SEMGREP_LANGUAGES : []);
+  const extension = path.extname(file).slice(1).toLowerCase();
+  return languages.length === 0 || languages.some(language =>
+    (semgrep && (language === 'generic' || language === 'regex')) ||
+    (Object.prototype.hasOwnProperty.call(SOURCE_EXTENSIONS, language) ? SOURCE_EXTENSIONS[language].includes(extension) : language === extension)
+  );
+}
 
 // The script is fixed. Repository rules enter the context only as plain data.
 const regexScan = new Script(`
@@ -149,7 +163,6 @@ interface RegexHit {
 
 export class RuleEngine {
   private rules: Map<string, Rule> = new Map();
-  private semgrepVersion?: string;
   private readonly RULES_DIR = '.guardscan/rules';
   private readonly BUILTIN_RULES_DIR = path.join(__dirname, '../../rules');
 
@@ -293,10 +306,11 @@ export class RuleEngine {
   /**
    * Run all enabled rules
    */
-  async runRules(files: string[], ruleIds?: string[], options: {includeAutofix?: boolean} = {}): Promise<RuleResult> {
+  async runRules(
+    files: string[], ruleIds?: string[], options: {includeAutofix?: boolean; semgrepFixtures?: ReadonlySet<string>} = {}
+  ): Promise<RuleResult> {
     const violations: RuleViolation[] = [];
     const errors: RuleDiagnostic[] = [];
-    this.semgrepVersion = undefined;
     const deadline = Date.now() + RUN_TIMEOUT_MS;
     if (ruleIds?.some(id => !this.rules.has(id))) {
       errors.push({code: 'RULE_INVALID', message: 'At least one requested rule ID is not loaded.'});
@@ -315,8 +329,14 @@ export class RuleEngine {
 
     // Run semgrep-based rules if available
     const semgrepRules = rulesToRun.filter(r => r.semgrep);
-    if (semgrepRules.length > 0 && files.length > 0 && violations.length < FINDING_LIMIT && Date.now() < deadline) {
-      this.runSemgrepRules(semgrepRules, files, errors, violations, deadline, options.includeAutofix !== false);
+    if (semgrepRules.length > 0 && files.length > 0 && Date.now() < deadline) {
+      if (violations.length >= FINDING_LIMIT) {
+        if (files.some(file => semgrepRules.some(rule => ruleAppliesToFile(rule, file, true)))) {
+          this.addError(errors, 'RULE_LIMIT', 'The finding limit prevented Semgrep rules from running.');
+        }
+      } else {
+        this.runSemgrepRules(semgrepRules, files, errors, violations, deadline, options.semgrepFixtures);
+      }
     }
     if (Date.now() >= deadline && !errors.some(error => error.code === 'RULE_TIMEOUT' || error.code === 'SEMGREP_TIMEOUT')) {
       errors.push({code: 'RULE_TIMEOUT', message: 'The rule scan exceeded its execution timeout.'});
@@ -341,19 +361,10 @@ export class RuleEngine {
   private runRegexRule(
     rule: Rule, files: string[], errors: RuleDiagnostic[], violations: RuleViolation[], deadline: number, includeAutofix: boolean
   ): void {
-    const languages: Record<string, string[]> = {
-      typescript: ['ts', 'tsx', 'mts', 'cts'], javascript: ['js', 'jsx', 'mjs', 'cjs'], python: ['py'], java: ['java'],
-      go: ['go'], rust: ['rs'], ruby: ['rb'],
-    };
     const autofix = includeAutofix ? rule.autofix : undefined;
     for (const file of files) {
-      const remainingMs = deadline - Date.now();
-      if (remainingMs <= 0) {return;}
-      const extension = path.extname(file).slice(1).toLowerCase();
-      if (rule.languages?.length && !rule.languages.some(
-        language => Object.prototype.hasOwnProperty.call(languages, language)
-          ? languages[language].includes(extension) : language === extension
-      )) {continue;}
+      if (Date.now() >= deadline) {return;}
+      if (!ruleAppliesToFile(rule, file)) {continue;}
       let text: string;
       try {
         text = readInventoryText(file, {maxBytes: SOURCE_LIMIT, noFollow: true});
@@ -361,7 +372,9 @@ export class RuleEngine {
         this.addError(errors, 'RULE_INPUT_UNREADABLE', 'At least one applicable source file could not be read within the rule scan limit.');
         continue;
       }
-      if (text.includes('\\0')) {continue;}
+      if (text.includes('\0')) {continue;}
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {return;}
       let result: {hits: RegexHit[]; truncated: boolean};
       try {
         result = regexScan.runInNewContext({text, patterns: rule.patterns, autofix, limit: FINDING_LIMIT - violations.length}, {
@@ -397,7 +410,8 @@ export class RuleEngine {
   }
 
   private runSemgrepRules(
-    rules: Rule[], files: string[], errors: RuleDiagnostic[], violations: RuleViolation[], deadline: number, includeAutofix: boolean
+    rules: Rule[], files: string[], errors: RuleDiagnostic[], violations: RuleViolation[], deadline: number,
+    fixtures?: ReadonlySet<string>
   ): void {
     const targets = new Set<string>();
     for (const file of files) {
@@ -417,7 +431,7 @@ export class RuleEngine {
     const configPath = path.join(tempDir, 'rules.yml');
     let output: string;
     try {
-      fs.writeFileSync(configPath, yaml.dump({rules: rules.map(rule => this.convertToSemgrepConfig(rule, includeAutofix))}), {mode: 0o600});
+      fs.writeFileSync(configPath, yaml.dump({rules: rules.map(rule => this.convertToSemgrepConfig(rule))}), {mode: 0o600});
       const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^SEMGREP_|^OTEL_/i.test(name)));
       env.SEMGREP_LOG_FILE = path.join(tempDir, 'semgrep.log');
       env.SEMGREP_SETTINGS_FILE = path.join(tempDir, 'settings.yml');
@@ -449,8 +463,15 @@ export class RuleEngine {
       if (!Array.isArray(results?.results) || (results.errors !== undefined && !Array.isArray(results.errors))) {
         throw new Error('invalid Semgrep output');
       }
-      if (typeof results.version === 'string') {this.semgrepVersion = results.version;}
       if (results.errors?.length) {this.addError(errors, 'SEMGREP_FAILED', 'Semgrep reported incomplete coverage.');}
+      if (fixtures?.size) {
+        const scanned = new Set<string>(Array.isArray(results.paths?.scanned)
+          ? results.paths.scanned.filter((file: unknown): file is string => typeof file === 'string').map((file: string) => path.resolve(file))
+          : []);
+        if ([...fixtures].some(file => !scanned.has(path.resolve(file)))) {
+          this.addError(errors, 'SEMGREP_FAILED', 'Semgrep did not report scanning all annotated fixtures.');
+        }
+      }
       const rulesById = new Map(rules.map(rule => [rule.id, rule]));
       for (const result of results.results) {
         if (violations.length >= FINDING_LIMIT) {
@@ -464,13 +485,11 @@ export class RuleEngine {
           this.addError(errors, 'SEMGREP_INVALID_OUTPUT', 'Semgrep returned malformed results.');
           continue;
         }
-        const fix = includeAutofix && rule.autofix && typeof result.extra?.fix === 'string';
         violations.push({
           ruleId: rule.id, ruleName: rule.name, severity: rule.severity, category: rule.category,
           file, line, column: Number.isSafeInteger(result.start.col) ? result.start.col : undefined,
           message: rule.description || rule.name,
-          suggestion: this.generateSuggestion(rule),
-          autofix: fix ? {available: true, description: rule.autofix?.message || 'Auto-fix available', patch: result.extra.fix} : undefined,
+          suggestion: this.generateSuggestion(rule, false),
         });
       }
     } catch {
@@ -481,12 +500,12 @@ export class RuleEngine {
   /**
    * Convert rule to semgrep config format
    */
-  private convertToSemgrepConfig(rule: Rule, includeAutofix: boolean): Record<string, any> {
+  private convertToSemgrepConfig(rule: Rule): Record<string, any> {
     const semgrepRule: Record<string, any> = {
       id: rule.id,
       message: rule.description || rule.name,
       severity: rule.severity === 'critical' || rule.severity === 'high' ? 'ERROR' : rule.severity === 'medium' ? 'WARNING' : 'INFO',
-      languages: rule.languages || ['javascript', 'typescript'],
+      languages: rule.languages ?? DEFAULT_SEMGREP_LANGUAGES,
     };
 
     const clauses = [
@@ -497,7 +516,7 @@ export class RuleEngine {
     ];
     if (clauses.length === 1) {Object.assign(semgrepRule, clauses[0]);}
     else {semgrepRule.patterns = clauses;}
-    if (includeAutofix && rule.autofix?.replacement) {semgrepRule.fix = rule.autofix.replacement;}
+    // The fix writer accepts whole lines, whereas Semgrep replacements describe match ranges.
 
     return semgrepRule;
   }
@@ -505,10 +524,9 @@ export class RuleEngine {
   /**
    * Generate suggestion from rule
    */
-  private generateSuggestion(rule: Rule): string {
-    if (rule.autofix) {
-      return rule.autofix.message || 'Apply auto-fix to resolve this issue';
-    }
+  private generateSuggestion(rule: Rule, includeAutofix = true): string {
+    if (rule.autofix?.message) {return rule.autofix.message;}
+    if (includeAutofix && rule.autofix) {return 'Apply auto-fix to resolve this issue';}
 
     // Generate generic suggestion based on category
     const suggestions: { [key: string]: string } = {
@@ -630,7 +648,6 @@ export class RuleEngine {
   ruleSetVersion(): string {
     const rules = this.getRules().sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     return createHash('sha256').update(JSON.stringify([
-      this.semgrepVersion,
       rules.map(rule => [
         rule.id, rule.name, rule.description, rule.severity, rule.category, rule.languages,
         rule.patterns?.map(pattern => [pattern.type, pattern.pattern, pattern.message, pattern.exclude]),

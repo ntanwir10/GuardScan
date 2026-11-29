@@ -429,7 +429,7 @@ Run custom rule engine with YAML-based rules
 Options:
   --list                List all available rules
   --run                 Run rules (default) (default: true)
-  --fix                 Apply auto-fixes to violations
+  --fix                 Apply supported regex rule fixes
   --rule-ids <ids>      Comma-separated list of rule IDs to run
   --files <files>       Comma-separated list of files to scan
   --custom-rules <dir>  Directory containing custom YAML rules
@@ -447,7 +447,8 @@ Incomplete rule coverage exits 2 by default. `--allow-partial` allows optional
 rule failures. Use `--require-rules` or `customRules.required: true` to require
 rule coverage even with `--allow-partial`. Regex and Semgrep inputs have a
 2 MiB limit per source file. The rule scanner runs locally and reads source
-without applying fixes.
+without applying fixes. `guardscan rules --fix` applies supported whole-line
+regex fixes. Review and apply Semgrep suggestions manually.
 
 Use `guardscan rules test <dir>` to check custom rules against source fixtures.
 Place consecutive comments containing `guardscan: expect <rule-id>` or

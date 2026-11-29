@@ -1,4 +1,5 @@
 import * as path from 'path';
+import { satisfies, validRange } from '@renovatebot/pep440';
 import semver from 'semver';
 import { parse as parseToml } from 'smol-toml';
 import type * as TypeScript from 'typescript';
@@ -262,6 +263,14 @@ export function inventoryFromBun(data: Record<string, unknown>, file: string): L
     }
   }
 
+  for (const [workspace, fields] of workspaceRows) {
+    if (!workspace || typeof fields.name !== 'string' || !NPM_NAME.test(fields.name) || packages.has(fields.name)) {continue;}
+    packages.set(fields.name, {
+      key: fields.name, name: fields.name, version: `workspace:${workspace}`, edges: [],
+      localManifest: path.posix.join(directory, workspace, 'package.json'),
+    });
+  }
+
   const resolve = (owner: string, name: string): LockPackage | undefined => {
     const segments = owner ? bunPackageSegments(owner) ?? [] : [];
     while (segments.length > 0) {
@@ -317,19 +326,32 @@ function uvSource(value: unknown): string {
   return JSON.stringify(Object.entries(record(value) ?? {}).sort(([left], [right]) => left.localeCompare(right)));
 }
 
-function uvDeclaredRequirements(text: string): {name: string; scope: DependencyScope}[] {
+function uvDeclaredRequirements(text: string): {name: string; scope: DependencyScope; specifier: string; conditional: boolean}[] {
   const manifest = parseToml(text);
   const project = record(manifest.project);
-  const tool = record(record(manifest.tool)?.uv);
-  const requirements: {name: string; scope: DependencyScope}[] = [];
+  const tools = record(manifest.tool);
+  const tool = record(tools?.uv);
+  for (const name of ['poetry', 'pdm']) {
+    const settings = record(tools?.[name]);
+    if (settings?.dependencies !== undefined || Object.values(record(settings?.group) ?? {}).some(
+      group => record(group)?.dependencies !== undefined
+    )) {throw new UnsupportedLockfile('uv does not validate legacy Poetry or PDM dependency declarations');}
+  }
+  const requirements: {name: string; scope: DependencyScope; specifier: string; conditional: boolean}[] = [];
   const read = (values: unknown, scope: DependencyScope): void => {
     if (values === undefined) {return;}
     if (!Array.isArray(values)) {throw new Error('Invalid dependency list');}
     for (const value of values as unknown[]) {
       if (typeof record(value)?.['include-group'] === 'string' && scope === 'development') {continue;}
-      const name = typeof value === 'string' ? /^[A-Za-z0-9][A-Za-z0-9_.-]*/.exec(value.trim())?.[0] : undefined;
-      if (!name || !PYPI_NAME.test(name)) {throw new Error('Invalid dependency declaration');}
-      requirements.push({name: pythonName(name), scope});
+      if (typeof value !== 'string') {throw new Error('Invalid dependency declaration');}
+      const [requirement, marker] = value.split(';', 2);
+      const match = /^([A-Za-z0-9][A-Za-z0-9_.-]*)(?:\s*\[[^\]]*\])?\s*(.*)$/.exec(requirement.trim());
+      if (!match || !PYPI_NAME.test(match[1])) {throw new Error('Invalid dependency declaration');}
+      const [, name, constraint] = match;
+      if (constraint.startsWith('@')) {throw new UnsupportedLockfile('uv direct URL requirements are unsupported');}
+      const specifier = constraint.replace(/^\((.*)\)$/, '$1').trim();
+      if (specifier.length > 512 || (specifier && !validRange(specifier))) {throw new Error('Invalid dependency constraint');}
+      requirements.push({name: pythonName(name), scope, specifier, conditional: marker !== undefined});
     }
   };
   read(project?.dependencies, 'runtime');
@@ -446,24 +468,36 @@ export function inventoryFromUv(
     ]});
   }
   coveredManifests.add(manifest);
-  const directByProject = new Map<string, Set<string>>();
+  const directByProject = new Map<string, Map<string, Set<string>>>();
   for (const root of roots) {
-    const keys = directByProject.get(root.manifest) ?? new Set<string>();
-    for (const edge of root.edges) {keys.add(`${edge.scope ?? 'runtime'}\0${edge.name}`);}
-    directByProject.set(root.manifest, keys);
+    const direct = directByProject.get(root.manifest) ?? new Map<string, Set<string>>();
+    for (const edge of root.edges) {
+      if (!edge.target) {continue;}
+      const key = `${edge.scope ?? 'runtime'}\0${edge.name}`;
+      const versions = direct.get(key) ?? new Set<string>();
+      versions.add(edge.target.version);
+      direct.set(key, versions);
+    }
+    directByProject.set(root.manifest, direct);
   }
   for (const project of coveredManifests) {
     if (!projectFiles.has(project)) {continue;}
     try {
       const locked = directByProject.get(project);
-      for (const {name, scope} of uvDeclaredRequirements(readProject(project))) {
-        if (locked?.has(`${scope}\0${name}`)) {continue;}
+      for (const {name, scope, specifier, conditional} of uvDeclaredRequirements(readProject(project))) {
+        const versions = [...(locked?.get(`${scope}\0${name}`) ?? [])];
+        const matches = specifier
+          ? versions.map(version => satisfies(version, specifier, {prereleases: true}))
+          : versions.map(() => true);
+        if (matches.length && (conditional ? matches.some(Boolean) : matches.every(Boolean))) {continue;}
         errors.push({file: project, ecosystem: 'pip', code: 'UNRESOLVED_VERSION', scope,
-          message: `pyproject.toml dependency ${name} is missing from its scope in uv.lock`});
+          message: versions.length
+            ? `uv.lock resolution for ${name} does not satisfy its pyproject.toml constraint`
+            : `pyproject.toml dependency ${name} is missing from its scope in uv.lock`});
       }
-    } catch {
-      errors.push({file: project, ecosystem: 'pip', code: 'INVALID_MANIFEST',
-        message: 'Unable to validate pyproject.toml dependency declarations against uv.lock'});
+    } catch (error) {
+      errors.push({file: project, ecosystem: 'pip', code: error instanceof UnsupportedLockfile ? 'UNSUPPORTED_FORMAT' : 'INVALID_MANIFEST',
+        message: error instanceof UnsupportedLockfile ? error.message : 'Unable to validate pyproject.toml dependency declarations against uv.lock'});
     }
   }
   return {coordinates: emitInventory('pip', file, manifest, found.values(), roots, errors), errors, coveredManifests};

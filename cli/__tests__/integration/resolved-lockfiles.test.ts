@@ -126,10 +126,10 @@ describe('Bun and uv resolved inventory', () => {
   });
 
   it('handles projectless uv groups and marks dangling references without discarding known versions', () => {
-    write('pyproject.toml', '[dependency-groups]\ndev = ["example-tool>=1"]\n');
+    write('pyproject.toml', '[dependency-groups]\ndev = ["example-tool>=1.0rc1"]\n');
     write('uv.lock', [
       'version = 1', 'revision = 5', '[manifest.dependency-groups]',
-      'dev = [{name = "example-tool", specifier = ">=1"}]',
+      'dev = [{name = "example-tool", specifier = ">=1.0rc1"}]',
       uvRecord('example-tool', '1.0rc1', 'dependencies = [{name = "missing-child"}]'),
     ].join('\n'));
     const inventory = collectPackageInventory(repo);
@@ -203,4 +203,32 @@ describe('Bun and uv resolved inventory', () => {
     expect(incomplete.run.status).toBe('partial');
     expect(incomplete.errors).toContainEqual(expect.objectContaining({file: 'only-binary/bun.lockb', code: 'UNSUPPORTED_FORMAT'}));
   }, 30_000);
+});
+
+it('uses Bun workspace records when a first-party package tuple is omitted', () => {
+  bun(1);
+  const file = path.join(repo, 'bun.lock');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"member":["member@workspace:packages/member"],', ''));
+  const inventory = collectPackageInventory(repo);
+  expect(inventory.errors).toEqual([]);
+  expect(inventory.coordinates).toContainEqual(expect.objectContaining({
+    name: 'fixture-test', direct: true, manifestPath: 'packages/member/package.json',
+  }));
+});
+
+it('checks Python version constraints and keeps supported lock coordinates when coverage is incomplete', () => {
+  uv();
+  const manifest = (requirement: string) => '[project]\nname = "project"\nversion = "0.1.0"\ndependencies = ["' + requirement + '"]\n';
+  write('pyproject.toml', manifest('locked-python>=1.2,<2'));
+  expect(collectPackageInventory(repo).errors).toEqual([]);
+  write('pyproject.toml', manifest('locked-python==1.2.4'));
+  const stale = collectPackageInventory(repo);
+  expect(stale.coordinates).toContainEqual(expect.objectContaining({name: uvName, exactVersion: '1.2.3'}));
+  expect(stale.errors).toContainEqual(expect.objectContaining({
+    file: 'pyproject.toml', code: 'UNRESOLVED_VERSION', scope: 'runtime',
+  }));
+  write('pyproject.toml', '[tool.poetry.dependencies]\nlocked-python = "^1.2"\n');
+  expect(collectPackageInventory(repo).errors).toContainEqual(expect.objectContaining({
+    file: 'pyproject.toml', code: 'UNSUPPORTED_FORMAT',
+  }));
 });

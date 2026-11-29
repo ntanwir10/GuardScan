@@ -10,6 +10,7 @@ export const MAX_SECRET_FILE_BYTES = 2 * 1024 * 1024;
 export const AWS_ACCESS_KEY_PATTERN = /AKIA[0-9A-Z]{16}/g;
 const MAX_SECRET_LINE_FRAGMENT_CHARS = 256 * 1024;
 const SECRET_LINE_OVERLAP_CHARS = 1024;
+const PRIVATE_KEY_BLOCK = /^-----BEGIN ((?:RSA |OPENSSH |DSA |EC )?PRIVATE KEY)-----[ \t]*\r?\n((?:[A-Za-z0-9+/=]{1,80}[ \t]*\r?\n){1,1024})-----END \1-----[ \t]*\r?$/gm;
 export const SECRET_IGNORED_DIRECTORIES: ReadonlySet<string> = new Set([
   '.git', '.guardscan', 'node_modules', 'vendor', 'dist', 'build', 'coverage', 'target',
 ]);
@@ -41,7 +42,8 @@ export class SecretsDetector {
   async discoverFiles(
     repoPath: string = process.cwd(),
     onSkippedInput: () => void = () => {},
-    reportOutputPath?: string
+    reportOutputPath?: string,
+    onExcludedDirectory: () => void = () => {}
   ): Promise<string[]> {
     let root: string;
     try {
@@ -58,7 +60,10 @@ export class SecretsDetector {
       const directory = pending.pop()!;
       try {
         for (const entry of await fs.promises.readdir(directory, {withFileTypes: true})) {
-          if (SECRET_IGNORED_DIRECTORIES.has(entry.name) && (entry.isDirectory() || entry.isSymbolicLink())) {continue;}
+          if (SECRET_IGNORED_DIRECTORIES.has(entry.name) && (entry.isDirectory() || entry.isSymbolicLink())) {
+            onExcludedDirectory();
+            continue;
+          }
           try {
             const candidate = path.join(directory, entry.name);
             const stat = fs.lstatSync(candidate);
@@ -66,7 +71,8 @@ export class SecretsDetector {
             const real = fs.realpathSync(candidate);
             if (!isWithinRoot(root, real)) {onSkippedInput(); continue;}
             if (stat.isDirectory()) {
-              if (!isPythonVirtualEnvironment(real)) {pending.push(real);}
+              if (isPythonVirtualEnvironment(real)) {onExcludedDirectory();}
+              else {pending.push(real);}
             } else if (stat.isFile() && !isGuardScanReport(real, reportOutputPath)) {files.push(real);}
           } catch {onSkippedInput();}
         }
@@ -174,7 +180,37 @@ export class SecretsDetector {
       findings.push(...this.scanLine(file, lines[i], i + 1));
     }
 
+    this.attachMarkerDigests(content, lines, findings);
     return findings;
+  }
+
+  private attachMarkerDigests(content: string, lines: string[], findings: SecretFinding[]): void {
+    const keys = findings.filter(finding => finding.type === 'Private Key');
+    if (keys.length) {
+      let line = 1;
+      let offset = 0;
+      let keyIndex = 0;
+      for (const match of content.matchAll(PRIVATE_KEY_BLOCK)) {
+        while (offset < match.index) {
+          offset += lines[line - 1].length + 1;
+          line++;
+        }
+        while (keys[keyIndex]?.line < line) {keyIndex++;}
+        const key = keys[keyIndex];
+        if (key?.line === line) {
+          secretDigests.set(key, new Set([crypto.createHash('sha256').update(match[2].replace(/\s/g, '')).digest('hex')]));
+        }
+      }
+    }
+
+    const accounts = findings.filter(finding => finding.type === 'GCP Service Account JSON');
+    if (accounts.length !== 1) {return;}
+    try {
+      const account = JSON.parse(content) as {type?: unknown; private_key?: unknown} | null;
+      if (account?.type === 'service_account' && typeof account.private_key === 'string' && account.private_key.trim()) {
+        secretDigests.set(accounts[0], new Set([crypto.createHash('sha256').update(account.private_key).digest('hex')]));
+      }
+    } catch {/* Marker matches in non-JSON text cannot establish an account identity. */}
   }
 
   private scanLine(file: string, line: string, lineNum: number): SecretFinding[] {
@@ -488,7 +524,9 @@ export class SecretsDetector {
     // Retain the existing enumerable property order for direct SecretFinding readers.
     const {type, file, line, entropy, severity, recommendation} = details;
     const finding = {type, file, line, secret: this.maskSecret(raw), entropy, severity, recommendation};
-    secretDigests.set(finding, new Set([crypto.createHash('sha256').update(value).digest('hex')]));
+    if (type !== 'Private Key' && type !== 'GCP Service Account JSON') {
+      secretDigests.set(finding, new Set([crypto.createHash('sha256').update(value).digest('hex')]));
+    }
     return finding;
   }
 }

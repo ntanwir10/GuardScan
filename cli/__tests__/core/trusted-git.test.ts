@@ -10,7 +10,7 @@ describe('resolveGitCommit', () => {
     try {
       const git = (...args: string[]) => execFileSync('git', args, {cwd: root, stdio: 'pipe'});
       git('init', '-q');
-      git('-c', 'user.email=a@b.c', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init');
+      git('-c', 'user.email=a@b.c', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'init');
       const marker = path.join(root, 'injected');
       expect(() => resolveGitCommit(root, `--output=${marker}`)).toThrow();
       expect(() => resolveGitCommit(root, '--help')).toThrow();

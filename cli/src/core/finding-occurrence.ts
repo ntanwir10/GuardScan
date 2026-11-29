@@ -135,7 +135,8 @@ function buildIndex(
       }
     } else {
       const group = JSON.stringify(['finding', ruleId, logicalPath]);
-      append(occurrenceId(JSON.stringify([group, description]), next(group)), fingerprint);
+      const key = JSON.stringify([group, description]);
+      append(occurrenceId(key, next(key)), fingerprint);
     }
   }
   const entries = Object.freeze([...occurrences.keys()].sort().map(id => Object.freeze({
