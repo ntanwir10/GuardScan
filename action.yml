@@ -75,7 +75,7 @@ runs:
       shell: bash
       env:
         # Release Please keeps this equal to the published CLI version.
-        GUARDSCAN_VERSION: 1.2.0 # x-release-please-version
+        GUARDSCAN_VERSION: 1.1.2 # x-release-please-version
       run: |
         set -euo pipefail
         npm install -g --ignore-scripts "guardscan@${GUARDSCAN_VERSION}"
