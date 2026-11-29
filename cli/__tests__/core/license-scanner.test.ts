@@ -536,5 +536,7 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     const output = await tasks.find(task => task.scanner === 'licenses')!.run() as ScannerTaskOutput;
 
     expect(output.error).toMatchObject({ code: 'LICENSE_INVENTORY_PARTIAL' });
+    // The reason is reported, not just the error code (a lockless manifest is not an "unsupported format").
+    expect(output.error?.message).toContain('dependency is not pinned');
   });
 });
