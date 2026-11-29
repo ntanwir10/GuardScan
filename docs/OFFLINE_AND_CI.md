@@ -109,12 +109,12 @@ jobs:
       actions: read            # also needed for upload-sarif in private repositories
     steps:
       - uses: actions/checkout@v5
-      - uses: ntanwir10/GuardScan@v1.1.2
+      - uses: ntanwir10/GuardScan@v1.2.0 # x-release-please-version
         with:
           fail-on: high
 ```
 
-Pin `@v1.1.2` to a release tag, or to a full commit SHA if your policy requires it. Each release tag installs the GuardScan version of the same number.
+The Action is available from v1.2.0. Pin it to a release tag, or to a full commit SHA if your policy requires it. Each release tag installs the GuardScan version of the same number.
 
 | Input | Default | Description |
 |---|---|---|

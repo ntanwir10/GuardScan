@@ -60,6 +60,9 @@ describe('release pull request automation', () => {
     const source = fs.readFileSync(path.join(repositoryRoot, 'action.yml'), 'utf8');
 
     expect(config.packages.cli['extra-files']).toContainEqual({type: 'generic', path: '/action.yml'});
+    expect(config.packages.cli['extra-files']).toContainEqual({type: 'generic', path: '/docs/OFFLINE_AND_CI.md'});
+    expect(fs.readFileSync(path.join(repositoryRoot, 'docs/OFFLINE_AND_CI.md'), 'utf8'))
+      .toMatch(/ntanwir10\/GuardScan@v\d+\.\d+\.\d+ # x-release-please-version/);
     expect(source).toContain(`GUARDSCAN_VERSION: ${manifest.cli} # x-release-please-version`);
     for (const match of source.matchAll(/^\s*(?:-\s+)?uses:\s+([^./\s][^@\s]+)@([^\s#]+)/gm)) {
       expect(match[2]).toMatch(/^[a-f0-9]{40}$/);

@@ -13,6 +13,10 @@
         {
           "type": "generic",
           "path": "/action.yml"
+        },
+        {
+          "type": "generic",
+          "path": "/docs/OFFLINE_AND_CI.md"
         }
       ]
     }
