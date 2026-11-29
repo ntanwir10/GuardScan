@@ -107,7 +107,7 @@ export function hasCardDigits(line: string): boolean {
   return false;
 }
 
-// A credential-named identifier assigned a non-empty string literal: `dbPassword = "…"`, `apiKey: string = '…'`.
+// A credential-named identifier (`dbPassword`, or `apiKey` with a type annotation) assigned a non-empty quoted string.
 // Comparisons (`key === 'PATH'`, `typeKeyword !== 'struct'`) and longer names (`keys`, `keyword`) do not count.
 const CREDENTIAL_ASSIGNMENT = /(?:password|secret|key)\s*(?::\s*[\w.<>[\]|]+\s*)?(?<![!=<>])=(?!=)\s*(['"])(?!\1)/i;
 
