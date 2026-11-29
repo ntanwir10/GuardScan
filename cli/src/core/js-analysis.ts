@@ -36,6 +36,8 @@ interface LexedJs {
 /**
  * True when a `/` after a token of this kind starts a regex literal rather than a division: after an operator,
  * punctuation other than a closing bracket, a reserved word such as `return`, or at the start of the file.
+ * After `>` it divides: `fn<number> / x` is a TypeScript instantiation expression, a regex right after `>` is very
+ * rare, and misreading one usually leaves more text visible or ends in a lexer error (raw fallback).
  */
 function regexAllowedAfter(K: typeof TS.SyntaxKind, kind: TS.SyntaxKind | undefined): boolean {
   if (kind === undefined) {return true;}
@@ -44,8 +46,6 @@ function regexAllowedAfter(K: typeof TS.SyntaxKind, kind: TS.SyntaxKind | undefi
   case K.NoSubstitutionTemplateLiteral: case K.TemplateTail: case K.RegularExpressionLiteral:
   case K.CloseParenToken: case K.CloseBracketToken: case K.CloseBraceToken: case K.PlusPlusToken: case K.MinusMinusToken:
   case K.ThisKeyword: case K.SuperKeyword: case K.NullKeyword: case K.TrueKeyword: case K.FalseKeyword:
-  // `fn<number> / x` (a TypeScript instantiation expression) divides; a regex right after `>` is very rare, and
-  // misreading one as division usually leaves more text visible or ends in a lexer error (raw fallback).
   case K.GreaterThanToken:
     return false;
   default:
