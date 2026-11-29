@@ -584,7 +584,8 @@ const SHELL_LAUNCHER = /^\s{0,4}(?:sudo\s{1,3})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?(?
 
 /**
  * The text after a closing quote reaches a shell at some later stage of the same pipeline (`| bash`, `| cat | sh`,
- * `| /bin/sh`). Quote-aware, so a `| bash` inside another quoted argument is data. Looks at most 400 chars ahead.
+ * `| /bin/sh`), or is written to a file that may be run later (`> install.sh`, `| tee x.sh`). Quote-aware, so a
+ * `| bash` inside another quoted argument is data. Looks at most 400 chars ahead.
  */
 function pipesToShell(text: string, from: number): boolean {
   let quote = '';
@@ -598,9 +599,12 @@ function pipesToShell(text: string, from: number): boolean {
       quote = ch;
     } else if (ch === '\n' || ch === ';' || ch === '&') {
       return false;
+    } else if (ch === '>' && text[i + 1] !== '&' && text[i + 1] !== '(') {
+      return true; // written to a file (`> install.sh`), which a later line may run
     } else if (ch === '|') {
       if (text[i + 1] === '|') {return false;}
-      if (SHELL_LAUNCHER.test(text.slice(i + 1, i + 81))) {return true;}
+      const next = text.slice(i + 1, i + 81);
+      if (SHELL_LAUNCHER.test(next) || /^\s{0,4}(?:sudo\s{1,3})?tee\b/.test(next)) {return true;}
     }
   }
   return false;

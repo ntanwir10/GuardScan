@@ -212,7 +212,13 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
  * the parser's error recovery costs about 2 µs per character on hostile input, the scanner about 20 ns.
  */
 export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
-  const lexed = lexJs(getTs(), content, /\.[jt]sx$/i.test(filePath) || language === 'javascript', undefined, new Map(), true);
+  const jsx = /\.[jt]sx$/i.test(filePath) || language === 'javascript';
+  // shortcut: JSX text has no string delimiters (`<p>don't {eval(x)}</p>`), which only the parser can tell apart;
+  // scan files with JSX-looking closing or self-closing tags raw until JSX ranges are found without a full parse.
+  if (jsx && /<\/[A-Za-z]|\/>/.test(content)) {
+    return undefined;
+  }
+  const lexed = lexJs(getTs(), content, jsx, undefined, new Map(), true);
   return lexed.lexError ? undefined : lexed.code;
 }
 

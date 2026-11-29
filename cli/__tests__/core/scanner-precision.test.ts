@@ -254,8 +254,8 @@ describe('API false positives', () => {
     expect(at(await api('base.service.ts', '/**\n * @param messages - Array of messages\n */\n'), 'Missing Input Validation')).toEqual([]);
   });
 
-  it('runs REST checks only in route files', async () => {
-    expect(at(await api('helpers.ts', 'const name = req.body.name;\n'), 'Missing Input Validation')).toEqual([]);
+  it('runs route-shaped REST checks only in route files', async () => {
+    expect(at(await api('helpers.ts', "const rows = db.query('SELECT * FROM users');\n"), 'Potential Excessive Data Exposure')).toEqual([]);
   });
 
   it('drops message words in logs (config.ts:360)', async () => {
@@ -562,5 +562,23 @@ describe('sixth-review true positives', () => {
     ["const plugin = await import('../plugins/' + req.query.path);"],
   ])('keeps a module path built from user input: %s', line => {
     expect(at(owasp('load.js', `${line}\n`), 'path-traversal')).toEqual([[1, 'high']]);
+  });
+});
+
+describe('seventh-review true positives', () => {
+  it('scans JSX-looking JavaScript raw, so JSX text quotes cannot hide an expression', () => {
+    expect(at(owasp('view.js', "const view = <div>don't {eval(input)} don't</div>;\n"), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('scans Python raw when an f-string reuses its quote inside braces', () => {
+    expect(at(owasp('calc.py', 'result = f"{data["x"] + eval(user_input)}"\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('still masks ordinary Python f-strings', () => {
+    expect(at(owasp('note.py', 'msg = f"never eval({name})"\n'), 'dangerous-function')).toEqual([]);
+  });
+
+  it('checks request input in a handler module that defines no route', async () => {
+    expect(at(await api('users.js', 'module.exports = (req, res) => users.insert(req.body);\n'), 'Missing Input Validation')).toEqual([[1, 'high']]);
   });
 });

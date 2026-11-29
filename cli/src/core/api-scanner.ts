@@ -197,7 +197,9 @@ export class APIScanner {
     const lines = content.split('\n');
     const codeLines = codeContent.split('\n');
     const routes = lines.map((line, i) => routesOn(codeLines[i] ?? line, line, codeLines[i + 1] ?? '', lines[i + 1] ?? ''));
-    if (!apiFile && !routes.some(lineRoutes => lineRoutes.length > 0)) {return findings;}
+    // Route-shaped REST checks run only in API code or a file that defines a route. Request input (`req.body`) is
+    // itself handler evidence, so input validation runs everywhere (handlers often live apart from their routes).
+    const restFile = apiFile || routes.some(lineRoutes => lineRoutes.length > 0);
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -258,7 +260,7 @@ export class APIScanner {
       }
 
       // Excessive data exposure
-      if (/\.findAll\(\)|\.find\(\{\}\)|SELECT \* FROM/i.test(line)) {
+      if (restFile && /\.findAll\(\)|\.find\(\{\}\)|SELECT \* FROM/i.test(line)) {
         findings.push({
           type: 'Potential Excessive Data Exposure',
           file,
@@ -271,7 +273,7 @@ export class APIScanner {
       }
 
       // Missing CORS configuration
-      if (/cors\(\)/i.test(line) && !/origin:/i.test(line)) {
+      if (restFile && /cors\(\)/i.test(line) && !/origin:/i.test(line)) {
         findings.push({
           type: 'Permissive CORS Configuration',
           file,
@@ -284,7 +286,7 @@ export class APIScanner {
       }
 
       // API versioning issues
-      if (/(\/api\/|router\.|app\.)/.test(line) && !/\/v[0-9]/.test(line)) {
+      if (restFile && /(\/api\/|router\.|app\.)/.test(line) && !/\/v[0-9]/.test(line)) {
         findings.push({
           type: 'Missing API Versioning',
           file,

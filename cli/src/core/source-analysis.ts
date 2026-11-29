@@ -128,14 +128,47 @@ export function codeView(content: string, file: string): string {
       return maskJs(content, file, language) ?? content;
     }
     // shortcut: PHP and Ruby strings can span lines and run code inside them (`"{$o->{eval($x)}}"`, `#{…}`), which
-    // the line-oriented lexer does not model, and PHP templates mix in HTML quotes; scan both raw until it does.
-    if (language === 'php' || language === 'ruby') {
+    // the line-oriented lexer does not model, and PHP templates mix in HTML quotes; scan both raw until it does. The
+    // same holds for Python 3.12 f-strings that reuse their quote inside `{…}`.
+    if (language === 'php' || language === 'ruby' || (language === 'python' && hasNestedFStringQuote(content))) {
       return content;
     }
     return lexSource(content, language).code;
   } catch {
     return content;
   }
+}
+
+const F_STRING_START = /\b(?:[fF][rR]?|[rR][fF])(["'])/g;
+
+/**
+ * True when a Python f-string reuses its own quote inside `{…}` (`f"{d["x"]}"`, Python 3.12+), which the lexer would
+ * read as the string's end. Each f-string is scanned once, up to its closing quote or the end of its line.
+ */
+function hasNestedFStringQuote(content: string): boolean {
+  F_STRING_START.lastIndex = 0;
+  for (let match = F_STRING_START.exec(content); match; match = F_STRING_START.exec(content)) {
+    const quote = match[1];
+    let depth = 0;
+    let i = F_STRING_START.lastIndex;
+    for (; i < content.length && content[i] !== '\n'; i++) {
+      const ch = content[i];
+      if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth = Math.max(0, depth - 1);
+      } else if (ch === quote) {
+        if (depth > 0) {
+          return true;
+        }
+        break;
+      } else if (ch === '\\' && depth === 0) {
+        i++;
+      }
+    }
+    F_STRING_START.lastIndex = i + 1;
+  }
+  return false;
 }
 
 const FIELD_NAME = /^[A-Za-z_$][\w$-]{0,63}$/;
