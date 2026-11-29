@@ -10,15 +10,17 @@ import { complianceChecker } from './compliance-checker';
 import { analyzeDependencyInsights, DependencyInsightsReport } from './dependency-insights';
 import { dependencyScanner } from './dependency-scanner';
 import { dockerfileScanner } from './dockerfile-scanner';
-import { hygieneScanner } from './hygiene-scanner';
+import { HYGIENE_RULE_SET_VERSION, hygieneScanner } from './hygiene-scanner';
 import { iacScanner } from './iac-scanner';
 import { licenseScanner, LicenseReport } from './license-scanner';
 import { owaspScanner } from './owasp-scanner';
 import { collectPackageInventory, PackageInventory } from './package-inventory';
 import { normalizeRelativePathForPlatform } from './loc-counter';
 import { isGuardScanReport } from './scan-ignored-directories';
-import { SecretFinding, secretsDetector } from './secrets-detector';
+import { copyOccurrenceSource, recordFindingOccurrences, setDependencyOccurrenceSource, setSecretOccurrenceSource } from './finding-occurrence';
+import { AWS_ACCESS_KEY_PATTERN, SecretFinding, secretDigestsFor, secretsDetector } from './secrets-detector';
 import { resolveStagedWorkTree, scanStagedChanges, STAGED_SCOPE } from './staged-secrets';
+import { CustomRuleMode, RuleDiagnostic, RuleEngine } from './rule-engine';
 
 export type ScanSeverity = Finding['severity'];
 export type ScanOutputFormat = 'json' | 'sarif';
@@ -63,6 +65,8 @@ export interface ScannerTaskOutput {
   error?: ScannerError;
   /** Scanner evidence that must survive even when the finding set is empty. */
   metadata?: Record<string, unknown>;
+  /** Private compatibility version for repository-provided rules. */
+  ruleSetVersion?: string;
 }
 
 function coverageAwareOutput(
@@ -78,6 +82,19 @@ function coverageAwareOutput(
       code,
       message: `${label} coverage skipped ${skippedInputs} unreadable or malformed input(s).`,
       retryable: true,
+    },
+  };
+}
+
+function customRuleOutput(findings: Finding[], diagnostics: RuleDiagnostic[], ruleSetVersion?: string): ScannerTaskOutput {
+  if (diagnostics.length === 0) {return {findings, ruleSetVersion};}
+  const codes = [...new Set(diagnostics.map(issue => issue.code))];
+  return {
+    findings,
+    error: {
+      code: codes.length === 1 ? codes[0] : 'CUSTOM_RULES_PARTIAL',
+      message: `Custom-rule coverage incomplete (${codes.join(', ')}).${diagnostics.length === 1 ? ` ${diagnostics[0].message}` : ''}`,
+      retryable: codes.some(code => code === 'RULE_TIMEOUT' || code === 'SEMGREP_TIMEOUT' || code === 'RULE_INPUT_UNREADABLE'),
     },
   };
 }
@@ -111,6 +128,7 @@ export interface ScanEngineOptions {
    * Undefined leaves the scanner out, so only callers that opt in change their scanner list.
    */
   includeDependencyInsights?: boolean;
+  customRules?: CustomRuleMode;
   /** Caller-owned (or in-flight) insights report shared with the SBOM section. */
   dependencyInsights?: DependencyInsightsReport | Promise<DependencyInsightsReport>;
   concurrency?: number;
@@ -152,6 +170,7 @@ export interface ScanEngineResult {
   durationMs: number;
   offline: boolean;
   repository: string;
+  suppressions?: import('./reviewed-suppressions').SuppressionSummary;
 }
 
 export interface ScanPolicy {
@@ -180,6 +199,7 @@ export interface ScanSerializationContext {
   executionStatus?: ScanExecutionStatus;
   executionErrors?: ScanExecutionError[];
   executionMode?: 'static-analysis' | 'project-code-executed';
+  baseline?: import('./scan-baseline').ScanBaseline;
 }
 
 export interface GuardScanResultEnvelope {
@@ -198,6 +218,8 @@ export interface GuardScanResultEnvelope {
     repository: string;
   };
   summary: Record<ScanSeverity, number> & { total: number };
+  baseline?: import('./scan-baseline').BaselineSummary;
+  suppressions?: ScanEngineResult['suppressions'];
   security: {
     status: ScanExecutionStatus;
     findings: ScanFinding[];
@@ -254,11 +276,12 @@ export class ScanEngine {
         ? [stagedTask(repoPath)]
         : this.createBuiltInTasks({...options, fileSelection}, repoPath, files, offline);
 
-    const scannerResults = await runBounded(
+    const executions = await runBounded(
       tasks,
       concurrency,
       task => this.runScanner(task, repoPath, options.onProgress)
     );
+    const scannerResults = executions.map(execution => execution.result);
     const findings = mergeAndSortFindings(
       scannerResults.flatMap(scanner => scanner.findings)
     );
@@ -268,7 +291,7 @@ export class ScanEngine {
     const status = determineExecutionStatus(scannerResults);
     const completedAtMs = Date.now();
 
-    return {
+    const result: ScanEngineResult = {
       runId: randomUUID(),
       startedAt,
       completedAt: new Date(completedAtMs).toISOString(),
@@ -280,6 +303,13 @@ export class ScanEngine {
       offline,
       repository: '.',
     };
+    const rulesetDigest = createHash('sha256').update(JSON.stringify([
+      offline, options.staged === true, fileSelection, options.includeGitHistory !== false, options.vulnerabilityScope ?? 'all',
+      executions.filter(({result: scanner}) => scanner.status !== 'skipped').map(({result: scanner, ruleSetVersion}) =>
+        JSON.stringify([scanner.scanner, ruleSetVersion])).sort(),
+    ])).digest('hex');
+    recordFindingOccurrences(result, PACKAGE_VERSION, rulesetDigest);
+    return result;
   }
 
   private createBuiltInTasks(
@@ -346,7 +376,7 @@ export class ScanEngine {
           const dependencyFindings: ScanFinding[] = [];
           for (const result of results) {
             for (const vuln of result.vulnerabilities) {
-              dependencyFindings.push({
+              const finding: ScanFinding = {
                 severity: normalizeSeverity(vuln.severity),
                 category: `Dependency Vulnerability (${result.ecosystem})`,
                 file: vuln.lockfilePath || dependencyManifestFor(result.ecosystem),
@@ -368,7 +398,9 @@ export class ScanEngine {
                   scope: vuln.scope,
                   direct: vuln.direct,
                 },
-              });
+              };
+              setDependencyOccurrenceSource(finding, vuln.osvEcosystem || vuln.ecosystem, vuln.package, vuln.version);
+              dependencyFindings.push(finding);
             }
           }
           const partialResults = results.filter(result => result.status === 'partial');
@@ -510,10 +542,49 @@ export class ScanEngine {
             reportOutputPath,
             inventory: options.packageInventory,
           });
-          return coverageAwareOutput(findings, skippedInputs, 'HYGIENE_SCAN_PARTIAL', 'Hygiene');
+          const coverage = coverageAwareOutput(findings, skippedInputs, 'HYGIENE_SCAN_PARTIAL', 'Hygiene');
+          return {
+            findings,
+            ruleSetVersion: HYGIENE_RULE_SET_VERSION,
+            error: Array.isArray(coverage) ? undefined : coverage.error,
+          };
         },
       },
     ];
+
+    if (options.customRules) {
+      tasks.push({
+        scanner: 'custom-rules',
+        required: options.customRules === 'required',
+        run: async () => {
+          const engine = new RuleEngine(false);
+          const diagnostics = engine.loadRepositoryRules(repoPath, true);
+          if (engine.getRules().length === 0) {
+            if (diagnostics.length === 0) {diagnostics.push({code: 'RULE_INVALID', message: 'No custom rules were found.'});}
+            return customRuleOutput([], diagnostics);
+          }
+          let skipped = options.skippedFiles?.length ?? 0;
+          const inputs = options.fileSelection === 'explicit'
+            ? files.map(file => file.path)
+            : await secretsDetector.discoverFiles(repoPath, () => {skipped++;}, reportOutputPath);
+          if (skipped > 0) {
+            diagnostics.push({code: 'RULE_INPUT_UNREADABLE', message: 'At least one selected rule input was not readable.'});
+          }
+          const result = await engine.runRules(inputs, undefined, {includeAutofix: false});
+          diagnostics.push(...(result.errors ?? []));
+          const findings = result.violations.map(violation => ({
+            ruleId: violation.ruleId,
+            severity: violation.severity,
+            category: violation.category,
+            file: violation.file,
+            line: violation.line,
+            description: violation.message,
+            suggestion: violation.suggestion,
+          }));
+          return customRuleOutput(findings, diagnostics, engine.ruleSetVersion());
+        },
+      });
+    }
 
     if (options.includeDependencyInsights === false) {
       tasks.push({scanner: 'dependency-insights', required: false, skipReason: 'disabled', run: () => Promise.resolve([])});
@@ -599,10 +670,11 @@ export class ScanEngine {
     task: ScannerTask,
     repoRoot: string,
     onProgress?: (scanner: ScannerRunResult) => void
-  ): Promise<ScannerRunResult> {
+  ): Promise<{result: ScannerRunResult; ruleSetVersion?: string}> {
     const scannerStartedAt = Date.now();
     const required = task.required !== false;
     let result: ScannerRunResult;
+    let ruleSetVersion: string | undefined;
 
     if (task.skipReason) {
       result = {
@@ -624,6 +696,7 @@ export class ScanEngine {
         const findings = normalizeAndDedupeFindings(rawFindings, task.scanner, repoRoot);
         const partialError = Array.isArray(output) ? undefined : output.error;
         const metadata = Array.isArray(output) ? undefined : output.metadata;
+        ruleSetVersion = Array.isArray(output) ? undefined : output.ruleSetVersion;
         result = {
           scanner: task.scanner,
           required,
@@ -656,7 +729,7 @@ export class ScanEngine {
     } catch {
       // UI progress callbacks are advisory and must not alter scan integrity.
     }
-    return result;
+    return {result, ruleSetVersion};
   }
 
   private async loadFiles(repoRoot: string): Promise<ScanFile[]> {
@@ -720,7 +793,7 @@ function stagedTask(repoPath: string): ScannerTask {
   };
 }
 
-function toSecretScanFinding(secret: SecretFinding, repoPath: string): ScanFinding {
+export function toSecretScanFinding(secret: SecretFinding, repoPath: string): ScanFinding {
   const normalizedFile = normalizeArtifactPath(secret.file, repoPath) || '<unknown>';
   const secretDigest = createHash('sha256').update(secret.secret).digest('hex');
   const fingerprint = createHash('sha256').update([
@@ -729,7 +802,7 @@ function toSecretScanFinding(secret: SecretFinding, repoPath: string): ScanFindi
     String(secret.line),
     secretDigest,
   ].join('\0')).digest('hex');
-  return {
+  const finding: ScanFinding = {
     severity: normalizeSeverity(secret.severity),
     category: secret.file.startsWith('commit:')
       ? `Secret in Git History: ${secret.type}`
@@ -742,19 +815,24 @@ function toSecretScanFinding(secret: SecretFinding, repoPath: string): ScanFindi
     fingerprint,
     scanners: ['secrets'],
   };
+  setSecretOccurrenceSource(finding, secretDigestsFor(secret));
+  return finding;
 }
 
 export function evaluateScanPolicy(
   scan: readonly Finding[] | ScanEngineResult,
   policy: ScanPolicy = {}
 ): ScanPolicyResult {
-  const findings: readonly Finding[] = Array.isArray(scan)
+  const allFindings: readonly Finding[] = Array.isArray(scan)
     ? scan as readonly Finding[]
     : (scan as ScanEngineResult).findings;
+  const findings = allFindings.filter(finding => !finding.suppression);
   const scanResult = Array.isArray(scan) ? undefined : scan as ScanEngineResult;
   const policyReasons: string[] = [];
   const operationalReasons: string[] = [];
   const failOn = policy.failOn;
+  const suppressionError = scanResult?.errors.find(error => error.scanner === 'suppressions');
+  if (suppressionError) {operationalReasons.push(suppressionError.message);}
 
   if (failOn) {
     const threshold = SEVERITY_RANK[failOn];
@@ -778,7 +856,11 @@ export function evaluateScanPolicy(
     }
   }
 
+  const failedRequiredRules = scanResult?.scannerResults.some(
+    scanner => scanner.scanner === 'custom-rules' && scanner.required && scanner.status === 'failed'
+  );
   if (scanResult && (
+    failedRequiredRules ||
     scanResult.status === 'failed' ||
     (scanResult.status !== 'complete' && !policy.allowPartial)
   )) {
@@ -827,7 +909,8 @@ export function createScanEnvelope(
       startedAt: result.startedAt,
       completedAt: result.completedAt,
       durationMs: result.durationMs,
-      status: context.executionStatus || result.status,
+      status: context.executionStatus || (result.suppressions?.status === 'invalid' && result.status === 'complete'
+        ? 'partial' : result.status),
       offline: result.offline,
       ci: context.ci === true,
       allowPartial: effectivePolicy.allowPartial === true,
@@ -835,10 +918,14 @@ export function createScanEnvelope(
       repository: result.repository || '.',
     },
     summary: summarizeFindings(result.findings),
+    ...(context.baseline ? {baseline: context.baseline.summary} : {}),
+    ...(result.suppressions ? {suppressions: result.suppressions} : {}),
     security: {
       status: result.status,
-      findings: result.findings,
-      scanners: result.scannerResults,
+      findings: annotateBaselineFindings(result.findings, context.baseline),
+      scanners: context.baseline?.states ? result.scannerResults.map(scanner => ({
+        ...scanner, findings: annotateBaselineFindings(scanner.findings, context.baseline),
+      })) : result.scannerResults,
       knownExploitedEnrichment: collectKnownExploitedEnrichment(result),
       snapshotPersistenceError: collectSnapshotPersistenceError(result),
     },
@@ -853,6 +940,16 @@ export function createScanEnvelope(
     },
     errors: mergeExecutionErrors(result.errors, context.executionErrors || []),
   };
+}
+
+export function annotateBaselineFindings(
+  findings: ScanFinding[], baseline: ScanSerializationContext['baseline']
+): ScanFinding[] {
+  const states = baseline?.states;
+  return states ? findings.map(finding => {
+    const baselineState = states.get(finding.fingerprint);
+    return baselineState ? {...finding, baselineState} : finding;
+  }) : findings;
 }
 
 function mergeExecutionErrors(
@@ -978,7 +1075,7 @@ function toSarif(
       },
     });
   }
-  for (const error of context.executionErrors || []) {
+  for (const error of [...result.errors.filter(error => error.scanner === 'suppressions'), ...(context.executionErrors || [])]) {
     notifications.set(error.scanner, {
       level: 'error',
       message: { text: error.message },
@@ -998,6 +1095,9 @@ function toSarif(
     });
   }
   const overallStatus = context.executionStatus || result.status;
+  const customRules = result.scannerResults.find(scanner => scanner.scanner === 'custom-rules');
+  const baseline = context.baseline;
+  const absentRule = 'guardscan.baseline.absent';
 
   return {
     version: '2.1.0',
@@ -1009,13 +1109,21 @@ function toSarif(
             name: 'GuardScan',
             semanticVersion: PACKAGE_VERSION,
             informationUri: 'https://github.com/ntanwir10/GuardScan',
-            rules: buildSarifRules(result.findings),
+            rules: [
+              ...buildSarifRules(result.findings),
+              ...(baseline?.absent?.length ? [{id: absentRule, shortDescription: {text: 'Absent secret occurrence'}}] : []),
+            ],
           },
         },
         invocations: [
           {
-            executionSuccessful: overallStatus === 'complete',
+            executionSuccessful: overallStatus === 'complete' && result.suppressions?.status !== 'invalid',
             properties: {
+              ...(baseline ? {baseline: baseline.summary} : {}),
+              ...(result.suppressions ? {suppressions: result.suppressions} : {}),
+              ...(customRules ? {customRules: {
+                status: customRules.status, required: customRules.required, findingCount: customRules.findingCount,
+              }} : {}),
               knownExploitedEnrichment: collectKnownExploitedEnrichment(result),
               snapshotPersistenceError: collectSnapshotPersistenceError(result),
               policy: policyResult ? {
@@ -1029,13 +1137,15 @@ function toSarif(
               : undefined,
           },
         ],
-        results: result.findings.map(finding => {
+        results: [...result.findings.map(finding => {
           const location = sarifLocationFor(finding, repoRoot);
           return {
             ruleId: finding.ruleId || ruleIdFor(finding),
             level: sarifLevelFor(finding.severity),
             message: { text: finding.description },
             locations: location ? [location] : undefined,
+            baselineState: baseline?.states?.get(finding.fingerprint),
+            suppressions: finding.suppression ? [{kind: 'external', properties: finding.suppression}] : undefined,
             partialFingerprints: {
               'guardscanFinding/v1': finding.fingerprint || fingerprintFor(finding, repoRoot),
             },
@@ -1044,9 +1154,17 @@ function toSarif(
               scanners: finding.scanners,
               suggestion: finding.suggestion,
               ...finding.metadata,
+              ...(finding.occurrenceIds ? {occurrenceIds: finding.occurrenceIds} : {}),
             },
           };
-        }),
+        }), ...(baseline?.absent ?? []).map(id => ({
+          ruleId: absentRule,
+          kind: 'informational',
+          level: 'none',
+          baselineState: 'absent',
+          message: {text: 'A previously observed secret occurrence is absent from this comparison scope.'},
+          partialFingerprints: {'guardscanOccurrence/v2': id},
+        }))],
       },
     ],
   };
@@ -1158,7 +1276,8 @@ function determineExecutionStatus(scannerResults: readonly ScannerRunResult[]): 
   const required = scannerResults.filter(scanner => scanner.required);
   const failed = required.filter(scanner => scanner.status === 'failed');
   if (failed.length === 0) {
-    return 'complete';
+    return scannerResults.some(scanner => scanner.scanner === 'custom-rules' && scanner.status === 'failed')
+      ? 'partial' : 'complete';
   }
   const succeeded = required.filter(scanner => scanner.status === 'succeeded');
   return succeeded.length === 0 ? 'failed' : 'partial';
@@ -1186,6 +1305,7 @@ function normalizeFinding(finding: Finding, scanner: string, repoRoot: string): 
     fingerprint: '',
   };
   normalized.fingerprint = existing.fingerprint || fingerprintFor(normalized, repoRoot);
+  copyOccurrenceSource(finding, normalized);
   return normalized;
 }
 
@@ -1194,9 +1314,12 @@ function mergeAndSortFindings(findings: readonly ScanFinding[]): ScanFinding[] {
   for (const finding of findings) {
     const current = merged.get(finding.fingerprint);
     if (!current) {
-      merged.set(finding.fingerprint, { ...finding, scanners: [...finding.scanners] });
+      const copy = { ...finding, scanners: [...finding.scanners] };
+      copyOccurrenceSource(finding, copy);
+      merged.set(finding.fingerprint, copy);
       continue;
     }
+    copyOccurrenceSource(finding, current);
     current.scanners = Array.from(new Set([...current.scanners, ...finding.scanners])).sort();
     if (SEVERITY_RANK[finding.severity] > SEVERITY_RANK[current.severity]) {
       current.severity = finding.severity;
@@ -1326,6 +1449,7 @@ function sanitizeErrorMessage(message: string, repoRoot: string): string {
     .replace(new RegExp(escapedHome, 'g'), '~')
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1')
     .replace(/\b(api[_-]?key|token|password|secret)\s*[=:]\s*[^\s,;]+/gi, '$1=<redacted>')
+    .replace(AWS_ACCESS_KEY_PATTERN, '<redacted>')
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()

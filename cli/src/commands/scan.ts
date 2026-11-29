@@ -12,8 +12,12 @@ import { linterIntegration } from '../core/linter-integration';
 import { locCounter } from '../core/loc-counter';
 import { collectPackageInventory, PackageInventory, PackageInventoryError } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
+import { loadReviewedSuppressions, ReviewedSuppressionOptions, reviewScanSuppressions, suppressionReportLines } from '../core/reviewed-suppressions';
+import { resolveCustomRuleMode } from '../core/rule-engine';
+import { describeBaseline, runScanBaseline, ScanBaseline, validateBaselineOptions } from '../core/scan-baseline';
 import { detectServices, ServiceDetection } from '../core/service-catalog';
 import {
+  annotateBaselineFindings,
   evaluateScanPolicy,
   ScanEngineResult,
   ScanExecutionError,
@@ -31,7 +35,7 @@ import { reporter, ReviewResult } from '../utils/reporter';
 import { EffectiveExecutionPolicy, environmentDisablesCache, resolveExecutionPolicy } from '../utils/execution-policy';
 import { classifySbomInventoryErrors } from './sbom';
 
-interface ScanOptions {
+interface ScanOptions extends ReviewedSuppressionOptions {
   skipTests?: boolean;
   skipPerf?: boolean;
   skipMutation?: boolean;
@@ -46,13 +50,17 @@ interface ScanOptions {
   scope?: string;
   cloud?: boolean;
   cache?: boolean;
-  ci?: boolean;
   offline?: boolean;
   format?: 'markdown' | ScanOutputFormat;
   output?: string;
   failOn?: 'critical' | 'high' | 'medium' | 'low' | 'info';
   maxFindings?: string;
   dependencyInsights?: boolean;
+  rules?: boolean;
+  requireRules?: boolean;
+  baselineRef?: string;
+  baselineFile?: string;
+  writeBaseline?: string;
 }
 
 type CheckStatus = 'succeeded' | 'failed' | 'skipped';
@@ -94,7 +102,9 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
   console.log(chalk.cyan.bold('\n🛡️  GuardScan - Comprehensive Security & Quality Analysis\n'));
 
   try {
+    validateBaselineOptions(options);
     const repoInfo = repositoryManager.getRepoInfo();
+    const reviewedPolicy = loadReviewedSuppressions(repoInfo.path, options);
     const config = new ConfigManager().loadOrInit();
     warnDeprecatedNoCloud(options.cloud);
     const executionPolicy = resolveExecutionPolicy({
@@ -168,15 +178,18 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       licenseReport: licenseReportPromise,
       includeDependencyInsights,
       dependencyInsights: insightsPromise,
+      customRules: resolveCustomRuleMode(options, config.customRules),
     });
     const qualityPromise = runQualityAnalysis(repoInfo.path, options, executionPolicy);
     const sbomPromise = createSbomSection(licenseReportPromise, inventory, repoInfo.name, insightsPromise);
 
-    const [securityResult, quality, sbom] = await Promise.all([
+    const [unreviewedSecurity, quality, sbom] = await Promise.all([
       securityPromise,
       qualityPromise,
       sbomPromise,
     ]);
+    const baseline = await runScanBaseline(options, repoInfo.path, unreviewedSecurity);
+    const securityResult = reviewScanSuppressions(unreviewedSecurity, reviewedPolicy);
 
     const ai = aiState(options.skipAi === true, config.provider);
     const policy: ScanPolicy = {
@@ -188,7 +201,8 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       securityResult,
       quality,
       sbom,
-      policy
+      policy,
+      baseline?.error
     );
 
     const outputFormat = resolveOutputFormat(options.format, options.ci);
@@ -202,7 +216,8 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
         repoInfo,
         locResult,
         Date.now() - startedAt,
-        executionPolicy.runProjectCode
+        executionPolicy.runProjectCode,
+        baseline
       );
       reportPath = await reporter.saveReport(
         review,
@@ -228,6 +243,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
           policyResult,
           executionStatus,
           executionErrors: errors,
+          baseline,
           executionMode: executionPolicy.runProjectCode
             ? 'project-code-executed'
             : 'static-analysis',
@@ -236,7 +252,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
     }
 
     console.log(chalk.green(`\n✓ Report saved: ${reportPath}`));
-    displaySummary(securityResult, quality, sbom, policyResult, Date.now() - startedAt);
+    displaySummary(securityResult, quality, sbom, policyResult, Date.now() - startedAt, baseline);
     applyExitCode(policyResult.exitCode);
 
     await createTelemetryRecorder(config).record({
@@ -419,21 +435,23 @@ export function evaluateComprehensivePolicy(
   security: ScanEngineResult,
   quality: QualitySection,
   sbom: SbomSection,
-  policy: ScanPolicy
+  policy: ScanPolicy,
+  baselineError?: ScanExecutionError
 ): { result: ScanPolicyResult; executionStatus: ScanExecutionStatus; errors: ScanExecutionError[] } {
   const findingPolicy = evaluateScanPolicy(security.findings, {
     failOn: policy.failOn,
     maxFindings: policy.maxFindings,
   });
   const coveragePolicy = evaluateScanPolicy(security, {
-    allowPartial: false,
+    allowPartial: policy.allowPartial,
   });
-  const securityOperationalReasons = coveragePolicy.operationalFailure ? coveragePolicy.reasons : [];
-  const operationalReasons = policy.allowPartial && security.status !== 'failed'
-    ? []
-    : [...securityOperationalReasons];
+  const operationalReasons = coveragePolicy.operationalFailure ? [...coveragePolicy.reasons] : [];
   const policyReasons = [...findingPolicy.reasons];
   const errors: ScanExecutionError[] = [...security.errors];
+  if (baselineError) {
+    operationalReasons.push(baselineError.message);
+    errors.push(baselineError);
+  }
 
   for (const [name, check] of Object.entries(quality.checks)) {
     if (check.status === 'failed' && check.error) {
@@ -517,21 +535,26 @@ function comprehensiveReview(
   repoInfo: ReturnType<typeof repositoryManager.getRepoInfo>,
   locStats: Awaited<ReturnType<typeof locCounter.count>>,
   durationMs: number,
-  ranProjectCode: boolean
+  ranProjectCode: boolean,
+  baseline?: ScanBaseline
 ): ReviewResult {
   const tests = checkDataArray(quality.checks.tests);
   const failedTests = tests.reduce((sum, result: any) => sum + finiteCount(result?.failed), 0);
+  const customRules = security.scannerResults.find(scanner => scanner.scanner === 'custom-rules');
   const summary = [
     `Security findings: ${security.findings.length}`,
     `Security coverage: ${security.status}`,
+    ...(customRules ? [`Custom rules: ${customRules.status}${customRules.error ? ` (${customRules.error.message})` : ''}`] : []),
     `Quality coverage: ${quality.status}`,
     `Failing tests: ${failedTests}`,
     `SBOM: ${sbom.status}`,
     `Policy: ${policy.outcome}`,
+    ...(baseline ? [describeBaseline(baseline.summary)] : []),
+    ...suppressionReportLines(security.suppressions),
   ].join('\n') + dependencyInsightsMarkdown(sbom);
   return {
     summary,
-    findings: security.findings,
+    findings: annotateBaselineFindings(security.findings, baseline),
     recommendations: policy.reasons.length > 0
       ? policy.reasons.map(reason => `Resolve: ${reason}`)
       : ['Continue scanning on every pull request.'],
@@ -582,7 +605,8 @@ function displaySummary(
   quality: QualitySection,
   sbom: SbomSection,
   policy: ScanPolicyResult,
-  durationMs: number
+  durationMs: number,
+  baseline?: ScanBaseline
 ): void {
   console.log(chalk.white.bold('\n📊 Scan Summary'));
   console.log(`  Security: ${security.findings.length} finding(s), coverage ${security.status}`);
@@ -592,7 +616,11 @@ function displaySummary(
   for (const reason of policy.reasons) {
     console.log(chalk.red(`    - ${reason}`));
   }
-  console.log(chalk.gray(`  Duration: ${(durationMs / 1000).toFixed(1)}s`));
+  console.log([
+    ...(baseline ? [`  ${describeBaseline(baseline.summary)}`] : []),
+    ...suppressionReportLines(security.suppressions).map(line => `  ${line}`),
+    chalk.gray(`  Duration: ${(durationMs / 1000).toFixed(1)}s`),
+  ].join('\n'));
 }
 
 function aiState(skipAi: boolean, provider: string): Record<string, unknown> {

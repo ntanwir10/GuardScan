@@ -4,6 +4,7 @@ import * as path from 'path';
 import yaml from 'js-yaml';
 import semver from 'semver';
 import {expandGlobPattern, normalizeGlobPatternForPlatform} from './glob-pattern';
+import {decodeBunLock, inventoryFromBun, inventoryFromUv, UnsupportedLockfile} from './resolved-lockfiles';
 
 export type PackageEcosystem = 'npm' | 'pip' | 'go' | 'ruby' | 'cargo' | 'maven';
 export type DependencyScope = 'runtime' | 'development' | 'optional' | 'unknown';
@@ -104,9 +105,9 @@ function readParsedLockData(file: string, cache: PackageInventoryCache): Record<
     return cached.data!;
   }
   try {
-    const parsed = path.basename(file) === 'pnpm-lock.yaml'
-      ? asRecord(yaml.load(readInventoryText(file)))
-      : asRecord(readJson(file));
+    const name = path.basename(file);
+    const parsed = name === 'pnpm-lock.yaml' ? asRecord(yaml.load(readInventoryText(file))) : name === 'bun.lock'
+      ? decodeBunLock(file, readInventoryText(file, {noFollow: true})) : asRecord(readJson(file));
     if (!parsed) {throw new Error(`${path.basename(file)} root must be an object`);}
     cache.parsedLockData.set(file, {data: parsed});
     return parsed;
@@ -122,8 +123,11 @@ const TARGET_FILES = new Set([
   'package.json',
   'pnpm-lock.yaml',
   'yarn.lock',
+  'bun.lock',
+  'bun.lockb',
   'requirements.txt',
   'pyproject.toml',
+  'uv.lock',
   'poetry.lock',
   'Pipfile',
   'Pipfile.lock',
@@ -968,7 +972,7 @@ function parseExactPackageJson(
   let lockDirectory = directory;
   let coveringLock: string | undefined;
   while (isWithinRoot(root, lockDirectory)) {
-    const lockNames = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock'];
+    const lockNames = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
     const lockName = lockNames.find(name => isManifestCoveredByLock(directory, lockDirectory, name, cache));
     if (lockName) {
       coveringLock = path.join(lockDirectory, lockName);
@@ -984,6 +988,23 @@ function parseExactPackageJson(
     const directRequirements = npmManifestDirectRequirements(data);
     if (coveringLock) {
       const lockfilePath = relative(root, coveringLock);
+      if (path.basename(coveringLock) === 'bun.lockb') {return;}
+      if (path.basename(coveringLock) === 'bun.lock') {
+        let lock: Record<string, unknown>;
+        try {lock = readParsedLockData(coveringLock, cache);} catch {return;}
+        if (typeof lock.lockfileVersion !== 'number' || ![0, 1, 2].includes(lock.lockfileVersion)) {return;}
+        const workspaceDirectory = path.relative(path.dirname(coveringLock), directory).split(path.sep).join('/');
+        const workspace = asRecord(asRecord(lock.workspaces)?.[workspaceDirectory]);
+        const locked = npmManifestDirectRequirements(workspace ?? {});
+        for (const [name, declaration] of directRequirements) {
+          const existing = locked.get(name);
+          if (!declaration.requested || declaration.requested !== existing?.requested || declaration.scope !== existing.scope) {
+            errors.push({file: rel, code: 'UNRESOLVED_VERSION', scope: declaration.scope,
+              message: `A package.json dependency declaration is missing or differs in ${lockfilePath}`});
+          }
+        }
+        return;
+      }
       let workspacePackages = workspacePackagesByLock.get(coveringLock);
       if (!workspacePackages) {
         workspacePackages = firstPartyWorkspacePackages(root, coveringLock, cache);
@@ -1065,12 +1086,16 @@ function isManifestCoveredByLock(
   if (!fs.existsSync(lockPath)) {return false;}
   if (manifestDirectory === lockDirectory) {return true;}
   const relativeDirectory = relative(lockDirectory, manifestDirectory);
-  if (!relativeDirectory || relativeDirectory.startsWith('..')) {return false;}
+  if (!relativeDirectory || relativeDirectory === '..' || relativeDirectory.startsWith('../')) {return false;}
+  if (lockName === 'bun.lockb') {return false;}
   if (lockName === 'yarn.lock') {
     return yarnWorkspaceManifestDirectories(lockDirectory, lockDirectory, cache).has(relativeDirectory);
   }
   try {
     const data = readParsedLockData(lockPath, cache);
+    if (lockName === 'bun.lock') {
+      return Object.prototype.hasOwnProperty.call(asRecord(data.workspaces) ?? {}, relativeDirectory);
+    }
     const importers = asRecord(data?.importers);
     if (importers && Object.prototype.hasOwnProperty.call(importers, relativeDirectory)) {return true;}
     const packages = asRecord(data?.packages);
@@ -2571,9 +2596,12 @@ function ecosystemForInventoryFile(file: string): PackageEcosystem | undefined {
     case 'package.json':
     case 'pnpm-lock.yaml':
     case 'yarn.lock':
+    case 'bun.lock':
+    case 'bun.lockb':
       return 'npm';
     case 'pyproject.toml':
     case 'poetry.lock':
+    case 'uv.lock':
     case 'Pipfile':
     case 'Pipfile.lock':
     case 'setup.py':
@@ -2954,16 +2982,48 @@ export function collectPackageInventory(repoPath: string = process.cwd()): Packa
     markRequirementTree(file);
   }
   const workspacePackagesByLock = new Map<string, Map<string, string | undefined>>();
+  const uvCoveredProjects = new Set<string>();
+  // uv records workspace ownership in the lockfile, so read it before checking pyproject coverage.
+  for (const file of files.filter(candidate => path.basename(candidate) === 'uv.lock')) {
+    const lockfile = relative(root, file);
+    const adjacentProject = path.posix.join(path.posix.dirname(lockfile), 'pyproject.toml');
+    try {
+      const inventory = inventoryFromUv(readInventoryText(file, {noFollow: true}), lockfile, names,
+        project => readInventoryText(path.join(root, project), {noFollow: true}));
+      for (const coordinate of inventory.coordinates) {addCoordinate(coordinates, coordinate);}
+      for (const error of inventory.errors) {errors.push(error);}
+      for (const project of inventory.coveredManifests ?? []) {uvCoveredProjects.add(project);}
+    } catch (error) {
+      errors.push({file: lockfile, ecosystem: 'pip', code: error instanceof UnsupportedLockfile ? 'UNSUPPORTED_FORMAT' : 'INVALID_MANIFEST',
+        message: error instanceof UnsupportedLockfile ? error.message : 'Unable to parse uv.lock'});
+    }
+    uvCoveredProjects.add(adjacentProject);
+  }
 
   for (const file of files) {
     const name = path.basename(file);
     if (name === 'package-lock.json' || name === 'npm-shrinkwrap.json') {parseNpmLock(root, file, coordinates, errors, cache);}
+    else if (name === 'bun.lock') {
+      const lockfile = relative(root, file);
+      try {
+        const inventory = inventoryFromBun(readParsedLockData(file, cache), lockfile);
+        for (const coordinate of inventory.coordinates) {addCoordinate(coordinates, coordinate);}
+        for (const error of inventory.errors) {errors.push(error);}
+      } catch (error) {
+        errors.push({file: lockfile, ecosystem: 'npm', code: error instanceof UnsupportedLockfile ? 'UNSUPPORTED_FORMAT' : 'INVALID_MANIFEST',
+          message: error instanceof UnsupportedLockfile ? error.message : 'Unable to parse bun.lock'});
+      }
+    }
+    else if (name === 'bun.lockb' && !inventoryFiles.has(path.join(path.dirname(file), 'bun.lock'))) {
+      errors.push({file: relative(root, file), ecosystem: 'npm', code: 'UNSUPPORTED_FORMAT',
+        message: 'Binary bun.lockb is unsupported; convert it to a text bun.lock to scan resolved dependencies'});
+    }
     else if (name === 'pnpm-lock.yaml') {parsePnpmLock(root, file, coordinates, errors, cache);}
     else if (name === 'yarn.lock') {parseYarnLock(root, file, coordinates, errors, cache);}
     else if (requirementRoots.has(file)) {parseRequirements(root, file, coordinates, errors);}
     else if (name === 'pyproject.toml') {
       const directory = path.dirname(file);
-      const covered = requirementsInventoryCoversDirectory(directory, inventoryFiles) ||
+      const covered = uvCoveredProjects.has(relative(root, file)) || requirementsInventoryCoversDirectory(directory, inventoryFiles) ||
         inventoryFiles.has(path.join(directory, 'poetry.lock'));
       if (!covered) {
         try {

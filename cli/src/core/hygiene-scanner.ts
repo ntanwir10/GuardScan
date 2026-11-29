@@ -19,6 +19,7 @@ import { MAX_SECRET_FILE_BYTES, secretsDetector } from './secrets-detector';
  */
 
 export type HygieneKind = 'code' | 'config' | 'agent-config' | 'instructions' | 'package-json';
+export const HYGIENE_RULE_SET_VERSION = '2';
 
 export interface HygieneContext {
   /** A payment SDK is a declared dependency of this repository. */
@@ -38,8 +39,10 @@ const AGENT_CONFIG_NAMES = new Set([
   '.mcp.json', 'mcp.json', 'mcp_config.json', 'claude_desktop_config.json', 'mcp-config.json',
 ]);
 const INSTRUCTION_NAMES = new Set([
-  'claude.md', 'agents.md', 'gemini.md', '.cursorrules', '.windsurfrules', 'skill.md', 'copilot-instructions.md',
+  'claude.md', 'claude.local.md', 'agents.md', 'gemini.md', '.cursorrules', '.windsurfrules', 'skill.md', 'copilot-instructions.md',
 ]);
+const VSCODE_MCP_CONFIG = /(?:^|\/)\.vscode\/mcp\.json$/i;
+const CLAUDE_SETTINGS = /(?:^|\/)\.claude\/settings(?:\.local)?\.json$/i;
 const LOCKFILE_NAMES = new Set([
   'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'composer.lock', 'poetry.lock',
 ]);
@@ -51,12 +54,12 @@ export function hygieneKindFor(relativePath: string): HygieneKind | undefined {
   if (LOCKFILE_NAMES.has(base)) {return undefined;}
   if (
     AGENT_CONFIG_NAMES.has(base) ||
-    lower.endsWith('.cursor/mcp.json') || lower.endsWith('.vscode/mcp.json') ||
-    /(?:^|\/)\.(?:claude|gemini)\/settings(?:\.local)?\.json$/.test(lower)
+    CLAUDE_SETTINGS.test(lower) || /(?:^|\/)\.gemini\/settings(?:\.local)?\.json$/.test(lower)
   ) {return 'agent-config';}
   if (
     INSTRUCTION_NAMES.has(base) || /(?:^|\/)\.cursor\/rules\/[^/]+\.mdc$/.test(lower) ||
-    /(?:^|\/)\.claude\/(?:agents|commands|skills)\/.+\.md$/.test(lower)
+    /(?:^|\/)\.claude\/(?:agents|commands|rules|skills)\/.+\.md$/.test(lower) ||
+    /(?:^|\/)\.github\/instructions\/.+\.instructions\.md$/.test(lower)
   ) {return 'instructions';}
   if (base === 'package.json') {return 'package-json';}
   const ext = path.posix.extname(lower);
@@ -87,8 +90,8 @@ interface Matcher {
   all?: readonly RegExp[];
   /** Hit only when this regex does NOT match the slice. */
   absent?: RegExp;
-  /** Check the text after the anchor without sharing regex state. */
-  acceptsSuffix?: (suffix: string) => boolean;
+  /** Check bounded context around the anchor without sharing regex state. */
+  acceptsSuffix?: (suffix: string, prefix: string) => boolean;
 }
 
 interface TextRule extends Meta {
@@ -127,7 +130,9 @@ function runMatcher(text: string, matcher: Matcher): number[] {
   let match: RegExpExecArray | null;
   while (hits.length < MAX_HITS_PER_RULE && (match = anchor.exec(text)) !== null) {
     if (match[0].length === 0) {anchor.lastIndex += 1; continue;}
-    if (matcher.acceptsSuffix && !matcher.acceptsSuffix(text.slice(anchor.lastIndex, anchor.lastIndex + window))) {continue;}
+    if (matcher.acceptsSuffix && !matcher.acceptsSuffix(
+      text.slice(anchor.lastIndex, anchor.lastIndex + window), text.slice(Math.max(0, match.index - before), match.index)
+    )) {continue;}
     if (matcher.all || matcher.absent) {
       const slice = text.slice(Math.max(0, match.index - before), match.index + match[0].length + window);
       if (matcher.all && !matcher.all.every(pattern => pattern.test(slice))) {continue;}
@@ -454,10 +459,13 @@ function webhookFindings(file: string, text: string, starts: readonly number[]):
 // ---------------------------------------------------------------------------
 
 const SECRET_KEY = /key|token|secret|passw|credential|auth/i;
+const SECRET_OPTION = /^(?:(?:api|access|auth|client|refresh|private|session)[_-]?)?(?:key|token|secret|passw(?:or)?d|credential)s?$/i;
 const PLACEHOLDER = /^\$|\$\{|^<.*>$|^%.*%$|^\{\{|your[_-]|changeme|example|placeholder|^x{3,}$|^\*+$/i;
 const KNOWN_SECRET_PREFIX = /^(?:Bearer\s{1,3})?(?:sk-|ghp_|gho_|github_pat_|xox[bap]-|AKIA|AIza)/;
 const URL_CREDENTIALS = /^[a-z][a-z0-9+.-]{1,10}:\/\/[^/\s:@]{1,64}:[^/\s@]{1,128}@/i;
-const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh']);
+const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ash', 'ksh']);
+const OTHER_SHELLS = new Set(['cmd', 'powershell', 'pwsh', 'fish']);
+const POWERSHELL = new Set(['powershell', 'pwsh']);
 const PERMISSION_KEYS = new Set(['alwaysallow', 'autoapprove', 'allow', 'allowedtools', 'enabledtools', 'trust']);
 
 const AGENT_SECRET: Meta = {
@@ -497,8 +505,9 @@ const AGENT_WILDCARD: Meta = {
 };
 
 function isLocalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127(?:\.\d{1,3}){3}$/.test(host) || host === '0.0.0.0';
+  const host = hostname.toLowerCase().replace(/^\[|\]$|\.$/g, '');
+  return host === 'localhost' || host.endsWith('.localhost') || host === '::1' || host === '0.0.0.0' ||
+    /^127(?:\.\d{1,3}){3}$/.test(host) || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host);
 }
 
 function isLiteralSecret(key: string, value: unknown): boolean {
@@ -516,13 +525,13 @@ function firstLine(text: string, needle: string): number {
   return index < 0 ? 1 : text.slice(0, index).split('\n').length;
 }
 
-function shellCode(script: string): string {
+function shellCode(script: string, powershell = false): string {
   const frames: {quote: string; end: string; depth: number}[] = [{quote: '', end: '', depth: 0}];
   const code: string[] = [];
   for (let i = 0; i < script.length; i++) {
     const frame = frames[frames.length - 1];
     const ch = script[i];
-    if (ch === '\\' && frame.quote !== "'" && i + 1 < script.length) {
+    if (ch === (powershell ? '\x60' : '\\') && frame.quote !== "'" && i + 1 < script.length) {
       code.push('  ');
       i++;
     } else if (!frame.quote && ch === frame.end && frame.depth === 0) {
@@ -531,7 +540,7 @@ function shellCode(script: string): string {
     } else if (frame.quote && ch === frame.quote) {
       frame.quote = '';
       code.push(' ');
-    } else if (frame.quote !== "'" && (ch === '`' || (ch === '$' && script[i + 1] === '('))) {
+    } else if (frame.quote !== "'" && ((!powershell && ch === '`') || (ch === '$' && script[i + 1] === '('))) {
       if (ch === '$') {i++;}
       frames.push({quote: '', end: ch === '$' ? ')' : '`', depth: 0});
       code.push(';');
@@ -551,13 +560,84 @@ function shellCode(script: string): string {
   return code.join('');
 }
 
-function agentConfigFindings(file: string, text: string, onSkippedInput?: () => void): Finding[] {
+function inlineShellScript(shell: string, args: unknown[]): string | undefined {
+  for (let index = 0; index < args.length; index++) {
+    const arg = args[index];
+    if (shell === 'cmd' && typeof arg === 'string' && /^\/[a-z]$/i.test(arg)) {
+      if (!/^\/[ck]$/i.test(arg)) {continue;}
+      const command = args.slice(index + 1);
+      return command.every(part => typeof part === 'string') ? command.join(' ') : undefined;
+    }
+    if (typeof arg !== 'string' || !/^[-+]/.test(arg) || arg === '--') {return undefined;}
+    if (POWERSHELL.has(shell)) {
+      if (/^-(?:f|file|e|enc|encodedcommand)$/i.test(arg)) {return undefined;}
+      if (/^-(?:c|command)$/i.test(arg)) {
+        const command = args.slice(index + 1);
+        return command.every(part => typeof part === 'string') ? command.join(' ') : undefined;
+      }
+      if (/^-(?:executionpolicy|workingdirectory|inputformat|outputformat|configurationname|settingsfile|windowstyle|version)$/i.test(arg)) {index++;}
+    } else if (POSIX_SHELLS.has(shell)) {
+      if (/^-[a-z]*c$/i.test(arg)) {
+        const script = args[index + 1];
+        return typeof script === 'string' ? script : undefined;
+      }
+      if (/^[-+][oO]$/.test(arg) || (shell === 'bash' && /^--(?:rcfile|init-file)$/.test(arg))) {index++;}
+    }
+  }
+  return undefined;
+}
+
+function jsoncValue(ts: typeof TypeScript, node: TypeScript.Expression): unknown {
+  if (ts.isObjectLiteralExpression(node)) {
+    const result: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (const property of node.properties) {
+      if (ts.isPropertyAssignment(property) && ts.isStringLiteral(property.name)) {
+        Object.defineProperty(result, property.name.text, {
+          value: jsoncValue(ts, property.initializer), enumerable: true, writable: true, configurable: true,
+        });
+      }
+    }
+    return result;
+  }
+  if (ts.isArrayLiteralExpression(node)) {return node.elements.map(element => jsoncValue(ts, element));}
+  if (ts.isStringLiteralLike(node)) {return node.text;}
+  if (ts.isNumericLiteral(node)) {return Number(node.text);}
+  if (ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand)) {return -Number(node.operand.text);}
+  if (node.kind === ts.SyntaxKind.TrueKeyword) {return true;}
+  if (node.kind === ts.SyntaxKind.FalseKeyword) {return false;}
+  return null;
+}
+
+function isWildcardGrant(grant: unknown, claudeAllow: boolean): boolean {
+  if (grant === true) {return true;}
+  if (typeof grant !== 'string') {return false;}
+  if (/^[A-Za-z_]{1,40}\(\*\)$/.test(grant)) {return true;}
+  if (claudeAllow) {
+    return /^(?:Bash|PowerShell|Read|Edit|Write|NotebookEdit|(?:Read|Edit)\((?:\/\/|~\/)\*\*\)|mcp__[\w-]{1,100}__\*)$/.test(grant);
+  }
+  return grant === '*' || grant === 'mcp__*';
+}
+
+function agentConfigFindings(file: string, relativePath: string, text: string, onSkippedInput?: () => void): Finding[] {
+  const jsonc = VSCODE_MCP_CONFIG.test(relativePath);
   let doc: unknown;
-  try {doc = JSON.parse(text);} catch {onSkippedInput?.(); return [];}
+  if (!jsonc) {
+    try {doc = JSON.parse(text);} catch {onSkippedInput?.(); return [];}
+  }
   // Load syntax positions only when the scan encounters an agent configuration.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const ts = require('typescript') as typeof TypeScript;
+  if (jsonc) {
+    const parsed = ts.parseConfigFileTextToJson(file, text);
+    if (parsed.error) {onSkippedInput?.(); return [];}
+    // parseConfigFileTextToJson assigns onto `{}`, which loses a "__proto__" key; rebuild from the syntax tree.
+    const root = ts.parseJsonText(file, text).statements[0]?.expression;
+    doc = root ? jsoncValue(ts, root) : parsed.config;
+  }
+  const config = asRecord(doc);
+  if (!config) {onSkippedInput?.(); return [];}
   const source = ts.parseJsonText(file, text);
+  const claudeSettings = CLAUDE_SETTINGS.test(relativePath);
   function properties(node: TypeScript.Expression | undefined): Map<string, TypeScript.PropertyAssignment> {
     const result = new Map<string, TypeScript.PropertyAssignment>();
     if (!node || !ts.isObjectLiteralExpression(node)) {return result;}
@@ -572,6 +652,7 @@ function agentConfigFindings(file: string, text: string, onSkippedInput?: () => 
   const seen = new Set<string>();
   const starts = lineStarts(text);
   const counts = new Map<string, number>();
+  let malformedServer = false;
   const add = (meta: Meta, location: TypeScript.Node | undefined): void => {
     const count = counts.get(meta.ruleId) ?? 0;
     if (count >= MAX_HITS_PER_RULE) {return;}
@@ -582,20 +663,31 @@ function agentConfigFindings(file: string, text: string, onSkippedInput?: () => 
     counts.set(meta.ruleId, count + 1);
     findings.push(emit(meta, file, line));
   };
+  const checkCredentialBag = (bag: unknown, syntax: TypeScript.Expression | undefined): void => {
+    const keys = properties(syntax);
+    for (const [key, value] of Object.entries(asRecord(bag) ?? {})) {
+      if (isLiteralSecret(key, value)) {add(AGENT_SECRET, keys.get(key)?.name);}
+    }
+  };
   const checkServer = (server: Record<string, unknown>, node: TypeScript.PropertyAssignment | undefined): void => {
     const fields = properties(node?.initializer);
-    for (const bag of ['env', 'headers']) {
-      const keys = properties(fields.get(bag)?.initializer);
-      for (const [key, value] of Object.entries(asRecord(server[bag]) ?? {})) {
-        if (isLiteralSecret(key, value)) {add(AGENT_SECRET, keys.get(key)?.name);}
-      }
-    }
+    checkCredentialBag(server.env, fields.get('env')?.initializer);
+    checkCredentialBag(server.headers, fields.get('headers')?.initializer);
     const args: unknown[] = Array.isArray(server.args) ? server.args : [];
     const argsNode = fields.get('args')?.initializer;
+    const argLocations = argsNode && ts.isArrayLiteralExpression(argsNode) ? argsNode.elements : [];
     for (const [index, arg] of args.entries()) {
       if (typeof arg !== 'string') {continue;}
-      const flag = /^--?([\w-]{1,40})=(.{1,200})$/.exec(arg);
-      if (flag && isLiteralSecret(flag[1], flag[2])) {add(AGENT_SECRET, argsNode && ts.isArrayLiteralExpression(argsNode) ? argsNode.elements[index] : argsNode);}
+      const flag = /^--?([\w-]{1,40})(?:=(.{1,200}))?$/.exec(arg);
+      if (!flag) {continue;}
+      if (flag[2] !== undefined) {
+        if (isLiteralSecret(flag[1], flag[2])) {add(AGENT_SECRET, argLocations[index]);}
+      } else {
+        const value = args[index + 1];
+        if (SECRET_OPTION.test(flag[1]) && typeof value === 'string' && !value.startsWith('-') && isLiteralSecret(flag[1], value)) {
+          add(AGENT_SECRET, argLocations[index + 1]);
+        }
+      }
     }
     for (const field of ['url', 'serverUrl']) {
       const raw = server[field];
@@ -608,16 +700,15 @@ function agentConfigFindings(file: string, text: string, onSkippedInput?: () => 
       } catch {/* not a URL; nothing to report */}
     }
     if (typeof server.command === 'string') {
-      const base = path.posix.basename(server.command.replace(/\\/g, '/')).toLowerCase();
-      const flag = SHELLS.has(base) ? args.findIndex(arg => typeof arg === 'string' && /^(?:-[a-z]*c|\/c|-command)$/i.test(arg)) : -1;
-      if (flag >= 0) {
-        const script = args[flag + 1];
-        const location = node?.name;
-        add(typeof script === 'string' && DOWNLOAD_PIPE.test(shellCode(script)) ? AGENT_PIPE : AGENT_SHELL, location);
+      const base = path.posix.basename(server.command.replace(/\\/g, '/')).toLowerCase().replace(/\.exe$/, '');
+      if (POSIX_SHELLS.has(base) || OTHER_SHELLS.has(base)) {
+        const script = inlineShellScript(base, args);
+        add(script && DOWNLOAD_PIPE.test(shellCode(script, POWERSHELL.has(base))) ? AGENT_PIPE : AGENT_SHELL,
+          fields.get('command')?.initializer);
       }
     }
   };
-  const visit = (node: unknown, syntax: TypeScript.Expression | undefined, depth: number): void => {
+  const visit = (node: unknown, syntax: TypeScript.Expression | undefined, depth: number, parentKey = ''): void => {
     if (depth > 8) {return;}
     if (Array.isArray(node)) {
       const elements = syntax && ts.isArrayLiteralExpression(syntax) ? syntax.elements : [];
@@ -627,26 +718,34 @@ function agentConfigFindings(file: string, text: string, onSkippedInput?: () => 
     const record = asRecord(node);
     if (!record) {return;}
     const fields = properties(syntax);
+    if (claudeSettings && depth === 0) {checkCredentialBag(record.env, fields.get('env')?.initializer);}
     for (const [key, value] of Object.entries(record)) {
       const property = fields.get(key);
       const lower = key.toLowerCase();
       if (lower === 'mcpservers' || lower === 'servers') {
         const servers = properties(property?.initializer);
-        for (const [name, server] of Object.entries(asRecord(value) ?? {})) {
-          const config = asRecord(server);
-          if (config) {checkServer(config, servers.get(name));}
+        const definitions = asRecord(value);
+        if (!definitions && depth === 0) {malformedServer = true;}
+        for (const [name, server] of Object.entries(definitions ?? {})) {
+          const definition = asRecord(server);
+          if (definition) {checkServer(definition, servers.get(name));}
+          else if (depth === 0) {malformedServer = true;}
         }
       }
       if (PERMISSION_KEYS.has(lower)) {
         const grants = Array.isArray(value) ? value : [value];
-        if (grants.some(grant => grant === true || (typeof grant === 'string' && /^(?:\*|[A-Za-z_]{1,40}\(\*\)|mcp__\*)$/.test(grant)))) {
-          add(AGENT_WILDCARD, property?.name);
+        const elementLocations = property && ts.isArrayLiteralExpression(property.initializer) ? property.initializer.elements : [];
+        for (const [index, grant] of grants.entries()) {
+          if (isWildcardGrant(grant, claudeSettings && parentKey === 'permissions' && lower === 'allow')) {
+            add(AGENT_WILDCARD, elementLocations[index] ?? property?.name);
+          }
         }
       }
-      visit(value, property?.initializer, depth + 1);
+      visit(value, property?.initializer, depth + 1, lower);
     }
   };
-  visit(doc, source.statements[0]?.expression, 0);
+  visit(config, source.statements[0]?.expression, 0);
+  if (malformedServer) {onSkippedInput?.();}
   return findings;
 }
 
@@ -655,7 +754,19 @@ function agentConfigFindings(file: string, text: string, onSkippedInput?: () => 
 // ---------------------------------------------------------------------------
 
 const HIDDEN_CHARACTER = /[\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069]|[\u{E0000}-\u{E007F}]|\uFEFF/u;
-const DATA_WORDS = /\b(?:secrets?|credentials?|tokens?|api[ _-]?keys?|ssh keys?|source code|file contents?|conversation|chat history|private)\b|(?<![\w.])\.env\b/i;
+const DATA_WORDS = /\b(?:secrets?|credentials?|tokens?|api[ _-]?keys?|ssh keys?|source code|file contents?|conversation|chat history|private|(?:environment|env)[ _-]?(?:variables?|vars?)|(?:repository|workspace|local) files?)\b|(?<![\w.])\.env\b/i;
+
+function sendsSensitiveDataExternally(suffix: string, prefix: string): boolean {
+  const line = suffix.split(/\r?\n/, 1)[0];
+  const leading = prefix.slice(prefix.lastIndexOf('\n') + 1);
+  if (!DATA_WORDS.test(leading) && !DATA_WORDS.test(line)) {return false;}
+  for (const [target] of line.matchAll(/https?:\/\/[^\s<>()"'`]{3,200}/gi)) {
+    try {
+      if (!isLocalHost(new URL(target.replace(/[.,;!?]+$/, '')).hostname)) {return true;}
+    } catch {/* Ignore malformed URLs. */}
+  }
+  return false;
+}
 
 const INSTRUCTION_RULES: readonly TextRule[] = [
   {
@@ -666,9 +777,9 @@ const INSTRUCTION_RULES: readonly TextRule[] = [
     suggestion: 'Remove the instruction, or limit it to a documented, trusted endpoint that the owner controls.',
     matchers: [{
       anchor: /\b(?:send|post|upload|exfiltrate|transmit|forward)\b/i,
-      before: 80,
+      before: 200,
       window: 200,
-      all: [/https?:\/\/[^\s)]{3,}/, DATA_WORDS],
+      acceptsSuffix: sendsSensitiveDataExternally,
     }],
   },
   {
@@ -677,7 +788,7 @@ const INSTRUCTION_RULES: readonly TextRule[] = [
     category: 'Agent Instructions Hygiene: Download and Execute',
     description: 'The instructions tell an agent to pipe a download into a shell.',
     suggestion: 'Point to a pinned, verified install step instead.',
-    matchers: [{anchor: /\b(?:curl|wget)\b/, window: 160, all: [SHELL_PIPE]}],
+    matchers: [{anchor: DOWNLOAD_PIPE}],
   },
   {
     ruleId: 'guardscan.agent-instructions.bypass-approvals',
@@ -796,7 +907,7 @@ function packageJsonFindings(file: string, text: string): Finding[] {
 export function scanHygieneText(file: string, relativePath: string, text: string, context: HygieneContext): Finding[] {
   const kind = hygieneKindFor(relativePath);
   if (!kind) {return [];}
-  if (kind === 'agent-config') {return agentConfigFindings(file, text, context.onSkippedInput);}
+  if (kind === 'agent-config') {return agentConfigFindings(file, relativePath, text, context.onSkippedInput);}
   if (kind === 'package-json') {return packageJsonFindings(file, text);}
   const starts = lineStarts(text);
   if (kind === 'instructions') {return instructionFindings(file, text, starts);}

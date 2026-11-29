@@ -145,6 +145,9 @@ Options:
   --skip-perf                Skip performance testing
   --skip-mutation            Skip mutation testing
   --skip-ai                  Skip AI code review
+  --rules                    Scan repository rules from .guardscan/rules
+  --no-rules                 Disable configured custom rules
+  --require-rules            Run custom rules and fail on incomplete rule coverage
   --run-project-code         Run repository tests and linters (disabled by
                              default)
   --isolate-project-network  Run project code in an OS network sandbox (fails
@@ -168,6 +171,11 @@ Options:
   -o, --output <path>        Output file path
   --fail-on <severity>       Fail when findings meet severity (critical, high,
                              medium, low, info)
+  --baseline-ref <ref>       Compare committed secrets at a trusted Git ref and HEAD
+  --baseline-file <path>     Compare working-tree secrets with a trusted saved baseline
+  --write-baseline <path>    Capture a redacted working-tree secrets baseline
+  --suppressions             Apply reviewed working-tree suppressions in local scans
+  --suppressions-ref <ref>   Read reviewed suppressions from a trusted Git ref
   --max-findings <number>    Fail when finding count exceeds this number
   --no-dependency-insights   Skip dependency hygiene and install-script checks
   -h, --help                 display help for command
@@ -182,6 +190,10 @@ The scanner is `required: false`, so its own errors never fail a scan. Its findi
 
 JSON reports always include `sbom.services`, the services and SDKs found in direct dependencies. They include `sbom.dependencyInsights`, the scanner's coverage, only when dependency insights ran; it is omitted with `--no-dependency-insights`. Markdown reports show both in the summary. See [Dependency insights](VULNERABILITY_SCANNING.md#dependency-insights).
 
+Choose one baseline option per scan. Use static analysis and keep baseline files outside the checkout. An incomplete baseline operation exits `2`, including with `--allow-partial`. Comparison labels are report-only. [Secrets baseline comparison](OFFLINE_AND_CI.md#secrets-baseline-comparison)
+
+`scan`, `security`, and `vuln` can apply reviewed suppressions. Use `--suppressions` locally or `--suppressions-ref <ref>` with a trusted Git commit. The reports retain suppressed findings, and the severity and count gates evaluate active findings. [Reviewed suppressions](OFFLINE_AND_CI.md#reviewed-suppressions)
+
 ### `guardscan security`
 
 ```text
@@ -193,6 +205,11 @@ Options:
   -f, --files <patterns...>  Specific files or patterns to scan
   --staged                   Scan only content staged for the next commit, for
                              secrets, lint, and code patterns
+  --suppressions             Apply reviewed working-tree suppressions in local scans
+  --suppressions-ref <ref>   Read reviewed suppressions from a trusted Git ref
+  --rules                    Scan repository rules from .guardscan/rules
+  --no-rules                 Disable configured custom rules
+  --require-rules            Run custom rules and fail on incomplete rule coverage
   --licenses                 Include license compliance scanning
   --cve                      Include exact-version dependency vulnerability
                              scanning
@@ -256,12 +273,13 @@ Under `--ci` the default threshold is `high`; without `--ci`, no severity blocks
 | --- | --- | --- |
 | Malware and obfuscation | `guardscan.malware.decoded-payload-eval` (**high**), `guardscan.malware.reverse-shell` (**high**), `guardscan.malware.cryptominer-marker` (medium), `guardscan.malware.download-execute` (medium), `guardscan.malware.install-script-download` (medium), `guardscan.malware.env-dump-to-network` (medium), `guardscan.malware.bidi-control-in-source` (medium), `guardscan.malware.quarantine-flag-removal` (low), `guardscan.obfuscation.charcode-sequence` (low), `guardscan.obfuscation.hex-escape-run` (low), `guardscan.exfil.credential-file-with-network` (low) | Source, scripts, Dockerfiles, and config files; `package.json` install scripts |
 | Payments | `guardscan.payments.webhook-without-signature-check`, `guardscan.payments.missing-idempotency-key`, `guardscan.payments.unvalidated-refund-amount`, `guardscan.payments.card-number-in-log-or-storage`, `guardscan.payments.cvv-in-log-or-storage`, `guardscan.payments.card-number-in-client-state` (all medium) | Source files outside test directories, and only when a payment SDK (Stripe, Braintree, PayPal, or Adyen) is a declared dependency in the package inventory |
-| Agent configuration | `guardscan.agent-config.download-pipe-shell` (**high**), `guardscan.agent-config.inline-secret`, `guardscan.agent-config.insecure-remote-http`, `guardscan.agent-config.shell-command`, `guardscan.agent-config.wildcard-permission` (all medium) | `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `claude_desktop_config.json`, `mcp_config.json`, `.claude/settings.json`, `.gemini/settings.json` |
-| Agent instructions | `guardscan.agent-instructions.hidden-unicode`, `.send-data-external`, `.download-execute`, `.bypass-approvals`, `.unattended-destructive`, `.hidden-comment-directive`, `.untrusted-install` (medium), `.override-phrase` (low) | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`, `.cursorrules`, `.windsurfrules`, `copilot-instructions.md`, `.cursor/rules/*.mdc`, `.claude/{agents,commands,skills}/**/*.md` |
+| Agent configuration | `guardscan.agent-config.download-pipe-shell` (**high**), `guardscan.agent-config.inline-secret`, `guardscan.agent-config.insecure-remote-http`, `guardscan.agent-config.shell-command`, `guardscan.agent-config.wildcard-permission` (all medium) | `.mcp.json`, `mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json` (JSON with comments), `claude_desktop_config.json`, `mcp_config.json`, `mcp-config.json`, Claude and Gemini `settings.json` and `settings.local.json` |
+| Agent instructions | `guardscan.agent-instructions.hidden-unicode`, `.send-data-external`, `.download-execute`, `.bypass-approvals`, `.unattended-destructive`, `.hidden-comment-directive`, `.untrusted-install` (medium), `.override-phrase` (low) | `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `GEMINI.md`, `SKILL.md`, `.cursorrules`, `.windsurfrules`, `copilot-instructions.md`, `.cursor/rules/*.mdc`, `.claude/{agents,commands,rules,skills}/**/*.md`, `.github/instructions/**/*.instructions.md` |
 | Gap fillers | `guardscan.xss.dangerously-set-inner-html`, `guardscan.auth.jwt-none-algorithm`, `guardscan.auth.jwt-hardcoded-secret`, `guardscan.crypto.hardcoded-key-or-iv` (medium) | JS/TS and other source files, including `.jsx` and `.tsx` |
 
 Notes:
 
+- Agent checks report literal secret options, remote plain HTTP, shell launchers, blanket tool grants, and risky instruction text. The high-severity download rule requires a pipe into a shell in a supported POSIX shell's inline command. Unreadable or malformed agent configs mark hygiene coverage partial.
 - `--staged` does not run these checks; it keeps its secrets and line checks only.
 - Every pattern is linear time: it finds a literal marker, then checks a bounded window around it. Each rule reports at most 25 hits per file.
 - Files over 2 MiB and files containing a NUL byte are skipped. A symlink is skipped and marks the scanner's coverage partial, as for the other scanners.
@@ -411,13 +429,33 @@ Run custom rule engine with YAML-based rules
 Options:
   --list                List all available rules
   --run                 Run rules (default) (default: true)
-  --fix                 Apply auto-fixes to violations
+  --fix                 Apply supported regex rule fixes
   --rule-ids <ids>      Comma-separated list of rule IDs to run
   --files <files>       Comma-separated list of files to scan
   --custom-rules <dir>  Directory containing custom YAML rules
   --export <rule:path>  Export a rule to file (format: ruleId:outputPath)
   -h, --help            display help for command
 ```
+
+Run `guardscan scan --rules` or `guardscan security --rules` to include YAML
+rules from `.guardscan/rules`. Findings from enabled rules count toward
+`--fail-on` and `--max-findings`. Set `customRules.enabled: true` in your
+GuardScan config to enable the scanner by default. Use `--no-rules` to override
+that setting for one run. Staged scans accept only index-based checks.
+
+Incomplete rule coverage exits 2 by default. `--allow-partial` allows optional
+rule failures. Use `--require-rules` or `customRules.required: true` to require
+rule coverage even with `--allow-partial`. Regex and Semgrep inputs have a
+2 MiB limit per source file. The rule scanner runs locally and reads source
+without applying fixes. `guardscan rules --fix` applies supported whole-line
+regex fixes. Review and apply Semgrep suggestions manually.
+
+Use `guardscan rules test <dir>` to check custom rules against source fixtures.
+Place consecutive comments containing `guardscan: expect <rule-id>` or
+`guardscan: ok <rule-id>` directly above the line you want to check. The runner
+reports missed and unexpected findings by file and line. It exits 1 for mismatched
+expectations and 2 for incomplete coverage or invalid fixtures. Pass
+`--custom-rules <dir>` to use a different rule directory.
 
 ### `guardscan config`
 
@@ -1042,6 +1080,8 @@ Options:
                                   (default: "table")
   -o, --output <path>             Write output to a file
   --ci                            Use CI failure defaults
+  --suppressions                  Apply reviewed working-tree suppressions locally
+  --suppressions-ref <ref>         Read reviewed suppressions from a trusted Git ref
   --fail-on <severity>            Fail at or above critical, high, medium, or
                                   low
   --max-vulnerabilities <number>  Fail when the vulnerability count exceeds
