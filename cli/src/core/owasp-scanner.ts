@@ -70,7 +70,7 @@ export const CREDIT_CARD = chain([/credit/i, /card/i]);
 export const SSRF_FETCH = chain([/(fetch|axios|request|http\.get)\s*\(/i, /req\./i]);
 export const SSRF_GET_PARAMS = chain([/\.get\(/i, /params\./i]);
 export const SSRF_NEW_URL = chain([/new URL\(/i, /req\./i]);
-export const SSRF_URL_PARSE = chain([/URL\.parse\(/i, /params\./i]);
+export const SSRF_URL_PARSE = chain([/URL\.parse\(/i, /params/i]);
 
 /**
  * OWASP Top 10 2021 Scanner

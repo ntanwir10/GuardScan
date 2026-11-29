@@ -508,7 +508,7 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     packageInventory.errors.push({
       file: 'requirements.txt',
       code: 'UNRESOLVED_VERSION',
-      message: 'dependency is not pinned',
+      message: 'dependency is not pinned: pkg @ https://ci:placeholder-pass@example.test/pkg.whl',
     });
     const report = await scanner.scan(repository, 'proprietary', {
       offline: true,
@@ -538,5 +538,7 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     expect(output.error).toMatchObject({ code: 'LICENSE_INVENTORY_PARTIAL' });
     // The reason is reported, not just the error code (a lockless manifest is not an "unsupported format").
     expect(output.error?.message).toContain('dependency is not pinned');
+    // URL credentials in the inventory message are redacted like thrown scanner errors.
+    expect(output.error?.message).not.toContain('placeholder-pass');
   });
 });

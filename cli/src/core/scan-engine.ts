@@ -652,7 +652,7 @@ export class ScanEngine {
               findings: licenseFindings,
               error: {
                 code: 'LICENSE_INVENTORY_PARTIAL',
-                message: `License dependency inventory is incomplete (${report.inventoryErrors.length} error(s)); first: ${first.message} (${first.code} in ${first.file})`,
+                message: `License dependency inventory is incomplete (${report.inventoryErrors.length} error(s)); first: ${sanitizeErrorMessage(first.message, repoPath)} (${first.code} in ${first.file})`,
                 retryable: true,
               },
             };

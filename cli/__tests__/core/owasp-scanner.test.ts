@@ -508,7 +508,7 @@ describe("OwaspScanner linear-time line patterns", () => {
       (l) => owasp.SSRF_FETCH.test(l) || owasp.SSRF_GET_PARAMS.test(l),
       ["fetch", "Axios", "http.get", " (", "(", "req.", ".get(", "params.", "\r"]],
     ["ssrf url", (l) => /new URL\(.*req\.|URL\.parse\(.*params/i.test(l),
-      (l) => owasp.SSRF_NEW_URL.test(l) || owasp.SSRF_URL_PARSE.test(l), ["new URL(", "URL.parse(", "req.", "params.", "\r"]],
+      (l) => owasp.SSRF_NEW_URL.test(l) || owasp.SSRF_URL_PARSE.test(l), ["new URL(", "URL.parse(", "req.", "params.", "params", "[\"url\"]", ")", "\r"]],
   ];
 
   it.each(cases)("%s: matches the original regex on random lines", (_name, original, replacement, tokens) => {
