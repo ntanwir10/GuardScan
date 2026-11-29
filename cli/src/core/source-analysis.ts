@@ -9,7 +9,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { lexSource, LexLanguage } from '../utils/source-lexer';
-import { analyzeJs } from './js-analysis';
+import { analyzeJs, maskJs } from './js-analysis';
 
 export type SourceLanguage = 'javascript' | 'typescript' | LexLanguage;
 
@@ -113,6 +113,26 @@ function emptyAnalysis(language: SourceLanguage, content: string): SourceAnalysi
 }
 
 /** Analyze one file. Never throws: a file that cannot be analyzed yields an empty analysis. */
+/**
+ * Source with comments and string/regex interiors blanked (same length, newlines kept), for rules that must match
+ * code rather than prose or data. Fails open to the raw text when the language is unknown, the file is oversize,
+ * or the lexer fails, so a file the lexer cannot handle is still scanned.
+ */
+export function codeView(content: string, file: string): string {
+  const language = languageOf(file);
+  if (!language || content.length > MAX_SOURCE_BYTES) {
+    return content;
+  }
+  try {
+    if (language === 'javascript' || language === 'typescript') {
+      return maskJs(content, file, language) ?? content;
+    }
+    return lexSource(content, language).code;
+  } catch {
+    return content;
+  }
+}
+
 export function analyzeSource(content: string, file: string, verbatim = false): SourceAnalysis | undefined {
   const language = languageOf(file);
   if (!language) {

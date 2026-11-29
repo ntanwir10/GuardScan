@@ -24,19 +24,58 @@ function getTs(): typeof TS {
 
 const SAFE_NUMBERS = new Set(['0', '1', '100', '1000']);
 
-/** Split source into comment text and comment-free text with the TypeScript scanner. Regex literal starts come from the parser, not from guessing at the previous token. */
-function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<number>, jsxRanges: Map<number, number>): { comments: string; noComments: string } {
+interface LexedJs {
+  comments: string;
+  noComments: string;
+  /** Comments, JSX text and string, template and regex interiors blanked; delimiters and `${…}` expressions kept. */
+  code: string;
+  /** The scanner hit an unterminated string, template, regex or comment, so the views may be misaligned with the source. */
+  lexError: boolean;
+}
+
+/**
+ * True when a `/` after a token of this kind starts a regex literal rather than a division: after an operator,
+ * punctuation other than a closing bracket, a reserved word such as `return`, or at the start of the file.
+ */
+function regexAllowedAfter(K: typeof TS.SyntaxKind, kind: TS.SyntaxKind | undefined): boolean {
+  if (kind === undefined) {return true;}
+  switch (kind) {
+  case K.Identifier: case K.PrivateIdentifier: case K.NumericLiteral: case K.BigIntLiteral: case K.StringLiteral:
+  case K.NoSubstitutionTemplateLiteral: case K.TemplateTail: case K.RegularExpressionLiteral:
+  case K.CloseParenToken: case K.CloseBracketToken: case K.CloseBraceToken: case K.PlusPlusToken: case K.MinusMinusToken:
+  case K.ThisKeyword: case K.SuperKeyword: case K.NullKeyword: case K.TrueKeyword: case K.FalseKeyword:
+    return false;
+  default:
+    // Contextual keywords (`type`, `of`, `get`, …) are usually identifiers. The public typings do not export the
+    // compiler's FirstContextualKeyword..LastContextualKeyword bounds; AbstractKeyword..OfKeyword covers that range.
+    return !(kind >= K.AbstractKeyword && kind <= K.OfKeyword);
+  }
+}
+
+/**
+ * Split source into comment text and comment-free text with the TypeScript scanner. Regex literal starts come from
+ * the parser when `regexStarts` is given, and from the previous significant token otherwise.
+ */
+function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<number> | undefined, jsxRanges: Map<number, number>): LexedJs {
+  let lexError = false;
   const scanner = ts.createScanner(
     ts.ScriptTarget.Latest,
     false,
     jsx ? ts.LanguageVariant.JSX : ts.LanguageVariant.Standard,
-    content
+    content,
+    () => {lexError = true;}
   );
   const K = ts.SyntaxKind;
   const comments: string[] = [];
   const noComments: string[] = [];
+  const code: string[] = [];
   const blank = (t: string) => t.replace(/[^\r\n]/g, ' ');
+  // Keep `open` leading and `close` trailing delimiter characters, blank the interior.
+  const literal = (t: string, open: number, close: number) =>
+    t.length < open + close ? t : t.slice(0, open) + blank(t.slice(open, t.length - close)) + t.slice(t.length - close);
   const templateDepth: number[] = [];
+  let previous: TS.SyntaxKind | undefined;
+  let spaced = false;
 
   for (;;) {
     const start = scanner.getTextPos();
@@ -45,12 +84,14 @@ function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<nu
       const text = content.slice(start, jsxEnd);
       noComments.push(text);
       comments.push(blank(text));
+      code.push(blank(text));
       scanner.setTextPos(jsxEnd);
       continue;
     }
     let kind = scanner.scan();
     if (kind === K.EndOfFileToken) {break;}
-    if ((kind === K.SlashToken || kind === K.SlashEqualsToken) && regexStarts.has(scanner.getTokenStart())) {
+    const regexStart = regexStarts ? regexStarts.has(scanner.getTokenStart()) : regexAllowedAfter(K, previous);
+    if ((kind === K.SlashToken || kind === K.SlashEqualsToken) && regexStart) {
       kind = scanner.reScanSlashToken();
     } else if (kind === K.CloseBraceToken && templateDepth.length > 0 && templateDepth[templateDepth.length - 1] === 0) {
       kind = scanner.reScanTemplateToken(false);
@@ -64,16 +105,35 @@ function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<nu
     } else if (kind === K.CloseBraceToken && templateDepth.length > 0) {
       templateDepth[templateDepth.length - 1]--;
     }
+    if (kind === K.WhitespaceTrivia || kind === K.NewLineTrivia || kind === K.SingleLineCommentTrivia ||
+        kind === K.MultiLineCommentTrivia || kind === K.ShebangTrivia) {
+      spaced = true;
+    } else {
+      // A `!` glued to an operand is TypeScript's non-null assertion (`size! / 2`), which ends the operand.
+      const nonNull = kind === K.ExclamationToken && !spaced && !regexAllowedAfter(K, previous);
+      previous = nonNull ? K.CloseParenToken : kind;
+      spaced = false;
+    }
     const text = scanner.getTokenText();
     if (kind === K.SingleLineCommentTrivia || kind === K.MultiLineCommentTrivia || kind === K.ShebangTrivia) {
       comments.push(text);
       noComments.push(blank(text));
+      code.push(blank(text));
     } else {
       comments.push(blank(text));
       noComments.push(text);
+      if (kind === K.StringLiteral || kind === K.NoSubstitutionTemplateLiteral || kind === K.TemplateTail) {
+        code.push(literal(text, 1, 1));
+      } else if (kind === K.TemplateHead || kind === K.TemplateMiddle) {
+        code.push(literal(text, 1, 2));
+      } else if (kind === K.RegularExpressionLiteral) {
+        code.push(literal(text, 1, text.length - text.lastIndexOf('/')));
+      } else {
+        code.push(text);
+      }
     }
   }
-  return { comments: comments.join(''), noComments: noComments.join('') };
+  return { comments: comments.join(''), noComments: noComments.join(''), code: code.join(''), lexError };
 }
 
 interface FnRec extends FnInfo {
@@ -121,6 +181,16 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
     modes.set(directory, verbatim);
     return verbatim;
   };
+}
+
+/**
+ * JS/TS source with comments and string, template and regex interiors blanked (same length, newlines kept), or
+ * undefined when the scanner hit an unterminated token and the view could be misaligned. Scanner only, no parse:
+ * the parser's error recovery costs about 2 µs per character on hostile input, the scanner about 20 ns.
+ */
+export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
+  const lexed = lexJs(getTs(), content, /\.[jt]sx$/i.test(filePath) || language === 'javascript', undefined, new Map());
+  return lexed.lexError ? undefined : lexed.code;
 }
 
 export function analyzeJs(content: string, filePath: string, language: 'javascript' | 'typescript', verbatim = false): SourceAnalysis {

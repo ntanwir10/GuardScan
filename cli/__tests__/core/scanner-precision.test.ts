@@ -1,0 +1,357 @@
+/**
+ * Precision of the older heuristic scanners (OWASP, API, compliance, built-in patterns).
+ *
+ * "keeps" cases are true positives that must keep firing. "drops" cases are false positives
+ * taken from a GuardScan self-scan (`security --offline --no-cve --format json` on this repository).
+ */
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {OwaspScanner} from '../../src/core/owasp-scanner';
+import {APIScanner} from '../../src/core/api-scanner';
+import {ComplianceChecker, ComplianceViolation} from '../../src/core/compliance-checker';
+import {ScanEngine, ScanEngineOptions, ScanFile, ScannerTask} from '../../src/core/scan-engine';
+import {Finding} from '../../src/utils/reporter';
+
+type BuiltInTaskFactory = {
+  createBuiltInTasks(options: ScanEngineOptions, repoPath: string, files: ScanFile[], offline: boolean): ScannerTask[];
+};
+
+const LANGUAGE: Record<string, string> = {
+  '.js': 'javascript', '.ts': 'typescript', '.py': 'python', '.java': 'java', '.php': 'php', '.rb': 'ruby', '.go': 'go',
+};
+
+let root: string;
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-precision-'));
+});
+
+afterEach(() => {
+  fs.rmSync(root, {recursive: true, force: true});
+});
+
+function write(file: string, content: string): string {
+  const full = path.join(root, file);
+  fs.mkdirSync(path.dirname(full), {recursive: true});
+  fs.writeFileSync(full, content);
+  return full;
+}
+
+function owasp(file: string, content: string): Finding[] {
+  return new OwaspScanner().scanFile(path.join(root, file), content, LANGUAGE[path.extname(file)] || 'unknown');
+}
+
+async function api(file: string, content: string): Promise<Array<{type: string; line: number; severity: string}>> {
+  write(file, content);
+  return (await new APIScanner().scan(root)).map(({type, line, severity}) => ({type, line, severity}));
+}
+
+async function compliance(file: string, content: string): Promise<ComplianceViolation[]> {
+  write(file, content);
+  return (await new ComplianceChecker().check(root)).flatMap(report => report.violations);
+}
+
+async function patterns(file: string, content: string): Promise<Finding[]> {
+  const full = write(file, content);
+  const task = (new ScanEngine() as unknown as BuiltInTaskFactory)
+    .createBuiltInTasks({includeVulnerabilities: false, includeGitHistory: false}, root, [{path: full}], true)
+    .find(candidate => candidate.scanner === 'patterns')!;
+  const output = await task.run();
+  return Array.isArray(output) ? output : output.findings;
+}
+
+const at = (findings: Array<{category?: string; type?: string; line?: number; severity: string}>, kind: string) =>
+  findings.filter(f => (f.category ?? f.type) === kind).map(f => [f.line, f.severity]);
+
+describe('OWASP command injection', () => {
+  it.each([
+    ['cmd.ts', "exec('ls ' + dir);", 'critical'],
+    ['cmd.ts', 'exec(`ls ${dir}`);', 'critical'],
+    ['cmd.js', "child_process.exec('rm -rf ' + target);", 'critical'],
+    ['cmd.js', "shell.exec('rm ' + file);", 'critical'],
+    ['Cmd.java', 'Process p = Runtime.getRuntime().exec("ls " + dir);', 'critical'],
+    ['Cmd.java', 'Process p = rt.exec("sh -c " + cmd);', 'critical'],
+    ['cmd.php', 'exec($cmd, $output);', 'critical'],
+    ['cmd.py', 'os.system("ls " + directory)', 'medium'],
+    ['cmd.py', "os.popen('cat ' + name)", 'medium'],
+    ['cmd.rb', 'system("ls " + dir)', 'medium'],
+  ])('keeps %s: %s', (file, line, severity) => {
+    expect(at(owasp(file, `${line}\n`), 'command-injection')).toContainEqual([1, severity]);
+  });
+});
+
+describe('OWASP eval', () => {
+  it.each([
+    ['calc.ts', 'return eval(expr);'],
+    ['calc.py', 'result = eval(user_input)'],
+    ['calc.js', 'const v = eval(input); const broken = `unterminated'],
+  ])('keeps %s: %s', (file, line) => {
+    expect(at(owasp(file, `${line}\n`), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+});
+
+describe('OWASP path traversal', () => {
+  it.each([
+    ['read.ts', "const data = fs.readFileSync('./uploads/' + filename);"],
+    ['read.ts', "const file = req.query.path.replace('../', '');"],
+    ['read.py', "open('/srv/files/' + request.args['name'])"],
+  ])('keeps %s: %s', (file, line) => {
+    expect(at(owasp(file, `${line}\n`), 'path-traversal')).toContainEqual([1, 'high']);
+  });
+});
+
+describe('built-in pattern code injection', () => {
+  it.each([
+    ['run.js', 'eval(code);'],
+    ['run.ts', 'const run = new Function(body);'],
+    ['run.py', 'execute = new Function(untrusted_input)'],
+  ])('keeps %s: %s', async (file, line) => {
+    expect(at(await patterns(file, `${line}\n`), 'Code Injection')).toContainEqual([1, 'high']);
+  });
+});
+
+describe('API REST checks', () => {
+  it('keeps unauthenticated Express routes, in any file name', async () => {
+    const findings = await api('server.js', [
+      "const app = require('express')();",
+      "app.delete('/users/:id', (req, res) => {",
+      '  users.remove(req.params.id);',
+      '});',
+    ].join('\n'));
+    expect(at(findings, 'Missing Authentication')).toContainEqual([2, 'critical']);
+    expect(at(findings, 'Missing Rate Limiting')).toContainEqual([2, 'high']);
+    expect(at(findings, 'Unprotected Destructive Operation')).toContainEqual([2, 'critical']);
+    expect(at(findings, 'Missing Input Validation')).toContainEqual([3, 'high']);
+  });
+
+  it('keeps routers, decorators and Flask routes', async () => {
+    expect(at(await api('users.controller.ts', "@Get(':id')\nfindOne(@Param('id') id: string) {}\n"), 'Missing Authentication'))
+      .toContainEqual([1, 'critical']);
+    expect(at(await api('admin.py', "@app.route('/admin')\ndef admin():\n    return 'ok'\n"), 'Missing Authentication'))
+      .toContainEqual([1, 'critical']);
+    expect(at(await api('routes.js', "router.put('/items/:id', update);\n"), 'Unprotected Destructive Operation'))
+      .toContainEqual([1, 'critical']);
+  });
+
+  it('keeps general API checks in files that are not route files', async () => {
+    expect(at(await api('util.js', "console.log('login', password);\n"), 'Sensitive Data in Logs')).toContainEqual([1, 'high']);
+  });
+});
+
+describe('compliance', () => {
+  const kinds = (violations: ComplianceViolation[]) => violations.map(v => `${v.standard}:${v.type}:${v.line}`);
+
+  it('keeps cardholder data, CVV storage and card logging', async () => {
+    const violations = await compliance('pay.js', [
+      'const cardNumber = req.body.cardNumber;',
+      'db.save({cvv: req.body.cvv});',
+      "logger.info('charging card', card.number);",
+      'const testCard = "4111 1111 1111 1111";',
+      'const expDate = card.expDate;',
+    ].join('\n'));
+    expect(kinds(violations)).toEqual(expect.arrayContaining([
+      'PCI-DSS:Unencrypted Cardholder Data:1',
+      'PCI-DSS:CVV/CVC Storage:2',
+      'PCI-DSS:Card Data in Logs:3',
+    ]));
+    const unencrypted = violations.filter(v => v.type === 'Unencrypted Cardholder Data');
+    expect(unencrypted.every(v => v.severity === 'critical')).toBe(true);
+  });
+
+  it('keeps protected health information', async () => {
+    const violations = await compliance('records.ts', 'const patientId = req.params.id;\nsavePatientData(record);\n');
+    expect(kinds(violations)).toEqual(expect.arrayContaining(['HIPAA:Unencrypted PHI:1', 'HIPAA:Missing Access Controls:2']));
+  });
+
+  it('keeps personal data fields', async () => {
+    const violations = await compliance('profile.js', 'user.streetAddress = form.street;\nconst dob = req.body.dob;\n');
+    expect(kinds(violations)).toEqual(expect.arrayContaining(['GDPR:Unprotected PII:1', 'GDPR:Unprotected PII:2']));
+  });
+
+  it('keeps hardcoded credentials', async () => {
+    const violations = await compliance('config.ts', 'const dbPassword = "hunter2";\nthis.secretKey = \'xyz\';\n');
+    expect(kinds(violations)).toEqual(expect.arrayContaining(['SOC2:Hardcoded Credentials:1', 'SOC2:Hardcoded Credentials:2']));
+  });
+
+  it('keeps a missing backup strategy for a database', async () => {
+    const violations = await compliance('store.js', "const db = new Database('app.sqlite');\n");
+    expect(kinds(violations)).toContain('SOC2:Missing Backup Strategy:1');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// False positives from the GuardScan self-scan (file:line of the original hit in each comment)
+// ---------------------------------------------------------------------------
+
+describe('OWASP false positives', () => {
+  it.each([
+    ['owasp-scanner.ts:26', 'scan.ts', 'const m = globals[k].exec(line);'],
+    ['lib.js:145', 'lib.js', 'const unreleasedHeading = /^## \\[Unreleased\\][^\\n]*$/m.exec(changelog);'],
+    ['source-lexer.ts:186', 'lex.ts', '? /^R"([^()\\s\\\\]{0,16})\\(/.exec(content.slice(i, i + 19))'],
+    ['staged-lint.ts:172', 'lint.ts', "js: [/(?<![\\w$.])exec(?:Sync)?\\s*\\(\\s*(?:`[^`]*\\$\\{|\"[^\"]*\"\\s*\\+)/],"],
+    ['any template literal', 'msg.ts', 'const message = `Scanned ${count} files`;'],
+  ])('drops command-injection on a non-shell call (%s)', (_origin, file, line) => {
+    expect(at(owasp(file, `${line}\n`), 'command-injection')).toEqual([]);
+  });
+
+  it.each([
+    ['owasp-scanner.ts:649', 'scan.ts', '// eval() usage'],
+    ['owasp-scanner.ts:656', 'scan.ts', "description: 'Use of eval() is dangerous',"],
+    ['rule-engine.ts:736', 'rules.ts', "name: 'Dangerous eval() Usage',"],
+    ['python comment', 'tool.py', 'x = 1  # never eval(x)'],
+    ['after a non-null assertion', 'chunk.ts', 'if (loc > options.maxFileSize! / 10) {}\nconst note = "eval(x)";'],
+  ])('drops eval in comments, strings and regexes (%s)', (_origin, file, content) => {
+    expect(at(owasp(file, `${content}\n`), 'dangerous-function')).toEqual([]);
+  });
+
+  it.each([
+    ['cisa-kev.ts:3', "import { getGuardScanCacheDir } from '../utils/path-helper';"],
+    ['chat.ts:23 (multi-line import tail)', '} from "../core/embedding-store";'],
+    ['require', "const lexer = require('../utils/source-lexer');"],
+    ['dynamic import', "const mod = await import('../core/file-reader');"],
+    ['license-scanner.ts:1172', "const schema = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../schemas/spdx.schema.json'), 'utf8'));"],
+  ])('drops path-traversal on module specifiers and anchored paths (%s)', (_origin, line) => {
+    expect(at(owasp('mod.ts', `${line}\n`), 'path-traversal')).toEqual([]);
+  });
+
+  it('reports one path-traversal finding per line (owasp-scanner.test.ts:162)', () => {
+    expect(at(owasp('read.ts', "return fs.readFileSync('./uploads/' + filename);\n"), 'path-traversal')).toEqual([[1, 'high']]);
+  });
+
+  it('drops XSS words in description strings (hygiene-scanner.ts:290)', () => {
+    expect(at(owasp('rules.ts', "description: 'dangerouslySetInnerHTML renders a string as raw HTML.',\n"), 'xss')).toEqual([]);
+    expect(at(owasp('page.ts', 'element.innerHTML = html;\n'), 'xss')).toEqual([[1, 'high']]);
+  });
+});
+
+describe('built-in pattern false positives', () => {
+  it.each([
+    ['rule-engine.ts:736', "name: 'Dangerous eval() Usage',", 'Code Injection'],
+    ['staged-lint.test.ts:137', "['ts', '// eval(code); new Function(body);'],", 'Code Injection'],
+    ['staged-lint.test.ts:99', "['js', 'child_process.exec(\"rm -rf \" + dir);'],", 'Command Injection'],
+  ])('drops calls quoted in strings (%s)', async (_origin, line, category) => {
+    expect(at(await patterns('rules.ts', `${line}\n`), category)).toEqual([]);
+  });
+});
+
+describe('API false positives', () => {
+  it.each([
+    ['codebase-indexer.ts:135', 'indexer.ts', 'this.cache.delete(lru);'],
+    ['model-router.test.ts:150', 'router.ts', "const selection = router.selectOptimalModel('chat');"],
+    ['model-router.ts:361', 'router.ts', 'for (const task of ModelRouter.getTaskTypes()) {}'],
+    ['release workflow test', 'routes.ts', "expect(writer.env.GH_TOKEN).toBe('${{ steps.app.outputs.token }}');"],
+    ['Express setting', 'server.ts', "const env = app.get('env');"],
+    ['middleware, not an endpoint', 'server.ts', 'app.use(cors({ origin: allowed }));'],
+  ])('drops REST findings without a route definition (%s)', async (_origin, file, line) => {
+    const types = (await api(file, `${line}\n`)).map(f => f.type);
+    expect(types).not.toEqual(expect.arrayContaining(['Missing Authentication']));
+    expect(types).not.toContain('Missing Rate Limiting');
+    expect(types).not.toContain('Unprotected Destructive Operation');
+  });
+
+  it('drops a JSDoc @param as input validation (providers/base.ts:56)', async () => {
+    expect(at(await api('base.service.ts', '/**\n * @param messages - Array of messages\n */\n'), 'Missing Input Validation')).toEqual([]);
+  });
+
+  it('runs REST checks only in route files', async () => {
+    expect(at(await api('helpers.ts', 'const name = req.body.name;\n'), 'Missing Input Validation')).toEqual([]);
+  });
+
+  it('drops message words in logs (config.ts:360)', async () => {
+    expect(at(await api('config.ts', 'console.log(chalk.green("✓ API key updated"));\n'), 'Sensitive Data in Logs')).toEqual([]);
+  });
+});
+
+describe('compliance false positives', () => {
+  const lockfile = [
+    '{',
+    '  "packages": {',
+    '    "node_modules/a": {',
+    '      "integrity": "sha512-IayShXAgj/QMXgB0IWmKx+rOPuGMhqm5w6jvFxmVenXKIzRqTAAsbBPT3kWQeGANj3jGgvcvv4yK6SxqYmikgw==",',
+    '      "integrity2": "sha512-DObd/KKUsU+FaFv4PLxSRenpXfQWmPXXP3pPZ6/K1PCrMu2vQpMDMuQe/BqYeoLcz8ro0bVDF1RxOJgfVEdhUw=="',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+
+  it('skips lockfile integrity hashes (cli/package-lock.json:4825, :1390)', async () => {
+    await expect(compliance('package-lock.json', lockfile)).resolves.toEqual([]);
+  });
+
+  it.each([
+    ['update.ts:83', 'export async function updateCommand(options: LifecycleOptions): Promise<void> {}'],
+    ['scan-baseline.ts:19', "export type BaselineFindingState = 'new' | 'unchanged' | 'updated';"],
+    ['provider-onboarding-attestation.js:85', 'const expiresAt = new Date(issuedAt.getTime() + validDays * DAY_MS);'],
+    ['hygiene-scanner.ts:406', "description: 'A CVV or CVC value is referenced on a line that writes to a log or storage.',"],
+    ['hygiene-scanner.ts:739', "if (isWildcardGrant(grant, claudeSettings)) {}"],
+    ['hygiene-scanner.ts:341', '// Payment hygiene (only when a payment SDK is a dependency)'],
+  ])('drops PCI findings on words that are not card data (%s)', async (_origin, line) => {
+    expect((await compliance('scanner.ts', `${line}\n`)).filter(v => v.standard === 'PCI-DSS')).toEqual([]);
+  });
+
+  it('requires a Luhn-valid card number', async () => {
+    expect((await compliance('ids.ts', 'const id = "1234 5678 9012 3456";\n')).filter(v => v.standard === 'PCI-DSS')).toEqual([]);
+  });
+
+  it.each([
+    ['dockerfile-scanner.ts:80', 'findings.push(...this.checkHealthcheck(lines, dockerfilePath));'],
+    ['dockerfile-scanner.ts:248', "const hasHealthcheck = lines.some(line => line.trim().startsWith('HEALTHCHECK '));"],
+    ['telemetry-client.ts:193', 'await this.client.get("/health", { timeout: 3000 });'],
+    ['release-credential-monitor.test.ts:131', "{provider: 'trusted-publishers', status: 'unhealthy'},"],
+  ])('drops HIPAA findings on health checks (%s)', async (_origin, line) => {
+    expect((await compliance('docker.ts', `${line}\n`)).filter(v => v.standard === 'HIPAA')).toEqual([]);
+  });
+
+  it.each([
+    ['resume-release-checkpoint.js:53', 'check.js', "const zip = path.join(directory, 'canonical.zip');"],
+    ['verify-artifact-download.py:71', 'verify.py', 'def verify_zip(transport, directory):'],
+    ['sarif-schema-2.1.0.json:58', 'schema.json', '      "absoluteAddress": {'],
+    ['sarif-schema-2.1.0.json:59', 'schema.json', '        "description": "The address expressed as a byte offset from the start of the addressable region.",'],
+    ['compliance-checker.ts:33', 'checker.ts', '/**\n * Same matches as /(email|e-mail).*[:=]\\s*[^\\s]+@[^\\s]+/i, in linear time\n */'],
+  ])('drops GDPR PII on words that are not personal data (%s)', async (_origin, file, line) => {
+    expect((await compliance(file, `${line}\n`)).filter(v => v.type === 'Unprotected PII')).toEqual([]);
+  });
+
+  it.each([
+    ['installation.ts:82', "windows ? key.toUpperCase() === 'PATH' : key === 'PATH',"],
+    ['csharp-parser.ts:341', "isStruct: typeKeyword === 'struct',"],
+    ['events.js:501', "if (typeof event.idempotencyKey !== 'string') {}"],
+    ['checkpoint.js:277', "if (Object.keys(file).sort().join('\\n') !== 'mode\\npath') {}"],
+  ])('drops SOC 2 hardcoded credentials on comparisons (%s)', async (_origin, line) => {
+    expect((await compliance('util.ts', `${line}\n`)).filter(v => v.type === 'Hardcoded Credentials')).toEqual([]);
+  });
+
+  it('drops a backup finding for the word "data" (report-templates.ts:127)', async () => {
+    const line = 'report += `**Generated:** ${data.timestamp.toISOString()}\\n\\n`;';
+    expect((await compliance('report.ts', `${line}\n`)).filter(v => v.type === 'Missing Backup Strategy')).toEqual([]);
+  });
+
+  it('reports a file-level rule once per file, at its first line', async () => {
+    const content = "const db = new Database('a.sqlite');\nconst db2 = new Database('b.sqlite');\nthrow new Error('failure');\nthrow new Error('failure');\n";
+    const violations = await compliance('store.js', content);
+    expect(violations.filter(v => v.type === 'Missing Backup Strategy').map(v => v.line)).toEqual([1]);
+    expect(violations.filter(v => v.type === 'Missing Error Monitoring').map(v => v.line)).toEqual([3]);
+  });
+});
+
+describe('code view on hostile long lines', () => {
+  // The code view lexes every JS/TS file before matching; it must stay linear and fail open on these shapes.
+  const fragments = ['(', 'a<', '`', "'", '/', '/*', 'x! / ', '${', 'SELECT ', 'eval( '];
+
+  it('scans 250 KB single lines through every scanner that uses the code view', async () => {
+    const start = Date.now();
+    for (const fragment of fragments) {
+      const line = fragment.repeat(Math.ceil(250000 / fragment.length));
+      new OwaspScanner().scanFile(path.join(root, 'hostile.js'), line, 'javascript');
+      await patterns('hostile.ts', line);
+      await api('hostile.routes.ts', line);
+      await compliance('hostile.js', line);
+    }
+    expect(Date.now() - start).toBeLessThan(30000);
+  }, 60000);
+
+  it('still reports eval in a file the lexer cannot finish', () => {
+    expect(at(owasp('broken.ts', 'eval(userInput);\nconst open = `never closed\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+});

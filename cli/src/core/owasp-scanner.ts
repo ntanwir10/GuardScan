@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Finding } from '../utils/reporter';
 import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { codeView } from './source-analysis';
 
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
 
@@ -46,8 +47,21 @@ export function chain(pieces: RegExp[], stop: RegExp = LINE_BREAK): { test(line:
 export const SQL_CONCAT = chain([/SELECT|INSERT|UPDATE|DELETE|DROP|CREATE/, /\+/]);
 export const SQL_TEMPLATE = chain([/\$\{/, /\}/, /FROM/]);
 export const NOSQL_OPERATOR = chain([/(find|findOne|update|remove)\s*\(/, /\$/]);
-export const COMMAND_CONCAT = chain([/(exec|spawn|system|popen)\s*\(/, /\+/]);
-export const COMMAND_TEMPLATE = chain([/`/, /\$\{/]);
+// A shell call is exec/spawn/system/popen and `(`. In JS/TS a call on another receiver is not one (`regex.exec(…)`,
+// `db.exec(…)`), so there only bare calls and child_process or shelljs receivers count. Java `rt.exec(…)`,
+// PHP `shell_exec(…)` and Python `os.system(…)` still match the general form.
+const JS_SHELL_RECEIVER = String.raw`(?:(?<![\w$.])|\b(?:child_process|childProcess|cp|shell)\.)`;
+const shellCall = (verbs: string, js: boolean): RegExp => new RegExp(`${js ? JS_SHELL_RECEIVER : ''}(?:${verbs})\\s*\\(`);
+const SHELL_VERBS = 'exec|spawn|system|popen';
+export const COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, false), /\+/]);
+// A template literal counts only as an argument after a shell call, not anywhere on the line.
+export const COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, false), /`/, /\$\{/]);
+export const JS_COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, true), /\+/]);
+export const JS_COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, true), /`/, /\$\{/]);
+const SPAWN_OR_EXEC = [shellCall('spawn|exec', false), shellCall('spawn|exec', true)];
+const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];
+// Module specifiers in the code view (string bodies blanked): `from '…'`, `require('…')`, `import('…')`, `import '…'`.
+const MODULE_SPECIFIER = /(?:\bfrom|\brequire\s*\(|\bimport\s*\(?)\s*(['"`]) *\1/g;
 export const ARRAY_WITH_IDENTIFIER = chain([/\[/, /[a-zA-Z_$]/, /\]/]);
 export const LDAP_FILTER_CONCAT = chain([/ldap/, /filter/, /\+/]);
 const FILE_OP = /(readFile|writeFile|readFileSync|writeFileSync|open|createReadStream|createWriteStream)\s*\(/;
@@ -164,19 +178,22 @@ export class OwaspScanner {
   scanFile(filePath: string, content: string, language: string): Finding[] {
     const findings: Finding[] = [];
     const lines = content.split('\n');
+    // Comments and string/regex bodies blanked, for rules that must match code (same line count as `lines`).
+    const codeLines = codeView(content, filePath).split('\n');
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      const code = codeLines[i] ?? line;
       const lineNum = i + 1;
 
       // A01: Broken Access Control
-      findings.push(...this.checkAccessControl(line, filePath, lineNum, language, lines, i));
+      findings.push(...this.checkAccessControl(line, code, filePath, lineNum, language, lines, i));
 
       // A02: Cryptographic Failures
       findings.push(...this.checkCryptography(line, filePath, lineNum, language, lines, i));
 
       // A03: Injection
-      findings.push(...this.checkInjection(line, filePath, lineNum, language, lines, i));
+      findings.push(...this.checkInjection(line, code, filePath, lineNum, language));
 
       // A04: Insecure Design
       findings.push(...this.checkInsecureDesign(line, filePath, lineNum, language));
@@ -190,7 +207,7 @@ export class OwaspScanner {
       findings.push(...this.checkAuthentication(line, filePath, lineNum, language));
 
       // A08: Software and Data Integrity Failures
-      findings.push(...this.checkIntegrity(line, filePath, lineNum, language));
+      findings.push(...this.checkIntegrity(line, code, filePath, lineNum, language));
 
       // A09: Security Logging and Monitoring Failures
       findings.push(...this.checkLogging(line, filePath, lineNum, language));
@@ -205,20 +222,9 @@ export class OwaspScanner {
   /**
    * A01: Broken Access Control
    */
-  private checkAccessControl(line: string, file: string, lineNum: number, language: string, lines?: string[], lineIndex?: number): Finding[] {
+  private checkAccessControl(line: string, code: string, file: string, lineNum: number, language: string, lines?: string[], lineIndex?: number): Finding[] {
     const findings: Finding[] = [];
 
-    // Path traversal
-    if (/\.\.\/|\.\.\\/.test(line) && /file|path|dir|read|write/i.test(line)) {
-      findings.push({
-        severity: 'high',
-        category: 'path-traversal',
-        file,
-        line: lineNum,
-        description: 'Potential path traversal vulnerability',
-        suggestion: 'Validate and sanitize file paths, use allowlist',
-      });
-    }
     // Path concatenation with user input (filename, path variables)
     // Match file operations with string concatenation, but exclude sanitized paths
     // Check if path is sanitized using path.basename, path.join, path.resolve, path.normalize
@@ -240,6 +246,7 @@ export class OwaspScanner {
                         /path\.resolve\(/.test(context) ||
                         /path\.normalize\(/.test(context);
     
+    // One path-traversal finding per line: the first matcher that applies, most specific first.
     if (!isSanitized && FILE_OP_CONCAT.test(line)) {
       findings.push({
         severity: 'high',
@@ -249,10 +256,8 @@ export class OwaspScanner {
         description: 'File operation with user-controlled path - potential path traversal',
         suggestion: 'Validate and sanitize file paths, use path.join() and restrict to allowed directories',
       });
-    }
-    // Also check for path variables in file operations (but exclude sanitized)
-    // "path" counts only inside the file operation's arguments, not anywhere on the line.
-    if (!isSanitized && FILE_OP_FILENAME.test(line) && /\+/.test(line)) {
+    } else if (!isSanitized && FILE_OP_FILENAME.test(line) && /\+/.test(line)) {
+      // "path" counts only inside the file operation's arguments, not anywhere on the line.
       findings.push({
         severity: 'high',
         category: 'path-traversal',
@@ -261,6 +266,19 @@ export class OwaspScanner {
         description: 'File operation with filename/path variable - potential path traversal',
         suggestion: 'Validate and sanitize file paths, use path.join() and restrict to allowed directories',
       });
+    } else if (!isSanitized && /\.\.\/|\.\.\\/.test(line)) {
+      // A `../` that names a source module (`import … from '../x'`, `require('../x')`) is not a runtime path.
+      const runtimeText = withoutModuleSpecifiers(line, code);
+      if (/\.\.\/|\.\.\\/.test(runtimeText) && /file|path|dir|read|write/i.test(runtimeText)) {
+        findings.push({
+          severity: 'high',
+          category: 'path-traversal',
+          file,
+          line: lineNum,
+          description: 'Potential path traversal vulnerability',
+          suggestion: 'Validate and sanitize file paths, use allowlist',
+        });
+      }
     }
 
     // Insecure direct object references
@@ -364,7 +382,7 @@ export class OwaspScanner {
   /**
    * A03: Injection
    */
-  private checkInjection(line: string, file: string, lineNum: number, language: string, lines?: string[], lineIndex?: number): Finding[] {
+  private checkInjection(line: string, code: string, file: string, lineNum: number, language: string): Finding[] {
     const findings: Finding[] = [];
 
     // SQL Injection
@@ -391,9 +409,12 @@ export class OwaspScanner {
       });
     }
 
-    // Command Injection
-    if (COMMAND_CONCAT.test(line) || COMMAND_TEMPLATE.test(line)) {
-      const severity = /exec\s*\(/.test(line) ? 'critical' : 'medium';
+    // Command Injection: matched on the code view, so a shell call quoted in a string, regex or comment does not count.
+    const js = language === 'javascript' || language === 'typescript' ? 1 : 0;
+    const shellCallConcat = js ? JS_COMMAND_CONCAT : COMMAND_CONCAT;
+    const shellCallTemplate = js ? JS_COMMAND_TEMPLATE : COMMAND_TEMPLATE;
+    if (shellCallConcat.test(code) || shellCallTemplate.test(code)) {
+      const severity = EXEC_CALL[js].test(code) ? 'critical' : 'medium';
       findings.push({
         severity,
         category: 'command-injection',
@@ -405,17 +426,17 @@ export class OwaspScanner {
     }
     // Also flag spawn/exec with user input variables (even if using array syntax)
     // Match spawn/exec with variables in arguments
-    if (/(spawn|exec)\s*\(/.test(line)) {
+    if (SPAWN_OR_EXEC[js].test(code)) {
       // Check if line contains a variable (identifier) that's not a string literal
       // Simple heuristic: if it has brackets with a variable inside, or comma-separated args with variables
-      const hasVariableArg = ARRAY_WITH_IDENTIFIER.test(line) || // Array with variable
-                            /,\s*[a-zA-Z_$][a-zA-Z0-9_$]*/.test(line); // Comma followed by variable
-      
+      const hasVariableArg = ARRAY_WITH_IDENTIFIER.test(code) || // Array with variable
+                            /,\s*[a-zA-Z_$][a-zA-Z0-9_$]*/.test(code); // Comma followed by variable
+
       // Don't flag if it's just hardcoded strings: spawn('cmd', ['arg'])
-      const isHardcodedOnly = /(spawn|exec)\s*\(['"][^'"]*['"],\s*\[['"][^'"]*['"]\]/.test(line);
-      
+      const isHardcodedOnly = /(spawn|exec)\s*\(['"][^'"]*['"],\s*\[['"][^'"]*['"]\]/.test(code);
+
       if (hasVariableArg && !isHardcodedOnly) {
-        const severity = /exec\s*\(/.test(line) ? 'critical' : 'medium';
+        const severity = EXEC_CALL[js].test(code) ? 'critical' : 'medium';
         findings.push({
           severity,
           category: 'command-injection',
@@ -463,8 +484,8 @@ export class OwaspScanner {
       });
     }
 
-    // XSS (Cross-Site Scripting)
-    if (/\.innerHTML\s*=/.test(line) || /dangerouslySetInnerHTML/.test(line)) {
+    // XSS (Cross-Site Scripting), in code only: the words in a description string or regex are not a sink.
+    if (/\.innerHTML\s*=/.test(code) || /dangerouslySetInnerHTML/.test(code)) {
       findings.push({
         severity: 'high',
         category: 'xss',
@@ -619,7 +640,7 @@ export class OwaspScanner {
   /**
    * A08: Software and Data Integrity Failures
    */
-  private checkIntegrity(line: string, file: string, lineNum: number, language: string): Finding[] {
+  private checkIntegrity(line: string, code: string, file: string, lineNum: number, language: string): Finding[] {
     const findings: Finding[] = [];
 
     // Insecure deserialization
@@ -646,8 +667,8 @@ export class OwaspScanner {
       });
     }
 
-    // eval() usage
-    if (/\beval\s*\(/.test(line)) {
+    // eval() usage, in code only: "eval()" in a comment, string or regex is not a call.
+    if (/\beval\s*\(/.test(code)) {
       findings.push({
         severity: 'critical',
         category: 'dangerous-function',
@@ -738,6 +759,20 @@ export class OwaspScanner {
 
     return findings;
   }
+}
+
+/** `line` with each module specifier string (found in the aligned code view) blanked. */
+function withoutModuleSpecifiers(line: string, code: string): string {
+  const parts: string[] = [];
+  let kept = 0;
+  for (const match of code.matchAll(MODULE_SPECIFIER)) {
+    const start = match.index + match[0].indexOf(match[1]);
+    const end = match.index + match[0].length;
+    parts.push(line.slice(kept, start), ' '.repeat(end - start));
+    kept = end;
+  }
+  parts.push(line.slice(kept));
+  return parts.join('');
 }
 
 function isDirectorySymlink(file: string): boolean {

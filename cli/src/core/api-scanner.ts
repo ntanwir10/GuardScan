@@ -1,6 +1,35 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { codeView } from './source-analysis';
+
+const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
+// Route definitions, matched on the code view (comments and string bodies blanked, quotes kept). Dotted forms must
+// pass a path literal that starts with `/`, so `app.get('env')`, `map.delete(key)` and `@patch('mod.fn')` do not count.
+// The dotted form also covers Flask/FastAPI `@app.route('/x')` and `@router.get('/x')`.
+const DOTTED_ROUTE = /(?<![\w$.])(?:this\.)?(?:app|router)\.(get|post|put|patch|delete|all|route)\s*\(\s*['"`]/;
+const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete)\s*\(\s*['"]/;
+const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete)(?:Mapping)?\s*\(/;
+const ANY_ROUTE = new RegExp([DOTTED_ROUTE, LOWER_DECORATOR_ROUTE, VERB_DECORATOR_ROUTE].map(r => r.source).join('|'));
+
+interface Route {
+  verb: string;
+  /** `app.delete(…)` style, as the destructive-method check has always required. */
+  dotted: boolean;
+}
+
+/** The route this line defines, if any. `code` is the line's code view; `line` the raw text at the same offsets. */
+function routeOn(code: string, line: string): Route | undefined {
+  for (const [pattern, dotted, needsPath] of [
+    [DOTTED_ROUTE, true, true], [LOWER_DECORATOR_ROUTE, false, true], [VERB_DECORATOR_ROUTE, false, false],
+  ] as const) {
+    const match = pattern.exec(code);
+    if (match && (!needsPath || line[match.index + match[0].length] === '/')) {
+      return {verb: match[1].toLowerCase(), dotted};
+    }
+  }
+  return undefined;
+}
 
 export interface APIFinding {
   type: string;
@@ -24,10 +53,14 @@ export class APIScanner {
       try {
         const content = fs.readFileSync(file, 'utf-8');
         const language = this.detectLanguage(file);
+        const code = codeView(content, file);
 
-        findings.push(...this.scanRESTAPI(file, content, language));
+        // REST checks only for files that are API code by name or define a route; the rest run on every code file.
+        if (this.isAPIFile(path.basename(file)) || ANY_ROUTE.test(code)) {
+          findings.push(...this.scanRESTAPI(file, content, code, language));
+        }
         findings.push(...this.scanGraphQL(file, content, language));
-        findings.push(...this.scanGeneralAPI(file, content, language));
+        findings.push(...this.scanGeneralAPI(file, content, code, language));
       } catch {
         onSkippedInput();
       }
@@ -52,14 +85,14 @@ export class APIScanner {
           const stat = fs.lstatSync(fullPath);
 
           if (stat.isSymbolicLink()) {
-            if (this.isAPIFile(item) || isDirectorySymlink(fullPath)) {onSkippedInput();}
+            if (isCodeFile(item) || isDirectorySymlink(fullPath)) {onSkippedInput();}
             continue;
           }
 
           if (stat.isDirectory()) {
             if (isPythonVirtualEnvironment(fullPath)) {continue;}
             search(fullPath, depth + 1);
-          } else if (this.isAPIFile(item)) {
+          } else if (isCodeFile(item)) {
             files.push(fullPath);
           }
         }
@@ -73,7 +106,7 @@ export class APIScanner {
   }
 
   /**
-   * Check if file is likely to contain API code
+   * Check if the file name marks it as API code (route, controller, handler, …)
    */
   private isAPIFile(filename: string): boolean {
     const apiPatterns = [
@@ -81,10 +114,7 @@ export class APIScanner {
       /api/i, /service/i, /resolver/i, /graphql/i
     ];
 
-    const extensions = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
-
-    return extensions.some(ext => filename.endsWith(ext)) &&
-           (apiPatterns.some(pattern => pattern.test(filename)) || true);
+    return isCodeFile(filename) && apiPatterns.some(pattern => pattern.test(filename));
   }
 
   /**
@@ -107,16 +137,19 @@ export class APIScanner {
   /**
    * Scan for REST API vulnerabilities
    */
-  private scanRESTAPI(file: string, content: string, language: string): APIFinding[] {
+  private scanRESTAPI(file: string, content: string, codeContent: string, language: string): APIFinding[] {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
+    const codeLines = codeContent.split('\n');
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      const code = codeLines[i] ?? line;
       const lineNum = i + 1;
+      const route = routeOn(code, line);
 
       // Missing authentication/authorization
-      if (this.isMissingAuth(line, lines, i)) {
+      if (route && this.isMissingAuth(lines, i)) {
         findings.push({
           type: 'Missing Authentication',
           file,
@@ -129,7 +162,7 @@ export class APIScanner {
       }
 
       // Missing rate limiting
-      if (this.isMissingRateLimit(line, lines, i)) {
+      if (route && this.isMissingRateLimit(lines, i)) {
         findings.push({
           type: 'Missing Rate Limiting',
           file,
@@ -141,8 +174,8 @@ export class APIScanner {
         });
       }
 
-      // Insecure HTTP methods
-      if (/\.(delete|put|patch)\s*\(/i.test(line) && !this.hasAuthCheck(lines, i)) {
+      // Insecure HTTP methods: a DELETE/PUT/PATCH route, not any `.delete(` call (`map.delete(key)`).
+      if (route?.dotted && /^(delete|put|patch)$/.test(route.verb) && !this.hasAuthCheck(lines, i)) {
         findings.push({
           type: 'Unprotected Destructive Operation',
           file,
@@ -154,8 +187,8 @@ export class APIScanner {
         });
       }
 
-      // Missing input validation
-      if (this.isMissingInputValidation(line, language)) {
+      // Missing input validation (code view: a JSDoc `@param` is not a `@Param()` decorator)
+      if (this.isMissingInputValidation(code, language)) {
         findings.push({
           type: 'Missing Input Validation',
           file,
@@ -311,12 +344,14 @@ export class APIScanner {
   /**
    * Scan for general API security issues
    */
-  private scanGeneralAPI(file: string, content: string, language: string): APIFinding[] {
+  private scanGeneralAPI(file: string, content: string, codeContent: string, language: string): APIFinding[] {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
+    const codeLines = codeContent.split('\n');
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      const code = codeLines[i] ?? line;
       const lineNum = i + 1;
 
       // Hardcoded API keys in headers
@@ -345,9 +380,9 @@ export class APIScanner {
         });
       }
 
-      // Sensitive data in logs
-      if (/(console\.log|logger\.|print\(|fmt\.Print)/.test(line) &&
-          /(password|token|secret|key|auth)/i.test(line)) {
+      // Sensitive data in logs: a logged value, not a word in the message text ("API key updated").
+      if (/(console\.log|logger\.|print\(|fmt\.Print)/.test(code) &&
+          /(password|token|secret|key|auth)/i.test(code)) {
         findings.push({
           type: 'Sensitive Data in Logs',
           file,
@@ -392,12 +427,8 @@ export class APIScanner {
   /**
    * Check if endpoint is missing authentication
    */
-  private isMissingAuth(line: string, lines: string[], index: number): boolean {
-    // Look for route definitions
-    const routePattern = /(app\.|router\.|@(Get|Post|Put|Delete|Patch))/i;
-    if (!routePattern.test(line)) {return false;}
-
-    // Check surrounding lines for auth middleware/decorators
+  private isMissingAuth(lines: string[], index: number): boolean {
+    // Check surrounding lines of the route definition for auth middleware/decorators
     const contextLines = lines.slice(Math.max(0, index - 3), index + 1).join('\n');
     const hasAuth = /(authenticate|authorize|@auth|requireAuth|isAuthenticated|protected|middleware.*auth)/i.test(contextLines);
 
@@ -407,10 +438,7 @@ export class APIScanner {
   /**
    * Check if endpoint is missing rate limiting
    */
-  private isMissingRateLimit(line: string, lines: string[], index: number): boolean {
-    const routePattern = /(app\.|router\.|@(Get|Post|Put|Delete|Patch))/i;
-    if (!routePattern.test(line)) {return false;}
-
+  private isMissingRateLimit(lines: string[], index: number): boolean {
     const contextLines = lines.slice(Math.max(0, index - 3), index + 1).join('\n');
     const hasRateLimit = /(rateLimit|limiter|throttle|@RateLimit)/i.test(contextLines);
 
@@ -445,6 +473,10 @@ export class APIScanner {
     const contextLines = lines.slice(Math.max(0, index - 10), Math.min(lines.length, index + 3)).join('\n');
     return /(try\s*{|catch\s*\(|except|recover|\.catch\(|error|Error)/i.test(contextLines);
   }
+}
+
+function isCodeFile(filename: string): boolean {
+  return CODE_EXTENSIONS.some(ext => filename.endsWith(ext));
 }
 
 function isDirectorySymlink(file: string): boolean {

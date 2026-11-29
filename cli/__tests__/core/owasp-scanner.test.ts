@@ -464,6 +464,7 @@ describe("OwaspScanner", () => {
 
 describe("OwaspScanner linear-time line patterns", () => {
   const FILE_OPS = "readFile|writeFile|readFileSync|writeFileSync|open|createReadStream|createWriteStream";
+  const JS_CALL = String.raw`(?:(?<![\w$.])|\b(?:child_process|childProcess|cp|shell)\.)(?:exec|spawn|system|popen)`;
   const noise = [" ", "\r", "\u2028", "\u2029", ")", "(", "a", "\"", "'", "+", "$", "{", "}", "=", "*", "[", "]", "6", "<"];
   // [name, original regex(es) copied from the pre-fix scanner, replacement, tokens that exercise it]
   const cases: Array<[string, (l: string) => boolean, (l: string) => boolean, string[]]> = [
@@ -478,8 +479,12 @@ describe("OwaspScanner linear-time line patterns", () => {
     ["sql template", (l) => /\$\{.*\}.*FROM/.test(l), (l) => owasp.SQL_TEMPLATE.test(l), ["${", "}", "FROM", "from", "$", "{"]],
     ["nosql operator", (l) => /(find|findOne|update|remove)\s*\(.*\$/.test(l), (l) => owasp.NOSQL_OPERATOR.test(l),
       ["find", "findOne", "update", " (", "(", "$", "\r", " "]],
-    ["command concat/template", (l) => /(exec|spawn|system|popen)\s*\(.*\+|`.*\$\{/.test(l),
+    // A template counts only after a shell call; in JS/TS only bare calls and child_process/shelljs receivers are shell calls.
+    ["command concat/template", (l) => /(exec|spawn|system|popen)\s*\(.*\+|(exec|spawn|system|popen)\s*\(.*`.*\$\{/.test(l),
       (l) => owasp.COMMAND_CONCAT.test(l) || owasp.COMMAND_TEMPLATE.test(l), ["exec", "system", "popen", " (", "(", "+", "`", "${", "\r"]],
+    ["js command concat/template", (l) => new RegExp(String.raw`${JS_CALL}\s*\(.*\+|${JS_CALL}\s*\(.*` + "`" + String.raw`.*\$\{`).test(l),
+      (l) => owasp.JS_COMMAND_CONCAT.test(l) || owasp.JS_COMMAND_TEMPLATE.test(l),
+      ["exec", "spawn", ".", "re.", "cp.", "shell.", "child_process.", "_", "$", "(", " (", "+", "`", "${", "\r"]],
     ["array with identifier", (l) => /\[.*[a-zA-Z_$][a-zA-Z0-9_$]*.*\]/.test(l), (l) => owasp.ARRAY_WITH_IDENTIFIER.test(l),
       ["[", "]", "x", "_", "$", "1", "-", "\r"]],
     ["ldap filter", (l) => /ldap.*filter.*\+/.test(l.toLowerCase()), (l) => owasp.LDAP_FILTER_CONCAT.test(l.toLowerCase()),

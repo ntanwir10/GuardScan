@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { isGuardScanReport, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { chain } from './owasp-scanner';
+import { codeView } from './source-analysis';
 
 export interface ComplianceViolation {
   standard: 'GDPR' | 'HIPAA' | 'PCI-DSS' | 'SOC2' | 'General';
@@ -75,6 +77,60 @@ export function hasEmailAssignment(line: string): boolean {
   return false;
 }
 
+// Machine-written dependency metadata: integrity hashes and package names, never application data.
+const LOCKFILE_NAMES = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml']);
+const WORD = /[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g;
+
+/**
+ * Identifier words of `text`, lowercased and space-joined, so keywords match whole words across camelCase and
+ * snake_case: `cardCvv` and `card_cvv` give "card cvv", `patientId` gives "patient id", and `checkHealthcheck`
+ * gives "check healthcheck" (no "health").
+ */
+export function wordLine(text: string): string {
+  return (text.match(WORD) ?? []).join(' ').toLowerCase();
+}
+
+const CARD_DIGITS = /\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g;
+
+/** A 16-digit group that passes the Luhn checksum every card number carries (random numbers fail 9 times in 10). */
+export function hasCardDigits(line: string): boolean {
+  for (const match of line.matchAll(CARD_DIGITS)) {
+    const digits = match[0].replace(/\D/g, '');
+    let sum = 0;
+    for (let i = 0; i < digits.length; i++) {
+      let digit = Number(digits[digits.length - 1 - i]);
+      if (i % 2 === 1) {digit = digit * 2 > 9 ? digit * 2 - 9 : digit * 2;}
+      sum += digit;
+    }
+    if (sum % 10 === 0) {return true;}
+  }
+  return false;
+}
+
+// A credential-named identifier assigned a non-empty string literal: `dbPassword = "…"`, `apiKey: string = '…'`.
+// Comparisons (`key === 'PATH'`, `typeKeyword !== 'struct'`) and longer names (`keys`, `keyword`) do not count.
+const CREDENTIAL_ASSIGNMENT = /(?:password|secret|key)\s*(?::\s*[\w.<>[\]|]+\s*)?(?<![!=<>])=(?!=)\s*(['"])(?!\1)/i;
+
+// Word-line patterns (see wordLine). Two-piece ones use chain() so they stay linear on long lines.
+const PCI_CARD_NUMBER = chain([/\b(?:card|credit|debit)\b/, /\bnumbers?\b/]);
+const PCI_CVV = /\b(?:cvv|cvc|security code)\b/;
+const PCI_EXPIRY = /\b(?:exp|expiry|expiration) date\b/;
+const PCI_CARD_IN_LOG = chain([/\b(?:log|logger|logging|console|print|println|printf)\b/, /\b(?:card|credit)\b/]);
+const PCI_PAYMENT_DATA = /\b(?:payments?|cards?|transactions?)\b/;
+const PHI_HEALTH = /\b(?:medical|health|healthcare|diagnosis|diagnoses|treatments?|prescriptions?|patients?)\b/;
+const PHI_RECORD = /\b(?:mrn|medical record|patient id)\b/;
+const PHI_INSURANCE = chain([/\b(?:insurance|policy|claim)\b/, /\bnumbers?\b/]);
+const PHI_DATA = chain([/\b(?:patients?|medical|health)\b/, /\bdata\b/]);
+const GDPR_ADDRESS = /\b(?:address|addresses|street|zip code|zipcode|postal|postcode)\b/;
+const GDPR_BIRTH_DATE = /\b(?:dob|birthday|birthdate|birth date|date of birth)\b/;
+const SOC2_DATA_STORE = /\b(?:database|databases|db|datastore|storage)\b/;
+
+/** Emits each file-level rule (one decided by what the whole file lacks) at most once per file, at its first line. */
+function oncePerFile(): (key: string) => boolean {
+  const seen = new Set<string>();
+  return key => !seen.has(key) && !!seen.add(key);
+}
+
 export class ComplianceChecker {
   /**
    * Run compliance checks
@@ -93,11 +149,13 @@ export class ComplianceChecker {
       try {
         const content = fs.readFileSync(file, 'utf-8');
         const language = this.detectLanguage(file);
+        // Keyword rules read code (comments, strings and regex bodies blanked); JSON, YAML and SQL stay as written.
+        const code = codeView(content, file);
 
-        violations.push(...this.checkGDPR(file, content, language));
-        violations.push(...this.checkHIPAA(file, content, language));
-        violations.push(...this.checkPCIDSS(file, content, language));
-        violations.push(...this.checkSOC2(file, content, language));
+        violations.push(...this.checkGDPR(file, content, code, language));
+        violations.push(...this.checkHIPAA(file, content, code, language));
+        violations.push(...this.checkPCIDSS(file, content, code, language));
+        violations.push(...this.checkSOC2(file, content, code, language));
       } catch {
         onSkippedInput();
       }
@@ -152,7 +210,7 @@ export class ComplianceChecker {
           if (stat.isDirectory()) {
             if (isPythonVirtualEnvironment(fullPath)) {continue;}
             search(fullPath, depth + 1);
-          } else if (this.isCodeFile(item) && !isGuardScanReport(fullPath, reportOutputPath)) {
+          } else if (this.isCodeFile(item) && !LOCKFILE_NAMES.has(item) && !isGuardScanReport(fullPath, reportOutputPath)) {
             files.push(fullPath);
           }
         }
@@ -197,28 +255,40 @@ export class ComplianceChecker {
    * Check GDPR compliance
    * General Data Protection Regulation (EU)
    */
-  private checkGDPR(file: string, content: string, language: string): ComplianceViolation[] {
+  private checkGDPR(file: string, content: string, codeContent: string, language: string): ComplianceViolation[] {
     const violations: ComplianceViolation[] = [];
     const lines = content.split('\n');
+    const codeLines = codeContent.split('\n');
+    const once = oncePerFile();
+    const structured = language === 'json' || language === 'yaml';
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (line.length > MAX_CHECKED_LINE_LENGTH) {continue;}
+      const code = codeLines[i] ?? line;
       const lineNum = i + 1;
+      // Field-name rules read the name being assigned: code before the last `:`/`=`, or in JSON/YAML the key, and only
+      // when it holds a scalar (`"addresses": {` is a schema node, and prose in a "description" value is not a field).
+      const colon = line.indexOf(':');
+      const fieldName = structured
+        ? (colon >= 0 && /^\s*[^\s{[]/.test(line.slice(colon + 1)) ? wordLine(line.slice(0, colon)) : '')
+        : wordLine(code.slice(0, Math.max(code.lastIndexOf(':'), code.lastIndexOf('='), 0)));
 
-      // PII detection (Personal Identifiable Information)
+      // PII detection (Personal Identifiable Information). Values live in strings, so value rules read the raw
+      // line, but their field name must be code: a comment or regex that describes an email field is not one.
       const piiPatterns = [
-        { pattern: {test: hasEmailAssignment}, type: 'Email Address' },
-        { pattern: /(ssn|social.?security).*[:=]\s*\d{3}-\d{2}-\d{4}/i, type: 'Social Security Number' },
-        { pattern: /(phone|tel|mobile).*[:=]\s*\d{10,}/i, type: 'Phone Number' },
-        { pattern: /(address|street|zip|postal).*[:=]/i, type: 'Physical Address' },
-        { pattern: /(dob|birth.?date|birthday).*[:=]/i, type: 'Date of Birth' },
+        { matched: hasEmailAssignment(line) && /e-?mail/i.test(code), type: 'Email Address' },
+        { matched: /(ssn|social.?security).*[:=]\s*\d{3}-\d{2}-\d{4}/i.test(line) && /ssn|social.?security/i.test(code), type: 'Social Security Number' },
+        { matched: /(phone|tel|mobile).*[:=]\s*\d{10,}/i.test(line) && /phone|tel|mobile/i.test(code), type: 'Phone Number' },
+        // Whole words: `zip` alone is an archive (`buildZip`), `zip code` and `street` are addresses.
+        { matched: GDPR_ADDRESS.test(fieldName), type: 'Physical Address' },
+        { matched: GDPR_BIRTH_DATE.test(fieldName), type: 'Date of Birth' },
         // A bare "license" key is software licensing (SPDX) in every package manifest, not personal data.
-        { pattern: /(passport|driv(?:er|ing)'?s?[\s_.-]*licen[cs]e|licen[cs]e[\s_.-]*(?:no|num(?:ber)?)\b|id.?number).*[:=]/i, type: 'Identification Number' },
+        { matched: /(passport|driv(?:er|ing)'?s?[\s_.-]*licen[cs]e|licen[cs]e[\s_.-]*(?:no|num(?:ber)?)\b|id.?number).*[:=]/i.test(code), type: 'Identification Number' },
       ];
 
-      for (const { pattern, type } of piiPatterns) {
-        if (pattern.test(line)) {
+      for (const { matched, type } of piiPatterns) {
+        if (matched) {
           violations.push({
             standard: 'GDPR',
             type: 'Unprotected PII',
@@ -233,7 +303,7 @@ export class ComplianceChecker {
       }
 
       // Missing consent mechanism
-      if (/(collect|store|process).*user.*data/i.test(line) && !/consent/i.test(content)) {
+      if (/(collect|store|process).*user.*data/i.test(code) && !/consent/i.test(content) && once('consent')) {
         violations.push({
           standard: 'GDPR',
           type: 'Missing Consent Mechanism',
@@ -247,7 +317,7 @@ export class ComplianceChecker {
       }
 
       // Data retention without expiry
-      if (/(create|insert|save).*user/i.test(line) && !/retention|expire|delete|ttl/i.test(content)) {
+      if (/(create|insert|save).*user/i.test(code) && !/retention|expire|delete|ttl/i.test(content) && once('retention')) {
         violations.push({
           standard: 'GDPR',
           type: 'Missing Data Retention Policy',
@@ -261,7 +331,7 @@ export class ComplianceChecker {
       }
 
       // Missing right to erasure (right to be forgotten)
-      if (/(user|profile|account).*delete/i.test(line) && !/cascade|purge|permanent/i.test(content)) {
+      if (/(user|profile|account).*delete/i.test(code) && !/cascade|purge|permanent/i.test(content) && once('erasure')) {
         violations.push({
           standard: 'GDPR',
           type: 'Incomplete Data Deletion',
@@ -275,7 +345,7 @@ export class ComplianceChecker {
       }
 
       // Missing data portability
-      if (/(export|download).*user.*data/i.test(line) && !/structured|json|csv|xml/i.test(content)) {
+      if (/(export|download).*user.*data/i.test(code) && !/structured|json|csv|xml/i.test(content) && once('portability')) {
         violations.push({
           standard: 'GDPR',
           type: 'Missing Data Portability',
@@ -289,7 +359,7 @@ export class ComplianceChecker {
       }
 
       // Cross-border data transfer
-      if (/(transfer|send|export).*data.*to/i.test(line) && /(country|region|international)/i.test(line)) {
+      if (/(transfer|send|export).*data.*to/i.test(code) && /(country|region|international)/i.test(code)) {
         violations.push({
           standard: 'GDPR',
           type: 'Unverified Cross-Border Transfer',
@@ -303,7 +373,7 @@ export class ComplianceChecker {
       }
 
       // Missing audit logging
-      if (/(update|modify|delete|access).*user/i.test(line) && !/log|audit|track/i.test(content)) {
+      if (/(update|modify|delete|access).*user/i.test(code) && !/log|audit|track/i.test(content) && once('audit')) {
         violations.push({
           standard: 'GDPR',
           type: 'Missing Audit Trail',
@@ -324,26 +394,30 @@ export class ComplianceChecker {
    * Check HIPAA compliance
    * Health Insurance Portability and Accountability Act (US Healthcare)
    */
-  private checkHIPAA(file: string, content: string, language: string): ComplianceViolation[] {
+  private checkHIPAA(file: string, content: string, codeContent: string, language: string): ComplianceViolation[] {
     const violations: ComplianceViolation[] = [];
     const lines = content.split('\n');
+    const codeLines = codeContent.split('\n');
+    const once = oncePerFile();
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (line.length > MAX_CHECKED_LINE_LENGTH) {continue;}
+      const code = codeLines[i] ?? line;
+      const words = wordLine(code);
       const lineNum = i + 1;
 
-      // PHI (Protected Health Information) detection
+      // PHI (Protected Health Information) detection, on whole code words: `HEALTHCHECK` and `unhealthy` are not PHI.
       const phiPatterns = [
-        { pattern: /(medical|health|diagnosis|treatment|prescription|patient)/i, type: 'Health Information' },
-        { pattern: /(mrn|medical.?record|patient.?id)/i, type: 'Medical Record Number' },
-        { pattern: /(insurance|policy|claim).*number/i, type: 'Insurance Information' },
+        { pattern: PHI_HEALTH, type: 'Health Information' },
+        { pattern: PHI_RECORD, type: 'Medical Record Number' },
+        { pattern: PHI_INSURANCE, type: 'Insurance Information' },
       ];
 
       for (const { pattern, type } of phiPatterns) {
-        if (pattern.test(line)) {
+        if (pattern.test(words)) {
           // Check for encryption
-          if (!/encrypt|aes|rsa|cipher/i.test(content)) {
+          if (!/encrypt|aes|rsa|cipher/i.test(content) && once('phi')) {
             violations.push({
               standard: 'HIPAA',
               type: 'Unencrypted PHI',
@@ -359,7 +433,7 @@ export class ComplianceChecker {
       }
 
       // Missing access controls
-      if (/(patient|medical|health).*data/i.test(line) && !/authenticate|authorize|rbac|acl/i.test(content)) {
+      if (PHI_DATA.test(words) && !/authenticate|authorize|rbac|acl/i.test(content) && once('access')) {
         violations.push({
           standard: 'HIPAA',
           type: 'Missing Access Controls',
@@ -373,7 +447,7 @@ export class ComplianceChecker {
       }
 
       // Missing audit controls
-      if (/(access|view|update|delete).*patient/i.test(line) && !/audit|log/i.test(content)) {
+      if (/(access|view|update|delete).*patient/i.test(code) && !/audit|log/i.test(content) && once('audit')) {
         violations.push({
           standard: 'HIPAA',
           type: 'Missing Audit Controls',
@@ -387,7 +461,7 @@ export class ComplianceChecker {
       }
 
       // Transmission security
-      if (/(send|transmit|transfer).*patient/i.test(line) && !/https|tls|ssl|encrypt/i.test(line)) {
+      if (/(send|transmit|transfer).*patient/i.test(code) && !/https|tls|ssl|encrypt/i.test(line)) {
         violations.push({
           standard: 'HIPAA',
           type: 'Insecure PHI Transmission',
@@ -415,7 +489,7 @@ export class ComplianceChecker {
       }
 
       // Missing integrity controls
-      if (/(update|modify).*patient/i.test(line) && !/hash|checksum|verify/i.test(content)) {
+      if (/(update|modify).*patient/i.test(code) && !/hash|checksum|verify/i.test(content) && once('integrity')) {
         violations.push({
           standard: 'HIPAA',
           type: 'Missing Integrity Controls',
@@ -429,7 +503,7 @@ export class ComplianceChecker {
       }
 
       // Breach notification missing
-      if (/(leak|breach|unauthorized|exposed).*patient/i.test(line) && !/notify|alert|incident/i.test(content)) {
+      if (/(leak|breach|unauthorized|exposed).*patient/i.test(code) && !/notify|alert|incident/i.test(content) && once('breach')) {
         violations.push({
           standard: 'HIPAA',
           type: 'Missing Breach Notification',
@@ -450,57 +524,59 @@ export class ComplianceChecker {
    * Check PCI-DSS compliance
    * Payment Card Industry Data Security Standard
    */
-  private checkPCIDSS(file: string, content: string, language: string): ComplianceViolation[] {
+  private checkPCIDSS(file: string, content: string, codeContent: string, language: string): ComplianceViolation[] {
     const violations: ComplianceViolation[] = [];
     const lines = content.split('\n');
+    const codeLines = codeContent.split('\n');
+    const once = oncePerFile();
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (line.length > MAX_CHECKED_LINE_LENGTH) {continue;}
+      const code = codeLines[i] ?? line;
+      const words = wordLine(code);
       const lineNum = i + 1;
 
-      // Credit card data patterns
+      // Credit card data: field names on whole code words (`update` holds no "date", `wildcard` no "card"),
+      // card numbers as written and Luhn-valid.
+      const cvv = PCI_CVV.test(words);
       const cardPatterns = [
-        { pattern: /(card|credit|debit).*number/i, type: 'Card Number' },
-        { pattern: /cvv|cvc|security.?code/i, type: 'CVV/CVC' },
-        { pattern: /(expir|exp).*date|expiry/i, type: 'Expiration Date' },
-        { pattern: /\b\d{4}[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/, type: 'Card Number Pattern' },
-      ];
+        { matched: PCI_CARD_NUMBER.test(words), type: 'Card Number' },
+        { matched: cvv, type: 'CVV/CVC' },
+        { matched: PCI_EXPIRY.test(words), type: 'Expiration Date' },
+        { matched: hasCardDigits(line), type: 'Card Number Pattern' },
+      ].filter(({ matched }) => matched);
 
-      for (const { pattern, type } of cardPatterns) {
-        if (pattern.test(line)) {
-          // CVV/CVC storage is NEVER allowed
-          if (/cvv|cvc|security.?code/i.test(line) && /(store|save|persist|database)/i.test(line)) {
-            violations.push({
-              standard: 'PCI-DSS',
-              type: 'CVV/CVC Storage',
-              file,
-              line: lineNum,
-              severity: 'critical',
-              description: 'CVV/CVC storage is prohibited under PCI-DSS',
-              recommendation: 'NEVER store CVV/CVC codes - this is a critical PCI-DSS violation',
-              regulation: 'PCI-DSS Requirement 3.2',
-            });
-          }
+      // CVV/CVC storage is NEVER allowed
+      if (cvv && /(store|save|persist|database)/i.test(code)) {
+        violations.push({
+          standard: 'PCI-DSS',
+          type: 'CVV/CVC Storage',
+          file,
+          line: lineNum,
+          severity: 'critical',
+          description: 'CVV/CVC storage is prohibited under PCI-DSS',
+          recommendation: 'NEVER store CVV/CVC codes - this is a critical PCI-DSS violation',
+          regulation: 'PCI-DSS Requirement 3.2',
+        });
+      }
 
-          // Card data must be encrypted
-          if (!/encrypt|tokenize|vault/i.test(content)) {
-            violations.push({
-              standard: 'PCI-DSS',
-              type: 'Unencrypted Cardholder Data',
-              file,
-              line: lineNum,
-              severity: 'critical',
-              description: `${type} without encryption or tokenization`,
-              recommendation: 'Use encryption or tokenization for all cardholder data',
-              regulation: 'PCI-DSS Requirement 3.4',
-            });
-          }
-        }
+      // Card data must be encrypted
+      if (cardPatterns.length > 0 && !/encrypt|tokenize|vault/i.test(content) && once('unencrypted')) {
+        violations.push({
+          standard: 'PCI-DSS',
+          type: 'Unencrypted Cardholder Data',
+          file,
+          line: lineNum,
+          severity: 'critical',
+          description: `${cardPatterns[0].type} without encryption or tokenization`,
+          recommendation: 'Use encryption or tokenization for all cardholder data',
+          regulation: 'PCI-DSS Requirement 3.4',
+        });
       }
 
       // Logging card data
-      if (/(log|console|print).*card|credit.*number/i.test(line)) {
+      if (PCI_CARD_IN_LOG.test(words)) {
         violations.push({
           standard: 'PCI-DSS',
           type: 'Card Data in Logs',
@@ -514,7 +590,7 @@ export class ComplianceChecker {
       }
 
       // Weak encryption
-      if (/(card|payment).*encrypt/i.test(line) && /(md5|sha1|des)\b/i.test(line)) {
+      if (/(card|payment).*encrypt/i.test(code) && /(md5|sha1|des)\b/i.test(code)) {
         violations.push({
           standard: 'PCI-DSS',
           type: 'Weak Encryption Algorithm',
@@ -528,7 +604,7 @@ export class ComplianceChecker {
       }
 
       // Transmission security
-      if (/(send|transmit|transfer).*card/i.test(line) && !/(https|tls|ssl)/i.test(line)) {
+      if (/(send|transmit|transfer).*card/i.test(code) && !/(https|tls|ssl)/i.test(line)) {
         violations.push({
           standard: 'PCI-DSS',
           type: 'Insecure Card Data Transmission',
@@ -542,7 +618,7 @@ export class ComplianceChecker {
       }
 
       // Access controls
-      if (/(payment|card|transaction)/i.test(line) && !/authenticate|authorize/i.test(content)) {
+      if (PCI_PAYMENT_DATA.test(words) && !/authenticate|authorize/i.test(content) && once('access')) {
         violations.push({
           standard: 'PCI-DSS',
           type: 'Missing Access Controls',
@@ -556,7 +632,7 @@ export class ComplianceChecker {
       }
 
       // File integrity monitoring
-      if (/(payment|card).*config/i.test(line) && !/integrity|hash|verify/i.test(content)) {
+      if (/(payment|card).*config/i.test(code) && !/integrity|hash|verify/i.test(content) && once('file-integrity')) {
         violations.push({
           standard: 'PCI-DSS',
           type: 'Missing File Integrity Monitoring',
@@ -577,17 +653,20 @@ export class ComplianceChecker {
    * Check SOC 2 compliance
    * Service Organization Control 2
    */
-  private checkSOC2(file: string, content: string, language: string): ComplianceViolation[] {
+  private checkSOC2(file: string, content: string, codeContent: string, language: string): ComplianceViolation[] {
     const violations: ComplianceViolation[] = [];
     const lines = content.split('\n');
+    const codeLines = codeContent.split('\n');
+    const once = oncePerFile();
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       if (line.length > MAX_CHECKED_LINE_LENGTH) {continue;}
+      const code = codeLines[i] ?? line;
       const lineNum = i + 1;
 
-      // Security controls
-      if (/(password|secret|key).*=\s*['"]/i.test(line)) {
+      // Security controls: raw text, since a credential in a comment is still leaked.
+      if (CREDENTIAL_ASSIGNMENT.test(line)) {
         violations.push({
           standard: 'SOC2',
           type: 'Hardcoded Credentials',
@@ -601,7 +680,7 @@ export class ComplianceChecker {
       }
 
       // Change management
-      if (!content.includes('version') && !content.includes('changelog') && /(deploy|release)/i.test(line)) {
+      if (!content.includes('version') && !content.includes('changelog') && /(deploy|release)/i.test(code) && once('change')) {
         violations.push({
           standard: 'SOC2',
           type: 'Missing Change Documentation',
@@ -615,7 +694,7 @@ export class ComplianceChecker {
       }
 
       // Monitoring and logging
-      if (/(error|exception|failure)/i.test(line) && !/(log|monitor|alert)/i.test(content)) {
+      if (/(error|exception|failure)/i.test(code) && !/(log|monitor|alert)/i.test(content) && once('monitoring')) {
         violations.push({
           standard: 'SOC2',
           type: 'Missing Error Monitoring',
@@ -628,8 +707,8 @@ export class ComplianceChecker {
         });
       }
 
-      // Data backup
-      if (/(database|data|storage)/i.test(line) && !/(backup|snapshot|replication)/i.test(content)) {
+      // Data backup: a data store (database, db, storage) named in code, not any use of the word "data".
+      if (SOC2_DATA_STORE.test(wordLine(code)) && !/(backup|snapshot|replication)/i.test(content) && once('backup')) {
         violations.push({
           standard: 'SOC2',
           type: 'Missing Backup Strategy',
