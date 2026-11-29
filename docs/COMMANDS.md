@@ -243,6 +243,8 @@ Options:
 - An index with unmerged paths, a directory outside a Git work tree, or a Git failure exits `2`.
 - `--staged` cannot be combined with `--files`, `--licenses`, `--cve`, `--ai-fix`, or `--interactive`.
 
+License checks (`--licenses`, `scan`, `sbom`) judge dependencies against the project's own license: the `projectLicense` setting in the configuration file if set, else the license declared in `package.json`, `pyproject.toml`, `Cargo.toml`, or `composer.json`. With none declared, GuardScan warns and assumes `proprietary`; the license it used is recorded in the `licenses` scanner metadata.
+
 Line checks run in the same `secrets` scanner task and are told apart by rule ID. Rules are chosen by file extension: JS/TS (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`), Python (`.py`), Ruby (`.rb`), PHP (`.php`), Go (`.go`), and Java (`.java`). The first two rules apply to every text file.
 
 | Rule ID | Severity | Files | Flags an added line with |

@@ -1,4 +1,5 @@
 import chalk from 'chalk';
+import { projectLicenseNotice, resolveProjectLicense } from '../core/project-license';
 import { licenseScanner } from '../core/license-scanner';
 import type { CycloneDx17Document, Spdx23Document } from '../core/license-scanner';
 import { configManager } from '../core/config';
@@ -80,7 +81,10 @@ export async function sbomCommand(options: SBOMOptions): Promise<void> {
     // Step 1: Scan licenses/dependencies
     progressBar.update(0, { status: 'Scanning dependencies...' });
 
-    const licenseReport = await licenseScanner.scan(repoPath, 'proprietary', { offline: executionPolicy.offline });
+    const projectLicense = resolveProjectLicense(repoPath, config.projectLicense);
+    const licenseNotice = projectLicenseNotice(projectLicense);
+    if (licenseNotice) {console.warn(chalk.yellow(licenseNotice));}
+    const licenseReport = await licenseScanner.scan(repoPath, projectLicense.projectType, { offline: executionPolicy.offline });
 
     const inventoryErrors = classifySbomInventoryErrors(licenseReport.inventoryErrors);
     if (inventoryErrors.fatal.length > 0) {
