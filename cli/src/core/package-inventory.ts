@@ -631,7 +631,7 @@ function parseNpmLock(
           errors.push({
             file: rel,
             code: 'UNSUPPORTED_FORMAT',
-            message: `npm package ${packagePath} uses unsupported source: ${unsupportedSource.slice(0, 120)}`,
+            message: `npm package ${packagePath} uses unsupported source: ${excerpt(unsupportedSource)}`,
           });
           continue;
         }
@@ -651,7 +651,7 @@ function parseNpmLock(
           errors.push({
             file: rel,
             code: 'UNRESOLVED_VERSION',
-            message: `npm package ${packagePath} has no valid exact version${version ? `: ${version.slice(0, 120)}` : ''}`,
+            message: `npm package ${packagePath} has no valid exact version${version ? `: ${excerpt(version)}` : ''}`,
           });
           continue;
         }
@@ -795,7 +795,7 @@ function parseNpmLock(
           errors.push({
             file: rel,
             code: 'UNSUPPORTED_FORMAT',
-            message: `npm package ${displayPath.join(' > ')} uses unsupported source: ${unsupportedSource.slice(0, 120)}`,
+            message: `npm package ${displayPath.join(' > ')} uses unsupported source: ${excerpt(unsupportedSource)}`,
           });
         }
         const version = typeof value.version === 'string' ? value.version : '';
@@ -807,7 +807,7 @@ function parseNpmLock(
           errors.push({
             file: rel,
             code: 'UNRESOLVED_VERSION',
-            message: `npm package ${displayPath.join(' > ')} has no valid exact version${version ? `: ${version.slice(0, 120)}` : ''}`,
+            message: `npm package ${displayPath.join(' > ')} has no valid exact version${version ? `: ${excerpt(version)}` : ''}`,
           });
         }
         if (!unsupportedSource && semver.valid(version, {loose: true})) {
@@ -1225,7 +1225,7 @@ function parsePnpmLock(
               errors.push({
                 file: rel,
                 code: 'UNSUPPORTED_FORMAT',
-                message: `pnpm direct dependency ${name} uses unsupported resolution: ${rawVersion.slice(0, 120)}`,
+                message: `pnpm direct dependency ${name} uses unsupported resolution: ${excerpt(rawVersion)}`,
                 scope,
               });
             }
@@ -1341,7 +1341,7 @@ function parsePnpmLock(
         errors.push({
           file: rel,
           code: 'INVALID_MANIFEST',
-          message: `pnpm dependency ${dependency.name} has an unresolved reachable resolution: ${dependency.resolution.slice(0, 120)}`,
+          message: `pnpm dependency ${dependency.name} has an unresolved reachable resolution: ${excerpt(dependency.resolution)}`,
           scope: unresolvedScope,
         });
       }
@@ -1426,7 +1426,7 @@ function parseYarnLock(
         // Workspace packages are first-party project code, not registry dependencies.
       } else if (descriptor && descriptor !== '__metadata' && exactVersion && packageName) {
         if (unsupportedSource) {
-          errors.push({file: rel, code: 'UNSUPPORTED_FORMAT', message: `Yarn package ${packageName} uses unsupported source: ${unsupportedSource.slice(0, 120)}`});
+          errors.push({file: rel, code: 'UNSUPPORTED_FORMAT', message: `Yarn package ${packageName} uses unsupported source: ${excerpt(unsupportedSource)}`});
         } else {
           const descriptorPackageName = packageName;
           const registryName = descriptors
@@ -1451,7 +1451,7 @@ function parseYarnLock(
         errors.push({
           file: rel,
           code: 'UNSUPPORTED_FORMAT',
-          message: `Yarn record is missing a supported exact version: ${descriptor.slice(0, 120)}`,
+          message: `Yarn record is missing a supported exact version: ${excerpt(descriptor)}`,
         });
       }
       descriptor = undefined;
@@ -1685,7 +1685,7 @@ function parseRequirements(
         errors.push({
           file: rel,
           code: 'UNSUPPORTED_FORMAT',
-          message: `Python requirement directive is not followed automatically: ${line.slice(0, 120)}`,
+          message: `Python requirement directive is not followed automatically: ${excerpt(line)}`,
           ecosystem: 'pip',
         });
         continue;
@@ -1698,7 +1698,7 @@ function parseRequirements(
         errors.push({
           file: rel,
           code: 'UNRESOLVED_VERSION',
-          message: `Python requirement is not pinned: ${line.slice(0, 120)}`,
+          message: `Python requirement is not pinned: ${excerpt(line)}`,
           ecosystem: 'pip',
         });
         continue;
@@ -1777,7 +1777,7 @@ function parseGoMod(
           errors.push({
             file: rel,
             code: 'UNSUPPORTED_FORMAT',
-            message: `Go exclusion is not supported: ${line.slice(0, 120)}`,
+            message: `Go exclusion is not supported: ${excerpt(line)}`,
           });
         } else {
           exclusions.push({name: parts[0], version: parts[1]});
@@ -1798,7 +1798,7 @@ function parseGoMod(
           errors.push({
             file: rel,
             code: 'UNSUPPORTED_FORMAT',
-            message: `Go replacement is not supported: ${line.slice(0, 120)}`,
+            message: `Go replacement is not supported: ${excerpt(line)}`,
           });
           continue;
         }
@@ -1822,7 +1822,7 @@ function parseGoMod(
         errors.push({
           file: rel,
           code: 'UNRESOLVED_VERSION',
-          message: `Go requirement is not pinned to an exact version: ${line.slice(0, 120)}`,
+          message: `Go requirement is not pinned to an exact version: ${excerpt(line)}`,
         });
         continue;
       }
@@ -2106,7 +2106,7 @@ function parseCargoLock(
         errors.push({
           file: rel,
           code: 'UNSUPPORTED_FORMAT',
-          message: `Cargo package ${node.name} uses a non-crates.io source: ${node.source.slice(0, 120)}`,
+          message: `Cargo package ${node.name} uses a non-crates.io source: ${excerpt(node.source)}`,
         });
         continue;
       }
@@ -2920,6 +2920,12 @@ export function filterPackageInventory(inventory: PackageInventory, filter: Pack
     return ecosystem === undefined || filter.ecosystems.includes(ecosystem);
   });
   return { ...inventory, coordinates, errors, digest: inventoryDigest(coordinates) };
+}
+
+// Requirement and source text can carry URL credentials; drop the userinfo before cutting it short,
+// so a cut cannot hide the '@' that marks it.
+function excerpt(text: string): string {
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1').slice(0, 120);
 }
 
 export function collectPackageInventory(repoPath: string = process.cwd()): PackageInventory {

@@ -652,7 +652,7 @@ export class ScanEngine {
               findings: licenseFindings,
               error: {
                 code: 'LICENSE_INVENTORY_PARTIAL',
-                message: `License dependency inventory is incomplete (${report.inventoryErrors.length} error(s)); first: ${first.code} in ${first.file}`,
+                message: `License dependency inventory is incomplete (${report.inventoryErrors.length} error(s)); first: ${sanitizeErrorMessage(first.message, repoPath)} (${first.code} in ${first.file})`,
                 retryable: true,
               },
             };
@@ -1447,7 +1447,7 @@ function sanitizeErrorMessage(message: string, repoRoot: string): string {
   return message
     .replace(new RegExp(escapedRoot, 'g'), '<repo>')
     .replace(new RegExp(escapedHome, 'g'), '~')
-    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+:[^\s/@]+@/gi, '$1')
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1')
     .replace(/\b(api[_-]?key|token|password|secret)\s*[=:]\s*[^\s,;]+/gi, '$1=<redacted>')
     .replace(AWS_ACCESS_KEY_PATTERN, '<redacted>')
     .replace(/[\u0000-\u001f\u007f]/g, ' ')

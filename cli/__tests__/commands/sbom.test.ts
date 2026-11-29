@@ -112,3 +112,22 @@ describe('SBOM output safety', () => {
     }
   });
 });
+
+describe('SBOM format validation', () => {
+  afterEach(() => {
+    process.exitCode = undefined;
+    jest.restoreAllMocks();
+  });
+
+  it('rejects an unknown --format up front with exit code 2 and no crash', async () => {
+    const error = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const scan = jest.spyOn(licenseScanner, 'scan');
+
+    await sbomCommand({format: 'bogus' as never, output: 'x'});
+
+    expect(process.exitCode).toBe(2);
+    expect(scan).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0][0])).toContain('Use spdx or cyclonedx');
+  });
+});

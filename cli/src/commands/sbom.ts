@@ -14,6 +14,8 @@ import {collectPackageInventory} from '../core/package-inventory';
 import type {PackageInventoryError} from '../core/package-inventory';
 import {detectServices, ServiceDetection} from '../core/service-catalog';
 
+const SBOM_FORMATS = ['spdx', 'cyclonedx'];
+
 const logger = createDebugLogger('sbom');
 const perfTracker = createPerformanceTracker('guardscan sbom');
 
@@ -27,6 +29,12 @@ interface SBOMOptions {
 
 export async function sbomCommand(options: SBOMOptions): Promise<void> {
   logger.debug('SBOM command started', { options });
+  if (options.format !== undefined && !SBOM_FORMATS.includes(options.format)) {
+    // Same exit code as other invalid option values (security --fail-on, scan --scope).
+    console.error(chalk.red(`Invalid --format value "${printable(String(options.format))}". Use ${SBOM_FORMATS.join(' or ')}.`));
+    process.exitCode = 2;
+    return;
+  }
   perfTracker.start('sbom-total');
   
   console.log(chalk.cyan.bold('\n📋 SBOM Generation\n'));

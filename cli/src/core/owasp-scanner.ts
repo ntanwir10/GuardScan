@@ -3,6 +3,75 @@ import * as path from 'path';
 import { Finding } from '../utils/reporter';
 import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
 
+const LINE_BREAK = /[\r\n\u2028\u2029]/;
+
+/**
+ * Linear-time equivalent of the regex `p1.*p2.*...pn`: the pieces must occur in order and each gap
+ * must hold no `stop` character (default: the line terminators `.` does not cross, so a gap of
+ * `[^)]*` is `stop = /\)/`). Pieces must have a fixed shape (no `.*`/nested quantifiers) so the
+ * earliest match of each is the best one. Nested backtracking made the plain regexes quadratic or
+ * worse on long single-line (minified) files.
+ */
+export function chain(pieces: RegExp[], stop: RegExp = LINE_BREAK): { test(line: string): boolean } {
+  const globals = [...pieces, stop].map((p) => new RegExp(p.source, p.flags.replace(/[gy]/g, '') + 'g'));
+  const stopIndex = pieces.length;
+  return {
+    test(line: string): boolean {
+      // The leftmost match from `from` is also the leftmost match from any later point up to its start.
+      const memo: Array<{ from: number; m: RegExpExecArray | null } | undefined> = [];
+      const find = (k: number, from: number): RegExpExecArray | null => {
+        const hit = memo[k];
+        if (hit && hit.from <= from && (!hit.m || from <= hit.m.index)) {return hit.m;}
+        globals[k].lastIndex = from;
+        const m = globals[k].exec(line);
+        memo[k] = { from, m };
+        return m;
+      };
+      const rest = (k: number, from: number): boolean => {
+        if (k === pieces.length) {return true;}
+        const end = find(stopIndex, from);
+        const m = find(k, from);
+        return !!m && m.index <= (end ? end.index : line.length) && rest(k + 1, m.index + m[0].length);
+      };
+      for (let from = 0; ; ) {
+        const first = find(0, from);
+        if (!first) {return false;}
+        if (rest(1, first.index + first[0].length)) {return true;}
+        from = first.index + 1;
+      }
+    },
+  };
+}
+
+export const SQL_CONCAT = chain([/SELECT|INSERT|UPDATE|DELETE|DROP|CREATE/, /\+/]);
+export const SQL_TEMPLATE = chain([/\$\{/, /\}/, /FROM/]);
+export const NOSQL_OPERATOR = chain([/(find|findOne|update|remove)\s*\(/, /\$/]);
+export const COMMAND_CONCAT = chain([/(exec|spawn|system|popen)\s*\(/, /\+/]);
+export const COMMAND_TEMPLATE = chain([/`/, /\$\{/]);
+export const ARRAY_WITH_IDENTIFIER = chain([/\[/, /[a-zA-Z_$]/, /\]/]);
+export const LDAP_FILTER_CONCAT = chain([/ldap/, /filter/, /\+/]);
+const FILE_OP = /(readFile|writeFile|readFileSync|writeFileSync|open|createReadStream|createWriteStream)\s*\(/;
+export const FILE_OP_CONCAT = chain([FILE_OP, /\+/], /\)/);
+export const FILE_OP_FILENAME = chain([new RegExp(FILE_OP.source, 'i'), /filename|path/i], /\)/);
+export const WEAK_KEY_LITERAL = chain([/encrypt|cipher|aes/i, /key/i, /=/, /['"][^'"]{16,}['"]/]);
+export const SHORT_PASSWORD_LENGTH = chain([/password/i, /length/i, /</, /6/]);
+export const SHORT_PASSWORD_QUANTIFIER = chain([/password/i, /\{1,5\}/]);
+export const CORS_HEADER_WILDCARD = chain([/Access-Control-Allow-Origin/, /\*/]);
+export const CORS_ORIGIN_WILDCARD = chain([/origin/, /['"]\*['"]/]);
+export const CORS_CALL_WILDCARD = chain([/cors\(/, /origin/, /\*/]);
+export const INSECURE_COOKIE = chain([/session/i, /cookie/i, /secure/i, /false/i]);
+export const HTTPONLY_FALSE = chain([/httpOnly/i, /false/i]);
+export const WEAK_SESSION_ID = chain([/sessionId/, /=/, /Math\.random/]);
+export const WEAK_TOKEN = chain([/token/, /=/, /Date\.now/]);
+export const JSON_DECODE_ASSOC = chain([/json_decode/i, /assoc/i]);
+export const JSON_PARSE_USER_INPUT = chain([/JSON\.parse\s*\(/, /req\.|input|params/]);
+export const EXTERNAL_SCRIPT = chain([/<script/, /src=["']https?:\/\//]);
+export const CREDIT_CARD = chain([/credit/i, /card/i]);
+export const SSRF_FETCH = chain([/(fetch|axios|request|http\.get)\s*\(/i, /req\./i]);
+export const SSRF_GET_PARAMS = chain([/\.get\(/i, /params\./i]);
+export const SSRF_NEW_URL = chain([/new URL\(/i, /req\./i]);
+export const SSRF_URL_PARSE = chain([/URL\.parse\(/i, /params/i]);
+
 /**
  * OWASP Top 10 2021 Scanner
  * Covers all 10 categories with pattern-based detection
@@ -171,7 +240,7 @@ export class OwaspScanner {
                         /path\.resolve\(/.test(context) ||
                         /path\.normalize\(/.test(context);
     
-    if (!isSanitized && /(readFile|writeFile|readFileSync|writeFileSync|open|createReadStream|createWriteStream)\s*\([^)]*\+/.test(line)) {
+    if (!isSanitized && FILE_OP_CONCAT.test(line)) {
       findings.push({
         severity: 'high',
         category: 'path-traversal',
@@ -182,8 +251,8 @@ export class OwaspScanner {
       });
     }
     // Also check for path variables in file operations (but exclude sanitized)
-    if (!isSanitized && /(readFile|writeFile|readFileSync|writeFileSync|open|createReadStream|createWriteStream)\s*\([^)]*filename|path/i.test(line) && 
-        /\+/.test(line)) {
+    // "path" counts only inside the file operation's arguments, not anywhere on the line.
+    if (!isSanitized && FILE_OP_FILENAME.test(line) && /\+/.test(line)) {
       findings.push({
         severity: 'high',
         category: 'path-traversal',
@@ -252,7 +321,7 @@ export class OwaspScanner {
     }
 
     // Hardcoded encryption keys
-    if (/(encrypt|cipher|aes).*key.*=.*['"][^'"]{16,}['"]/i.test(line)) {
+    if (WEAK_KEY_LITERAL.test(line)) {
       findings.push({
         severity: 'critical',
         category: 'OWASP A02 - Cryptographic Failures',
@@ -299,7 +368,7 @@ export class OwaspScanner {
     const findings: Finding[] = [];
 
     // SQL Injection
-    if (/(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE).*\+/.test(line) || /\$\{.*\}.*FROM/.test(line)) {
+    if (SQL_CONCAT.test(line) || SQL_TEMPLATE.test(line)) {
       findings.push({
         severity: 'high',
         category: 'sql-injection',
@@ -311,7 +380,7 @@ export class OwaspScanner {
     }
 
     // NoSQL Injection
-    if (/(find|findOne|update|remove)\s*\(.*\$/.test(line)) {
+    if (NOSQL_OPERATOR.test(line)) {
       findings.push({
         severity: 'high',
         category: 'OWASP A03 - Injection',
@@ -323,7 +392,7 @@ export class OwaspScanner {
     }
 
     // Command Injection
-    if (/(exec|spawn|system|popen)\s*\(.*\+|`.*\$\{/.test(line)) {
+    if (COMMAND_CONCAT.test(line) || COMMAND_TEMPLATE.test(line)) {
       const severity = /exec\s*\(/.test(line) ? 'critical' : 'medium';
       findings.push({
         severity,
@@ -339,7 +408,7 @@ export class OwaspScanner {
     if (/(spawn|exec)\s*\(/.test(line)) {
       // Check if line contains a variable (identifier) that's not a string literal
       // Simple heuristic: if it has brackets with a variable inside, or comma-separated args with variables
-      const hasVariableArg = /\[.*[a-zA-Z_$][a-zA-Z0-9_$]*.*\]/.test(line) || // Array with variable
+      const hasVariableArg = ARRAY_WITH_IDENTIFIER.test(line) || // Array with variable
                             /,\s*[a-zA-Z_$][a-zA-Z0-9_$]*/.test(line); // Comma followed by variable
       
       // Don't flag if it's just hardcoded strings: spawn('cmd', ['arg'])
@@ -359,7 +428,7 @@ export class OwaspScanner {
     }
 
     // LDAP Injection
-    if (/ldap.*filter.*\+/.test(line.toLowerCase())) {
+    if (LDAP_FILTER_CONCAT.test(line.toLowerCase())) {
       findings.push({
         severity: 'high',
         category: 'OWASP A03 - Injection',
@@ -428,7 +497,7 @@ export class OwaspScanner {
     }
 
     // Insufficient password requirements
-    if (/password.*length.*<.*6|password.*\{1,5\}/i.test(line)) {
+    if (SHORT_PASSWORD_LENGTH.test(line) || SHORT_PASSWORD_QUANTIFIER.test(line)) {
       findings.push({
         severity: 'medium',
         category: 'OWASP A04 - Insecure Design',
@@ -461,7 +530,7 @@ export class OwaspScanner {
     }
 
     // CORS misconfiguration
-    if (/Access-Control-Allow-Origin.*\*|origin.*['"]\*['"]|cors\(.*origin.*\*/.test(line)) {
+    if (CORS_HEADER_WILDCARD.test(line) || CORS_ORIGIN_WILDCARD.test(line) || CORS_CALL_WILDCARD.test(line)) {
       findings.push({
         severity: 'medium',
         category: 'cors-misconfiguration',
@@ -509,7 +578,7 @@ export class OwaspScanner {
     }
 
     // Weak session management
-    if (/session.*cookie.*secure.*false|httpOnly.*false/i.test(line)) {
+    if (INSECURE_COOKIE.test(line) || HTTPONLY_FALSE.test(line)) {
       findings.push({
         severity: 'high',
         category: 'OWASP A07 - Authentication Failures',
@@ -533,7 +602,7 @@ export class OwaspScanner {
     }
 
     // Predictable session IDs
-    if (/sessionId.*=.*Math\.random|token.*=.*Date\.now/.test(line)) {
+    if (WEAK_SESSION_ID.test(line) || WEAK_TOKEN.test(line)) {
       findings.push({
         severity: 'high',
         category: 'OWASP A07 - Authentication Failures',
@@ -554,7 +623,7 @@ export class OwaspScanner {
     const findings: Finding[] = [];
 
     // Insecure deserialization
-    if (/pickle\.loads|yaml\.load|unserialize|json_decode.*assoc/i.test(line)) {
+    if (/pickle\.loads|yaml\.load|unserialize/i.test(line) || JSON_DECODE_ASSOC.test(line)) {
       findings.push({
         severity: 'high',
         category: 'OWASP A08 - Integrity Failures',
@@ -566,7 +635,7 @@ export class OwaspScanner {
     }
 
     // Unsafe JSON.parse with user input
-    if (/JSON\.parse\s*\(.*req\.|JSON\.parse\s*\(.*input|JSON\.parse\s*\(.*params/.test(line)) {
+    if (JSON_PARSE_USER_INPUT.test(line)) {
       findings.push({
         severity: 'high',
         category: 'dangerous-function',
@@ -590,7 +659,7 @@ export class OwaspScanner {
     }
 
     // Missing integrity checks
-    if (/<script.*src=["']https?:\/\//.test(line) && !/integrity=/.test(line)) {
+    if (EXTERNAL_SCRIPT.test(line) && !/integrity=/.test(line)) {
       findings.push({
         severity: 'medium',
         category: 'OWASP A08 - Integrity Failures',
@@ -611,7 +680,7 @@ export class OwaspScanner {
     const findings: Finding[] = [];
 
     // Sensitive data in logs
-    if (/console\.log|logger|log\.info/.test(line) && /(password|token|secret|credit.*card|ssn)/i.test(line)) {
+    if (/console\.log|logger|log\.info/.test(line) && (/(password|token|secret|ssn)/i.test(line) || CREDIT_CARD.test(line))) {
       findings.push({
         severity: 'high',
         category: 'OWASP A09 - Logging Failures',
@@ -644,7 +713,7 @@ export class OwaspScanner {
     const findings: Finding[] = [];
 
     // User-controlled URLs
-    if (/(fetch|axios|request|http\.get)\s*\(.*req\.|\.get\(.*params\./i.test(line)) {
+    if (SSRF_FETCH.test(line) || SSRF_GET_PARAMS.test(line)) {
       findings.push({
         severity: 'high',
         category: 'OWASP A10 - SSRF',
@@ -656,7 +725,7 @@ export class OwaspScanner {
     }
 
     // URL parsing without validation
-    if (/new URL\(.*req\.|URL\.parse\(.*params/i.test(line)) {
+    if (SSRF_NEW_URL.test(line) || SSRF_URL_PARSE.test(line)) {
       findings.push({
         severity: 'medium',
         category: 'OWASP A10 - SSRF',
