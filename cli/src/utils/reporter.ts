@@ -50,8 +50,11 @@ export interface ReviewMetadata {
  * category, so JSON and SARIF are unchanged, and never from the finding's text, which can hold a secret.
  */
 export function verificationStep(finding: Pick<Finding, 'category'>): string | undefined {
-  if (/^(?:Secret Detection|Secret in Git History): /.test(finding.category)) {
-    return 'Rotate the credential and confirm the old one is revoked at its provider, then rerun `guardscan security --offline --no-cve` and confirm this finding is gone.';
+  if (finding.category.startsWith('Secret in Git History: ')) {
+    return 'Rotate the credential and confirm the old one is revoked at its provider. The finding stays while the commit is in history; once revoked, record it with a reviewed suppression or rewrite the history.';
+  }
+  if (finding.category.startsWith('Secret Detection: ')) {
+    return 'Rotate the credential and confirm the old one is revoked at its provider, then remove it from the file, rerun `guardscan security --offline --no-cve` and confirm this finding is gone.';
   }
   if (finding.category.startsWith('Dependency Vulnerability (')) {
     return 'Upgrade the package, then rerun `guardscan vuln` and confirm this advisory is no longer listed.';

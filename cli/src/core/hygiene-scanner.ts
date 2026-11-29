@@ -167,8 +167,10 @@ const SHELL_PIPE = /(?<![|>])\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
 // An `&` counts only after `>` (a `2>&1` redirect); `&&`, `;` and a bare `&` still end the command.
 const DOWNLOAD_PIPE = /\b(?:curl|wget)\b(?:[^|;&\r\n]|(?<=>)&){0,400}(?<!>)\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
 // PowerShell: a web request piped to, or wrapped by, Invoke-Expression. Bounded windows; no stacked gaps.
-const PS_DOWNLOAD = /^[^\n;]{0,100}?\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b/i;
-const PS_IEX_PIPE = /\|\s{0,4}(?:iex|invoke-expression)\b/i;
+// `iex (…download…)`: the download must sit in the executed subexpression, not in quoted text.
+const PS_DOWNLOAD = /^\s{0,4}(?:-command\s{1,4})?\$?\(\s{0,4}[^\n;'"]{0,100}?\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b/i;
+// `download | … | iex` within one pipeline: a `;` or line break ends it.
+const PS_IEX_PIPE = /^[^;\r\n]{0,200}?\|\s{0,4}(?:iex|invoke-expression)\b/i;
 const DECODE_PIPE = /^(?:[^|;&\r\n]|(?<=>)&){0,120}(?<!>)\|(?!\|)[ \t]{0,4}(?:sudo[ \t]{1,3})?(?:ba|z|da)?sh\b/;
 
 function hasBufferEncoding(suffix: string): boolean {
@@ -243,7 +245,7 @@ const MALWARE_RULES: readonly TextRule[] = [
     matchers: [
       {anchor: /\b(?:curl|wget)\b/, window: 160, all: [SHELL_PIPE]},
       {anchor: /\b(?:curl|wget)\b/, window: 200, all: [/;\s{0,3}chmod\s{1,3}\+x[^\n;]{0,80};\s{0,3}\.?\//]},
-      {anchor: /\b(?:iwr|irm|invoke-webrequest|invoke-restmethod)\b/i, window: 200, all: [PS_IEX_PIPE]},
+      {anchor: /\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|downloadstring)\b/i, window: 220, acceptsSuffix: suffix => PS_IEX_PIPE.test(suffix)},
       {anchor: /\b(?:iex|invoke-expression)\b/i, window: 140, acceptsSuffix: suffix => PS_DOWNLOAD.test(suffix)},
     ],
   },
@@ -570,6 +572,31 @@ function shellCode(script: string, powershell = false): string {
   return code.join('');
 }
 
+// Splits a command line into words, honouring single and double quotes (no expansion); hook commands are short.
+function shellWords(command: string): string[] {
+  const words: string[] = [];
+  let word = '';
+  let quote = '';
+  let started = false;
+  for (const ch of command) {
+    if (quote) {
+      if (ch === quote) {quote = '';} else {word += ch;}
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      started = true;
+    } else if (/\s/.test(ch)) {
+      if (started) {words.push(word);}
+      word = '';
+      started = false;
+    } else {
+      word += ch;
+      started = true;
+    }
+  }
+  if (started) {words.push(word);}
+  return words;
+}
+
 function inlineShellScript(shell: string, args: unknown[]): string | undefined {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
@@ -731,7 +758,12 @@ function agentConfigFindings(file: string, relativePath: string, text: string, o
         commands.forEach((hook, hookIndex) => {
           const definition = asRecord(hook);
           if (typeof definition?.command !== 'string') {return;}
-          if (DOWNLOAD_PIPE.test(shellCode(definition.command, definition.shell === 'powershell'))) {
+          // `bash -c '…'` hides its script in a quoted argument that shellCode blanks, so inspect that script too.
+          const words = shellWords(definition.command);
+          const launcher = path.posix.basename((words[0] ?? '').replace(/\\/g, '/')).toLowerCase().replace(/\.exe$/, '');
+          const inline = POSIX_SHELLS.has(launcher) || OTHER_SHELLS.has(launcher) ? inlineShellScript(launcher, words.slice(1)) : undefined;
+          if (DOWNLOAD_PIPE.test(shellCode(definition.command, definition.shell === 'powershell'))
+            || (inline !== undefined && DOWNLOAD_PIPE.test(shellCode(inline, POWERSHELL.has(launcher))))) {
             add(HOOK_PIPE, properties(commandNodes[hookIndex]).get('command')?.initializer);
           }
         });

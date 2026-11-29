@@ -84,10 +84,11 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
       : undefined;
     // Staged mode reads only the Git index, so working-tree line counts do not apply.
     const locResult = options.staged ? emptyLocResult() : await locCounter.count(options.files);
-    const projectLicense = resolveProjectLicense(repoInfo.path, config.projectLicense);
-    const licenseNotice = options.licenses ? projectLicenseNotice(projectLicense) : undefined;
+    // Only license scans need it, and staged mode must not read working-tree manifests.
+    const projectLicense = options.licenses ? resolveProjectLicense(repoInfo.path, config.projectLicense) : undefined;
+    const licenseNotice = projectLicense ? projectLicenseNotice(projectLicense) : undefined;
     if (licenseNotice) {console.warn(chalk.yellow(licenseNotice));}
-    const licenseReport = options.licenses
+    const licenseReport = projectLicense
       ? licenseScanner.scan(repoInfo.path, projectLicense.projectType, { offline, inventory })
       : undefined;
 

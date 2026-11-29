@@ -25,6 +25,24 @@ describe('Next.js App Router route handlers', () => {
     expect(nextRoutePath('app/api/route.py')).toBeUndefined();
   });
 
+  it('does not let a protected handler hide the unprotected one after it', async () => {
+    write('app/api/users/route.ts', [
+      'export async function GET(req: Request) {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      'export async function DELETE(req: Request) {',
+      '  return new Response(null);',
+      '}',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    const lines = (type: string): number[] => found.filter(f => f.type === type).map(f => f.line);
+    expect(lines('Missing Authentication')).toEqual([5]);
+    expect(lines('Unprotected Destructive Operation')).toEqual([5]);
+    expect(lines('Missing Rate Limiting')).toEqual([5]);
+  });
+
   it('reports each exported method as its own endpoint with the derived path', async () => {
     write('app/api/users/route.ts', [
       'export async function GET(req: Request) {',

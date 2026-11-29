@@ -793,6 +793,11 @@ function stagedTask(repoPath: string): ScannerTask {
         findings: [...staged.findings.map(secret => toSecretScanFinding(secret, repoPath)), ...staged.lint, ...staged.hygiene],
         // Exclusions are unsupported content (binary, link, submodule, oversized), not a scanner failure.
         metadata: {scope: STAGED_SCOPE, excluded: staged.excluded},
+        ...(staged.hygieneSkipped ? {error: {
+          code: 'HYGIENE_SCAN_PARTIAL',
+          message: `Hygiene coverage skipped ${staged.hygieneSkipped} unreadable or malformed input(s).`,
+          retryable: true,
+        }} : {}),
       });
     },
   };

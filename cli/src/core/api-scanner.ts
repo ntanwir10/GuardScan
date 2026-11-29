@@ -259,7 +259,8 @@ export class APIScanner {
     });
     handlers.forEach(({method, index}, position) => {
       const end = handlers[position + 1]?.index ?? lines.length;
-      const context = lines.slice(Math.max(0, index - 3), end).join('\n');
+      // Only this handler's own lines, so a protected neighbour cannot hide an unprotected one.
+      const context = lines.slice(index, end).join('\n');
       const endpoint = `${method} ${route}`;
       if (!AUTH_CONTEXT.test(context) && !NEXT_AUTH_CONTEXT.test(context)) {
         findings.push({

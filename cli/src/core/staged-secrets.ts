@@ -25,6 +25,8 @@ export interface StagedScanResult {
   lint: StagedLintFinding[];
   /** Agent-config, instruction, malware and code hygiene findings on the staged blob. */
   hygiene: Finding[];
+  /** Staged agent configs the hygiene checks could not fully read (malformed or unexpected shapes). */
+  hygieneSkipped: number;
   excluded: StagedExclusion[];
 }
 
@@ -114,7 +116,7 @@ export function scanStagedChanges(root: string): StagedScanResult {
     else if (entry.mode === '160000') {excluded.push({path: entry.path, reason: 'submodule'});}
     else {blobs.push(entry);}
   }
-  const result: StagedScanResult = {findings: [], lint: [], hygiene: [], excluded};
+  const result: StagedScanResult = {findings: [], lint: [], hygiene: [], hygieneSkipped: 0, excluded};
   if (blobs.length === 0) {return result;}
 
   // Sizes first, so oversized blobs are never loaded into memory.
@@ -135,7 +137,7 @@ export function scanStagedChanges(root: string): StagedScanResult {
       for (const finding of secretsDetector.scanContent(blob.path, text)) {result.findings.push(finding);}
       for (const finding of lintStagedText(blob.path, text, blob.added)) {result.lint.push(finding);}
       // Staged blob only. The payment-SDK rules need the whole inventory, so they stay off here.
-      for (const finding of scanHygieneText(blob.path, blob.path, text, {paymentSdk: false})) {result.hygiene.push(finding);}
+      for (const finding of scanHygieneText(blob.path, blob.path, text, {paymentSdk: false, onSkippedInput: () => {result.hygieneSkipped += 1;}})) {result.hygiene.push(finding);}
     }
   }
   return result;

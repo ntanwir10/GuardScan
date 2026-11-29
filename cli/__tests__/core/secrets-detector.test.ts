@@ -70,6 +70,13 @@ describe('SecretsDetector', () => {
         expect(found.find(f => f.type === 'Anthropic API Key')!.line).toBe(3);
       });
 
+      it('detects provider keys on added and deleted lines of a history diff', () => {
+        const found = new SecretsDetector().scanContent('commit:abc', `-${legacy}\n+${project}\n-${anthropic}\n`, true);
+        expect(found.map(f => f.type).filter(type => /OpenAI|Anthropic/.test(type)).sort())
+          .toEqual(['Anthropic API Key', 'OpenAI API Key', 'OpenAI Project API Key']);
+        expect(new SecretsDetector().scanContent('x.txt', `x-${legacy}\n`).some(f => f.type === 'OpenAI API Key')).toBe(false);
+      });
+
       it('ignores near misses: too short, wrong prefix, embedded in a longer token', () => {
         expect(types(`A=${legacy.slice(0, -1)}`)).not.toContain('OpenAI API Key');
         expect(types(`A=sk_${legacy.slice(3)}`)).not.toContain('OpenAI API Key');

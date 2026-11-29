@@ -179,7 +179,8 @@ describe("Reporter", () => {
 
     it("is added for secrets and dependency vulnerabilities only", () => {
       expect(render("Secret Detection: AWS Access Key")).toContain("**How to check the fix:** Rotate the credential");
-      expect(render("Secret in Git History: Private Key")).toContain("**How to check the fix:**");
+      expect(render("Secret in Git History: Private Key")).toContain("reviewed suppression");
+      expect(render("Secret in Git History: Private Key")).not.toContain("confirm this finding is gone");
       expect(render("Dependency Vulnerability (npm)")).toContain("rerun `guardscan vuln`");
     });
 

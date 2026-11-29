@@ -107,6 +107,15 @@ describe('staged secret scan', () => {
       expect(result.findings.find(finding => finding.file === '.mcp.json')?.severity).toBe('high');
     });
 
+    it('reports partial coverage when a staged agent config cannot be fully read', async () => {
+      write(repo, '.mcp.json', '{"mcpServers":{"a":null}}');
+      git(repo, 'add', '.mcp.json');
+
+      const result = await scan();
+
+      expect(result.errors.map(error => error.code)).toContain('HYGIENE_SCAN_PARTIAL');
+    });
+
     it('does not report content that exists only in the working tree', async () => {
       write(repo, '.mcp.json', '{"mcpServers":{}}');
       git(repo, 'add', '.mcp.json');
