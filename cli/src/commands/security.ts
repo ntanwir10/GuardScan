@@ -20,6 +20,7 @@ import {
   scanEngine,
   writeScanResult,
 } from '../core/scan-engine';
+import { projectLicenseNotice, resolveProjectLicense } from '../core/project-license';
 import { STAGED_SCOPE, StagedExclusion } from '../core/staged-secrets';
 import { createTelemetryRecorder } from '../core/telemetry';
 import { FixSuggestionsGenerator, SecurityIssue } from '../features/fix-suggestions';
@@ -83,8 +84,12 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
       : undefined;
     // Staged mode reads only the Git index, so working-tree line counts do not apply.
     const locResult = options.staged ? emptyLocResult() : await locCounter.count(options.files);
-    const licenseReport = options.licenses
-      ? licenseScanner.scan(repoInfo.path, 'proprietary', { offline, inventory })
+    // Only license scans need it, and staged mode must not read working-tree manifests.
+    const projectLicense = options.licenses ? resolveProjectLicense(repoInfo.path, config.projectLicense) : undefined;
+    const licenseNotice = projectLicense ? projectLicenseNotice(projectLicense) : undefined;
+    if (licenseNotice) {console.warn(chalk.yellow(licenseNotice));}
+    const licenseReport = projectLicense
+      ? licenseScanner.scan(repoInfo.path, projectLicense.projectType, { offline, inventory })
       : undefined;
 
     console.log(chalk.gray(`Repository: ${repoInfo.name}\n`));
@@ -109,6 +114,7 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
         config.vulnerabilities?.enrichKnownExploited !== false,
       packageInventory: inventory,
       licenseReport,
+      projectLicense: config.projectLicense,
     }), reviewedPolicy);
 
     let ai: Record<string, unknown> = {

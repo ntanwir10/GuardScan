@@ -19,6 +19,7 @@ import { normalizeRelativePathForPlatform } from './loc-counter';
 import { isGuardScanReport } from './scan-ignored-directories';
 import { copyOccurrenceSource, recordFindingOccurrences, setDependencyOccurrenceSource, setSecretOccurrenceSource } from './finding-occurrence';
 import { AWS_ACCESS_KEY_PATTERN, SecretFinding, secretDigestsFor, secretsDetector } from './secrets-detector';
+import { resolveProjectLicense } from './project-license';
 import { resolveStagedWorkTree, scanStagedChanges, STAGED_SCOPE } from './staged-secrets';
 import { CustomRuleMode, RuleDiagnostic, RuleEngine } from './rule-engine';
 
@@ -112,6 +113,8 @@ export interface ScanEngineOptions {
   includeGitHistory?: boolean;
   /** Scan only blobs staged in the Git index: secrets, plus lint and code patterns on added lines. The working tree is never read. */
   staged?: boolean;
+  /** Configured project license (`projectLicense`); overrides manifest detection for license checks. */
+  projectLicense?: string;
   allowPartial?: boolean;
   cache?: boolean;
   vulnerabilityScope?: 'all' | 'runtime';
@@ -616,9 +619,10 @@ export class ScanEngine {
         scanner: 'licenses',
         required: true,
         run: async () => {
+          const projectLicense = resolveProjectLicense(repoPath, options.projectLicense);
           const report = options.licenseReport
             ? await options.licenseReport
-            : await licenseScanner.scan(repoPath, 'proprietary', {
+            : await licenseScanner.scan(repoPath, projectLicense.projectType, {
               offline,
               inventory: options.packageInventory,
             });
@@ -650,6 +654,7 @@ export class ScanEngine {
             const first = report.inventoryErrors[0];
             return {
               findings: licenseFindings,
+              metadata: {projectLicense},
               error: {
                 code: 'LICENSE_INVENTORY_PARTIAL',
                 message: `License dependency inventory is incomplete (${report.inventoryErrors.length} error(s)); first: ${sanitizeErrorMessage(first.message, repoPath)} (${first.code} in ${first.file})`,
@@ -658,7 +663,7 @@ export class ScanEngine {
             };
           }
 
-          return licenseFindings;
+          return {findings: licenseFindings, metadata: {projectLicense}};
         },
       });
     }
@@ -785,9 +790,14 @@ function stagedTask(repoPath: string): ScannerTask {
     run: () => {
       const staged = scanStagedChanges(repoPath);
       return Promise.resolve({
-        findings: [...staged.findings.map(secret => toSecretScanFinding(secret, repoPath)), ...staged.lint],
+        findings: [...staged.findings.map(secret => toSecretScanFinding(secret, repoPath)), ...staged.lint, ...staged.hygiene],
         // Exclusions are unsupported content (binary, link, submodule, oversized), not a scanner failure.
         metadata: {scope: STAGED_SCOPE, excluded: staged.excluded},
+        ...(staged.hygieneSkipped ? {error: {
+          code: 'HYGIENE_SCAN_PARTIAL',
+          message: `Hygiene coverage skipped ${staged.hygieneSkipped} unreadable or malformed input(s).`,
+          retryable: true,
+        }} : {}),
       });
     },
   };

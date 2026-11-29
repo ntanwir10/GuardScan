@@ -51,6 +51,50 @@ describe('SecretsDetector', () => {
       expect(findings.some(f => f.type.includes('GitHub'))).toBe(true);
     });
 
+    describe('AI provider keys', () => {
+      const legacy = 'sk-' + 'A1b2'.repeat(12);
+      const project = 'sk-' + 'proj-' + 'Ab_9-'.repeat(12);
+      const anthropic = 'sk-' + 'ant-' + 'api03-' + 'Ab_9-'.repeat(18) + 'xyz' + 'AA';
+      const types = (text: string) => new SecretsDetector().scanContent('x.env', text).map(f => f.type);
+
+      it('detects the OpenAI legacy, OpenAI project and Anthropic formats with masked secrets', () => {
+        const found = new SecretsDetector().scanContent('x.env', `A=${legacy}\nB=${project}\nC=${anthropic}\n`);
+        for (const type of ['OpenAI API Key', 'OpenAI Project API Key', 'Anthropic API Key']) {
+          const hit = found.find(f => f.type === type)!;
+          expect(hit.severity).toBe('critical');
+          expect(hit.secret).toContain('***');
+          expect(hit.secret).not.toBe(legacy);
+          expect(secretDigestsFor(hit)).toHaveLength(1);
+        }
+        expect(found.find(f => f.type === 'OpenAI API Key')!.line).toBe(1);
+        expect(found.find(f => f.type === 'Anthropic API Key')!.line).toBe(3);
+      });
+
+      it('detects provider keys on added and deleted lines of a history diff', () => {
+        const found = new SecretsDetector().scanContent('commit:abc', `-${legacy}\n+${project}\n-${anthropic}\n`, true);
+        expect(found.map(f => f.type).filter(type => /OpenAI|Anthropic/.test(type)).sort())
+          .toEqual(['Anthropic API Key', 'OpenAI API Key', 'OpenAI Project API Key']);
+        expect(new SecretsDetector().scanContent('x.txt', `x-${legacy}\n`).some(f => f.type === 'OpenAI API Key')).toBe(false);
+      });
+
+      it('ignores near misses: too short, wrong prefix, embedded in a longer token', () => {
+        expect(types(`A=${legacy.slice(0, -1)}`)).not.toContain('OpenAI API Key');
+        expect(types(`A=sk_${legacy.slice(3)}`)).not.toContain('OpenAI API Key');
+        expect(types(`A=${legacy}Z`)).not.toContain('OpenAI API Key');
+        expect(types(`A=sk-proj-${'a'.repeat(20)}`)).not.toContain('OpenAI Project API Key');
+        expect(types(`A=sk-ant-api03-${'a'.repeat(50)}AA`)).not.toContain('Anthropic API Key');
+        expect(types(`A=sk-ant-api03-${'a'.repeat(93)}BB`)).not.toContain('Anthropic API Key');
+        expect(types(`A=sk-ant-api03-${'a'.repeat(93)}AA`)).not.toContain('OpenAI API Key');
+      });
+
+      it('stays linear on a hostile long line', () => {
+        const hostile = 'sk-' + 'proj-' + 'a'.repeat(200_000) + '!' + ('sk-' + 'a'.repeat(47) + ' ').repeat(5000);
+        const start = Date.now();
+        new SecretsDetector().scanContent('x.txt', hostile);
+        expect(Date.now() - start).toBeLessThan(3000);
+      });
+    });
+
     it('should detect private keys', async () => {
       const testFile = path.join(testDir, 'key.pem');
       fs.writeFileSync(testFile, '-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQ...\n-----END RSA PRIVATE KEY-----');

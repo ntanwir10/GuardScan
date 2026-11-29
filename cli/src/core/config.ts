@@ -33,6 +33,8 @@ export interface Config {
   offlineMode: boolean;
   autoUpdate?: boolean;
   customRules?: {enabled: boolean; required: boolean};
+  /** The project's own SPDX license, overriding manifest detection for license checks. */
+  projectLicense?: string;
   createdAt: string;
   lastUsed: string;
   
@@ -521,6 +523,7 @@ const TOP_LEVEL_KEYS = [
   'clientId', 'provider', 'apiKey', 'apiEndpoint', 'allowRemoteSelfHosted', 'model', 'embeddingFallback',
   'telemetryEnabled', 'offlineMode', 'autoUpdate', 'createdAt', 'lastUsed', 'retry', 'circuitBreaker',
   'rateLimit', 'cache', 'vulnerabilities', 'observability', 'budget', 'modelRouting', 'customRules',
+  'projectLicense',
 ] as const;
 
 /** Validate persisted YAML before it can influence privacy or network behavior. */
@@ -538,6 +541,7 @@ export function parseConfig(value: unknown): Config {
 
   validateOptionalString(input, 'apiKey');
   validateOptionalString(input, 'model');
+  validateOptionalString(input, 'projectLicense');
   validateOptionalEnum(input, 'embeddingFallback', ['ollama', 'lmstudio', 'none']);
   validateOptionalEndpoint(input, 'apiEndpoint', 'configuration.apiEndpoint');
   validateOptionalTimestamp(input, 'createdAt');
@@ -558,6 +562,7 @@ export function parseConfig(value: unknown): Config {
   if (typeof input.apiKey === 'string') {config.apiKey = input.apiKey;}
   if (typeof input.apiEndpoint === 'string') {config.apiEndpoint = input.apiEndpoint;}
   if (typeof input.model === 'string') {config.model = input.model;}
+  if (typeof input.projectLicense === 'string' && input.projectLicense.trim()) {config.projectLicense = input.projectLicense.trim();}
   if (input.autoUpdate !== undefined) {config.autoUpdate = input.autoUpdate === true;}
   if (input.customRules !== undefined) {
     const section = sectionRecord(input.customRules, 'customRules', ['enabled', 'required']);

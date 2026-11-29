@@ -171,6 +171,26 @@ describe("Reporter", () => {
     });
   });
 
+  describe("How to check the fix", () => {
+    const render = (category: string): string => reporter.generateMarkdown({
+      ...mockResult,
+      findings: [{severity: "high", category, file: "x.env", line: 1, description: "d", suggestion: "s"}],
+    });
+
+    it("is added for secrets and dependency vulnerabilities only", () => {
+      expect(render("Secret Detection: AWS Access Key")).toContain("**How to check the fix:** Rotate the credential");
+      expect(render("Secret in Git History: Private Key")).toContain("reviewed suppression");
+      expect(render("Secret in Git History: Private Key")).not.toContain("confirm this finding is gone");
+      expect(render("Dependency Vulnerability (npm)")).toContain("rerun `guardscan vuln`");
+    });
+
+    it("is absent where no scanner can supply a concrete check", () => {
+      for (const category of ["Security", "Hardcoded Secrets", "License Compatibility", "Secret Detection"]) {
+        expect(render(category)).not.toContain("How to check the fix");
+      }
+    });
+  });
+
   describe("saveReport", () => {
     it("keeps explicit outside-root output usable when the supplied root does not exist", async () => {
       const output = path.join(testDir, "report.md");
