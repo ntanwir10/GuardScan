@@ -23,6 +23,18 @@ const NEXT_HANDLER = /^\s*export\s+(?:async\s+function\s+|function\s+|const\s+)(
  * Dynamic segments keep their `[param]` / `[...slug]` form. Undefined for any other file.
  * shortcut: `export { handler as GET }` re-exports are not recognized.
  */
+// Next.js apps usually authenticate in helpers like auth() or in middleware, which the generic patterns miss.
+const NEXT_AUTH_CONTEXT = /\b(?:auth|getServerSession|getSession|currentUser|getToken|getUser|verifySession|requireUser|withAuth)\s*\(|clerk|supabase\.auth/i;
+
+/** True when the Next.js app holding this route has a middleware (proxy since Next 16) file, where auth and rate limits usually live. */
+function hasNextMiddleware(repoPath: string, relativePath: string): boolean {
+  const normalized = relativePath.split(path.sep).join('/');
+  const match = NEXT_ROUTE_FILE.exec(normalized);
+  if (!match) {return false;}
+  const base = normalized.slice(0, match.index + match[0].indexOf(match[1])) + (match[1].startsWith('src/') ? 'src/' : '');
+  return ['middleware', 'proxy'].some(name => ['ts', 'js', 'mjs'].some(ext => fs.existsSync(path.join(repoPath, base, `${name}.${ext}`))));
+}
+
 export function nextRoutePath(relativePath: string): string | undefined {
   const match = NEXT_ROUTE_FILE.exec(relativePath.split(path.sep).join('/'));
   if (!match) {return undefined;}
@@ -45,8 +57,9 @@ export class APIScanner {
         const language = this.detectLanguage(file);
 
         findings.push(...this.scanRESTAPI(file, content, language));
-        const route = nextRoutePath(path.relative(repoPath, file));
-        if (route) {findings.push(...this.scanNextRoute(file, content, route));}
+        const relativePath = path.relative(repoPath, file);
+        const route = nextRoutePath(relativePath);
+        if (route && !hasNextMiddleware(repoPath, relativePath)) {findings.push(...this.scanNextRoute(file, content, route));}
         findings.push(...this.scanGraphQL(file, content, language));
         findings.push(...this.scanGeneralAPI(file, content, language));
       } catch {
@@ -231,7 +244,11 @@ export class APIScanner {
     return findings;
   }
 
-  /** App Router handlers: each exported HTTP method is an endpoint, judged on its own lines up to the next handler. */
+  /**
+   * App Router handlers: each exported HTTP method is an endpoint, judged on its own lines up to the next handler.
+   * shortcut: route-level context cannot see central auth (layouts, wrappers), so these findings stay below the
+   * default --ci fail level; raise them once middleware matchers and shared auth helpers are resolved.
+   */
   private scanNextRoute(file: string, content: string, route: string): APIFinding[] {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
@@ -243,16 +260,16 @@ export class APIScanner {
       const end = handlers[position + 1]?.index ?? lines.length;
       const context = lines.slice(Math.max(0, index - 3), end).join('\n');
       const endpoint = `${method} ${route}`;
-      if (!AUTH_CONTEXT.test(context)) {
+      if (!AUTH_CONTEXT.test(context) && !NEXT_AUTH_CONTEXT.test(context)) {
         findings.push({
-          type: 'Missing Authentication', file, line: index + 1, severity: 'critical',
+          type: 'Missing Authentication', file, line: index + 1, severity: 'medium',
           description: `API endpoint ${endpoint} appears to lack authentication checks`,
           recommendation: 'Add authentication middleware or decorator before handling requests',
           category: 'REST',
         });
         if (/^(?:PUT|PATCH|DELETE)$/.test(method)) {
           findings.push({
-            type: 'Unprotected Destructive Operation', file, line: index + 1, severity: 'critical',
+            type: 'Unprotected Destructive Operation', file, line: index + 1, severity: 'medium',
             description: `Destructive HTTP method (${endpoint}) without authentication`,
             recommendation: 'Require authentication and authorization for destructive operations',
             category: 'REST',
@@ -261,7 +278,7 @@ export class APIScanner {
       }
       if (!RATE_LIMIT_CONTEXT.test(context)) {
         findings.push({
-          type: 'Missing Rate Limiting', file, line: index + 1, severity: 'high',
+          type: 'Missing Rate Limiting', file, line: index + 1, severity: 'low',
           description: `API endpoint ${endpoint} lacks rate limiting protection`,
           recommendation: 'Implement rate limiting to prevent abuse (e.g., express-rate-limit, flask-limiter)',
           category: 'REST',

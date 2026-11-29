@@ -39,7 +39,7 @@ describe('Next.js App Router route handlers', () => {
     const found = await new APIScanner().scan(root);
     const auth = found.filter(f => f.type === 'Missing Authentication');
     expect(auth).toHaveLength(1);
-    expect(auth[0]).toMatchObject({line: 1, severity: 'critical', category: 'REST'});
+    expect(auth[0]).toMatchObject({line: 1, severity: 'medium', category: 'REST'});
     expect(auth[0].description).toContain('GET /api/users');
     const rate = found.filter(f => f.type === 'Missing Rate Limiting').map(f => f.description);
     expect(rate).toEqual(expect.arrayContaining([expect.stringContaining('GET /api/users'), expect.stringContaining('POST /api/users')]));
@@ -52,6 +52,17 @@ describe('Next.js App Router route handlers', () => {
     expect(destructive).toHaveLength(1);
     expect(destructive[0].description).toContain('DELETE /api/items/[id]');
     expect(destructive[0].file).toBe(path.join(root, 'src/app/(admin)/api/items/[id]/route.tsx'));
+  });
+
+  it('accepts Next.js auth helpers and skips routes covered by middleware or proxy', async () => {
+    write('app/api/me/route.ts', 'export async function GET() {\n  const session = await auth();\n  return Response.json(session);\n}\n');
+    write('src/app/api/items/route.ts', 'export async function DELETE() {\n  return new Response(null);\n}\n');
+    write('src/middleware.ts', 'export function middleware() {}\n');
+    write('web/app/api/admin/route.ts', 'export async function DELETE() {\n  return new Response(null);\n}\n');
+    write('web/proxy.ts', 'export function proxy() {}\n');
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => f.type === 'Missing Authentication')).toEqual([]);
+    expect(found.some(f => f.file.includes('items') || f.file.includes('admin'))).toBe(false);
   });
 
   it('does not treat other files or non-handler exports as endpoints', async () => {
