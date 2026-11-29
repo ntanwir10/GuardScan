@@ -113,12 +113,14 @@ const CREDENTIAL_ASSIGNMENT = /(?:password|secret|key)[\w$]{0,30}(?:['"]\s*\])?\
 
 // Word-line patterns (see wordLine). Two-piece ones use chain() so they stay linear on long lines.
 const PCI_CARD_NUMBER = chain([/\b(?:card|credit|debit)\b/, /\bnumbers?\b/]);
+// One-word lowercase spellings that wordLine cannot split (`cardnumber`, `creditcardnumber`, `ccnum`).
+const PCI_CARD_NUMBER_WORD = /\b(?:(?:credit|debit)?card(?:number|num|no)s?|cc(?:number|num))\b/;
 const PCI_CVV = /\b(?:cvv|cvc|security code|securitycode)\b/;
-const PCI_EXPIRY = /\b(?:exp|expiry|expiration) date\b|\bexpiry\b/;
+const PCI_EXPIRY = /\b(?:exp|expiry|expiration) ?date\b|\bexpiry\b/;
 const PCI_CARD_IN_LOG = chain([/\b(?:log|logger|logging|console|print|println|printf)\b/, /\b(?:card|credit)\b/]);
 const PCI_PAYMENT_DATA = /\b(?:payments?|cards?|transactions?)\b/;
 const PHI_HEALTH = /\b(?:medical|health|healthcare|diagnosis|diagnoses|treatments?|prescriptions?|patients?)\b/;
-const PHI_RECORD = /\b(?:mrn|medical record|patient id)\b/;
+const PHI_RECORD = /\b(?:mrn|medical ?record|patient ?id)s?\b/;
 const PHI_INSURANCE = chain([/\b(?:insurance|policy|claim)\b/, /\bnumbers?\b/]);
 const PHI_DATA = chain([/\b(?:patients?|medical|health)\b/, /\bdata\b/]);
 const GDPR_ADDRESS = /\b(?:address|addresses|street|zip code|zipcode|postal|postcode)\b/;
@@ -546,7 +548,7 @@ export class ComplianceChecker {
       // card numbers as written and Luhn-valid.
       const cvv = PCI_CVV.test(words);
       const cardPatterns = [
-        { matched: PCI_CARD_NUMBER.test(words), type: 'Card Number' },
+        { matched: PCI_CARD_NUMBER.test(words) || PCI_CARD_NUMBER_WORD.test(words), type: 'Card Number' },
         { matched: cvv, type: 'CVV/CVC' },
         { matched: PCI_EXPIRY.test(words), type: 'Expiration Date' },
         { matched: hasCardDigits(line), type: 'Card Number Pattern' },

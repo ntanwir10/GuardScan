@@ -44,6 +44,9 @@ function regexAllowedAfter(K: typeof TS.SyntaxKind, kind: TS.SyntaxKind | undefi
   case K.NoSubstitutionTemplateLiteral: case K.TemplateTail: case K.RegularExpressionLiteral:
   case K.CloseParenToken: case K.CloseBracketToken: case K.CloseBraceToken: case K.PlusPlusToken: case K.MinusMinusToken:
   case K.ThisKeyword: case K.SuperKeyword: case K.NullKeyword: case K.TrueKeyword: case K.FalseKeyword:
+  // `fn<number> / x` (a TypeScript instantiation expression) divides; a regex right after `>` is very rare, and
+  // misreading one as division usually leaves more text visible or ends in a lexer error (raw fallback).
+  case K.GreaterThanToken:
     return false;
   default:
     // Contextual keywords (`type`, `of`, `get`, …) are usually identifiers. The public typings do not export the

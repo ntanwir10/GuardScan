@@ -25,10 +25,12 @@ interface Route {
 const SERVER_RECEIVER = /app|router|server|fastify|koa|hapi|restify|express/i;
 
 /**
- * The route this line defines, if any. `code` is the line's code view; `line` the raw text at the same offsets;
- * `nextCode`/`nextLine` the following line, read when the first argument starts there (`app.delete(\n  '/x',`).
+ * Every route this line defines (`app.get('/a', f); app.delete('/b', g);` holds two). `code` is the line's code view;
+ * `line` the raw text at the same offsets; `nextCode`/`nextLine` the following line, read when the first argument
+ * starts there (`app.delete(\n  '/x',`).
  */
-function routeOn(code: string, line: string, nextCode = '', nextLine = ''): Route | undefined {
+function routesOn(code: string, line: string, nextCode = '', nextLine = ''): Route[] {
+  const routes: Route[] = [];
   for (const call of code.matchAll(DOTTED_CALL)) {
     let end = call.index + call[0].length;
     let [argCode, argLine] = [code, line];
@@ -39,15 +41,16 @@ function routeOn(code: string, line: string, nextCode = '', nextLine = ''): Rout
     const framework = /app|router/i.test(call[1]);
     const pathLiteral = /['"`]/.test(argCode[end] ?? '') && argLine[end + 1] === '/';
     if (pathLiteral || (framework && ROUTE_ARGUMENT.test(argCode.slice(end, end + 256)))) {
-      return {verb: call[2].toLowerCase(), framework, server: SERVER_RECEIVER.test(call[1])};
+      routes.push({verb: call[2].toLowerCase(), framework, server: SERVER_RECEIVER.test(call[1])});
     }
   }
   const lower = LOWER_DECORATOR_ROUTE.exec(code);
   if (lower && line[lower.index + lower[0].length] === '/') {
-    return {verb: lower[1], framework: true, server: true};
+    routes.push({verb: lower[1], framework: true, server: true});
   }
   const verb = VERB_DECORATOR_ROUTE.exec(code);
-  return verb ? {verb: verb[1].toLowerCase(), framework: true, server: true} : undefined;
+  if (verb) {routes.push({verb: verb[1].toLowerCase(), framework: true, server: true});}
+  return routes;
 }
 
 export interface APIFinding {
@@ -193,17 +196,17 @@ export class APIScanner {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
     const codeLines = codeContent.split('\n');
-    const routes = lines.map((line, i) => routeOn(codeLines[i] ?? line, line, codeLines[i + 1] ?? '', lines[i + 1] ?? ''));
-    if (!apiFile && !routes.some(Boolean)) {return findings;}
+    const routes = lines.map((line, i) => routesOn(codeLines[i] ?? line, line, codeLines[i + 1] ?? '', lines[i + 1] ?? ''));
+    if (!apiFile && !routes.some(lineRoutes => lineRoutes.length > 0)) {return findings;}
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const code = codeLines[i] ?? line;
       const lineNum = i + 1;
-      const route = routes[i];
+      const framework = routes[i].some(route => route.framework);
 
       // Missing authentication/authorization
-      if (route?.framework && this.isMissingAuth(lines, i)) {
+      if (framework && this.isMissingAuth(lines, i)) {
         findings.push({
           type: 'Missing Authentication',
           file,
@@ -216,7 +219,7 @@ export class APIScanner {
       }
 
       // Missing rate limiting
-      if (route?.framework && this.isMissingRateLimit(lines, i)) {
+      if (framework && this.isMissingRateLimit(lines, i)) {
         findings.push({
           type: 'Missing Rate Limiting',
           file,
@@ -229,7 +232,7 @@ export class APIScanner {
       }
 
       // Insecure HTTP methods: a DELETE/PUT/PATCH route definition, not any `.delete(` call (Map, cache and ORM calls).
-      if (route?.server && /^(delete|put|patch)$/.test(route.verb) && !this.hasAuthCheck(lines, i)) {
+      if (routes[i].some(route => route.server && /^(delete|put|patch)$/.test(route.verb)) && !this.hasAuthCheck(lines, i)) {
         findings.push({
           type: 'Unprotected Destructive Operation',
           file,

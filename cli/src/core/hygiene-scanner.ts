@@ -644,7 +644,8 @@ function maskShellData(text: string): string {
     } else if (ch === '"' || ch === "'") {
       frame.quote = ch;
       frame.start = i;
-      frame.keep = !ECHO_COMMAND.test(text.slice(frame.segment, Math.min(i, frame.segment + 40)));
+      // Inside `$(…)` or backticks the printed text feeds another command (`eval "$(echo '…')"`), so it stays visible.
+      frame.keep = frames.length > 1 || !ECHO_COMMAND.test(text.slice(frame.segment, Math.min(i, frame.segment + 40)));
     } else if (ch === '`' || (ch === '$' && text[i + 1] === '(')) {
       frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '$' ? 2 : 1)});
       if (ch === '$') {i++;}

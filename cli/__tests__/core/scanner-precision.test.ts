@@ -521,3 +521,26 @@ describe('fourth-review cases', () => {
     expect(codeView(content, 'big.ts')).toBe(content);
   });
 });
+
+describe('fifth-review true positives', () => {
+  it('keeps eval after a TypeScript instantiation expression', () => {
+    expect(at(owasp('ratio.ts', 'const ratio = fn<number> / eval(input) / scale;\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('checks every route on a line', async () => {
+    const findings = await api('server.js', "app.get('/public', list); app.delete('/users/:id', remove);\n");
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it.each([
+    ['pay.js', 'const cardnumber = req.body.cardnumber;'],
+    ['pay.py', 'charge(request.form["creditcardnumber"])'],
+    ['exp.js', 'const expdate = form.expdate;'],
+  ])('keeps lowercase compound cardholder fields: %s %s', async (file, line) => {
+    expect((await compliance(file, `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it('keeps a lowercase compound PHI field', async () => {
+    expect((await compliance('records.js', 'const patientid = req.params.patientid;\n')).map(v => v.type)).toContain('Unencrypted PHI');
+  });
+});
