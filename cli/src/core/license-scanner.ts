@@ -203,9 +203,7 @@ export class LicenseScanner {
       this.findingFromCoordinate(repoPath, coordinate)
     );
     let findings = this.mergeFindings(localFindings);
-    const resolved = !options.offline && options.runProjectCode === true;
-
-    if (resolved) {
+    if (!options.offline && options.runProjectCode === true) {
       // Scan different ecosystems
       const enrichment = filterLicenseEnrichment([
         ...await this.scanNpm(repoPath, options.networkIsolation),
@@ -223,7 +221,7 @@ export class LicenseScanner {
 
     // Calculate risk for each finding
     findings.forEach(finding => {
-      finding.risk = this.calculateRisk(finding.license, finding.category, projectType, resolved);
+      finding.risk = this.calculateRisk(finding.license, finding.category, projectType, options.offline === true);
     });
 
     // Check compatibility
@@ -742,7 +740,7 @@ export class LicenseScanner {
     license: string,
     category: string,
     projectType: 'proprietary' | 'open-source',
-    resolved = false
+    offline = false
   ): 'critical' | 'high' | 'medium' | 'low' | 'info' {
     const normalized = this.normalizeLicense(license);
 
@@ -755,9 +753,9 @@ export class LicenseScanner {
       }
     }
 
-    // High risks. 'Unknown' after registry and tool resolution ran is risky; without that pass (offline, or no
-    // project tooling) it only means local metadata was missing, which is a coverage gap rather than a license.
-    if (normalized === 'UNLICENSED' || (normalized === 'Unknown' && resolved)) {
+    // High risks. Offline, 'Unknown' usually means metadata GuardScan could not resolve without the network, which is
+    // a coverage gap rather than a risky license, so it is medium there.
+    if (normalized === 'UNLICENSED' || (normalized === 'Unknown' && !offline)) {
       return 'high';
     }
 

@@ -133,6 +133,39 @@ export function codeView(content: string, file: string): string {
   }
 }
 
+const FIELD_NAME = /^[A-Za-z_$][\w$-]{0,63}$/;
+
+/**
+ * `code` (the codeView of `content`) with short identifier-like string bodies put back: `form["card_number"]`,
+ * `os.environ['API_TOKEN']` and `{status: 'unhealthy'}` name fields and values, while prose, paths and patterns stay
+ * blanked. One pass: each quote pair is visited once.
+ */
+export function withFieldNames(content: string, code: string): string {
+  if (code === content) {
+    return code;
+  }
+  const parts: string[] = [];
+  let kept = 0;
+  for (let i = 0; i < code.length; i++) {
+    const quote = code[i];
+    if ((quote !== '"' && quote !== "'") || content[i] !== quote) {
+      continue;
+    }
+    const end = code.indexOf(quote, i + 1);
+    if (end < 0) {
+      break;
+    }
+    const body = content.slice(i + 1, end);
+    if (end - i - 1 <= 64 && FIELD_NAME.test(body) && code.slice(i + 1, end).trim() === '') {
+      parts.push(code.slice(kept, i + 1), body);
+      kept = end;
+    }
+    i = end;
+  }
+  parts.push(code.slice(kept));
+  return parts.join('');
+}
+
 export function analyzeSource(content: string, file: string, verbatim = false): SourceAnalysis | undefined {
   const language = languageOf(file);
   if (!language) {

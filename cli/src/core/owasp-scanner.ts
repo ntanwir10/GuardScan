@@ -62,6 +62,7 @@ const SPAWN_OR_EXEC = [shellCall('spawn|exec', false), shellCall('spawn|exec', t
 const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];
 // Module specifiers in the code view (string bodies blanked): `from '…'`, `require('…')`, `import('…')`, `import '…'`.
 const MODULE_SPECIFIER = /(?:\bfrom|\brequire\s*\(|\bimport\s*\(?)\s*(['"`]) *\1/g;
+const MODULE_ANCHORED_PATH = /\bpath\.(?:join|resolve)\(\s*(?:__dirname|__filename|import\.meta\.dirname)\b/;
 export const ARRAY_WITH_IDENTIFIER = chain([/\[/, /[a-zA-Z_$]/, /\]/]);
 export const LDAP_FILTER_CONCAT = chain([/ldap/, /filter/, /\+/]);
 const FILE_OP = /(readFile|writeFile|readFileSync|writeFileSync|open|createReadStream|createWriteStream)\s*\(/;
@@ -180,6 +181,10 @@ export class OwaspScanner {
     const lines = content.split('\n');
     // Comments and string/regex bodies blanked, for rules that must match code (same line count as `lines`).
     const codeLines = codeView(content, filePath).split('\n');
+    // In JS/TS, `x.exec(…)` is RegExp.prototype.exec unless the file loads a process API; then any receiver counts
+    // (`proc.exec(…)`, `require('child_process').exec(…)`).
+    const receiverRule = (language === 'javascript' || language === 'typescript') &&
+      !/\b(?:child_process|shelljs)\b/.test(content) ? 1 : 0;
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -193,7 +198,7 @@ export class OwaspScanner {
       findings.push(...this.checkCryptography(line, filePath, lineNum, language, lines, i));
 
       // A03: Injection
-      findings.push(...this.checkInjection(line, code, filePath, lineNum, language));
+      findings.push(...this.checkInjection(line, code, filePath, lineNum, receiverRule));
 
       // A04: Insecure Design
       findings.push(...this.checkInsecureDesign(line, filePath, lineNum, language));
@@ -266,8 +271,9 @@ export class OwaspScanner {
         description: 'File operation with filename/path variable - potential path traversal',
         suggestion: 'Validate and sanitize file paths, use path.join() and restrict to allowed directories',
       });
-    } else if (!isSanitized && /\.\.\/|\.\.\\/.test(line)) {
-      // A `../` that names a source module (`import … from '../x'`, `require('../x')`) is not a runtime path.
+    } else if (!MODULE_ANCHORED_PATH.test(line) && /\.\.\/|\.\.\\/.test(line)) {
+      // A `../` that names a source module (`import … from '../x'`, `require('../x')`), or a path built from the
+      // module's own directory, is not a runtime path.
       const runtimeText = withoutModuleSpecifiers(line, code);
       if (/\.\.\/|\.\.\\/.test(runtimeText) && /file|path|dir|read|write/i.test(runtimeText)) {
         findings.push({
@@ -382,7 +388,7 @@ export class OwaspScanner {
   /**
    * A03: Injection
    */
-  private checkInjection(line: string, code: string, file: string, lineNum: number, language: string): Finding[] {
+  private checkInjection(line: string, code: string, file: string, lineNum: number, receiverRule: 0 | 1): Finding[] {
     const findings: Finding[] = [];
 
     // SQL Injection
@@ -410,7 +416,7 @@ export class OwaspScanner {
     }
 
     // Command Injection: matched on the code view, so a shell call quoted in a string, regex or comment does not count.
-    const js = language === 'javascript' || language === 'typescript' ? 1 : 0;
+    const js = receiverRule;
     const shellCallConcat = js ? JS_COMMAND_CONCAT : COMMAND_CONCAT;
     const shellCallTemplate = js ? JS_COMMAND_TEMPLATE : COMMAND_TEMPLATE;
     if (shellCallConcat.test(code) || shellCallTemplate.test(code)) {

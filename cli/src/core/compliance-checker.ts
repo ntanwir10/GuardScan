@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { isGuardScanReport, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
 import { chain } from './owasp-scanner';
-import { codeView } from './source-analysis';
+import { codeView, withFieldNames } from './source-analysis';
 
 export interface ComplianceViolation {
   standard: 'GDPR' | 'HIPAA' | 'PCI-DSS' | 'SOC2' | 'General';
@@ -107,14 +107,14 @@ export function hasCardDigits(line: string): boolean {
   return false;
 }
 
-// A credential-named identifier (`dbPassword`, or `apiKey` with a type annotation) assigned a non-empty quoted string.
-// Comparisons (`key === 'PATH'`, `typeKeyword !== 'struct'`) and longer names (`keys`, `keyword`) do not count.
-const CREDENTIAL_ASSIGNMENT = /(?:password|secret|key)\s*(?::\s*[\w.<>[\]|]+\s*)?(?<![!=<>])=(?!=)\s*(['"])(?!\1)/i;
+// A credential-named identifier (`dbPassword`, `SECRET_KEY_BASE`, or `apiKey` with a type annotation) assigned a
+// non-empty quoted string. Comparisons (`key === 'PATH'`, `typeKeyword !== 'struct'`) do not count.
+const CREDENTIAL_ASSIGNMENT = /(?:password|secret|key)[\w$]{0,30}\s*(?::\s*[\w.<>[\]|]+\s*)?(?<![!=<>])=(?!=)\s*(['"])(?!\1)/i;
 
 // Word-line patterns (see wordLine). Two-piece ones use chain() so they stay linear on long lines.
 const PCI_CARD_NUMBER = chain([/\b(?:card|credit|debit)\b/, /\bnumbers?\b/]);
-const PCI_CVV = /\b(?:cvv|cvc|security code)\b/;
-const PCI_EXPIRY = /\b(?:exp|expiry|expiration) date\b/;
+const PCI_CVV = /\b(?:cvv|cvc|security code|securitycode)\b/;
+const PCI_EXPIRY = /\b(?:exp|expiry|expiration) date\b|\bexpiry\b/;
 const PCI_CARD_IN_LOG = chain([/\b(?:log|logger|logging|console|print|println|printf)\b/, /\b(?:card|credit)\b/]);
 const PCI_PAYMENT_DATA = /\b(?:payments?|cards?|transactions?)\b/;
 const PHI_HEALTH = /\b(?:medical|health|healthcare|diagnosis|diagnoses|treatments?|prescriptions?|patients?)\b/;
@@ -149,8 +149,9 @@ export class ComplianceChecker {
       try {
         const content = fs.readFileSync(file, 'utf-8');
         const language = this.detectLanguage(file);
-        // Keyword rules read code (comments, strings and regex bodies blanked); JSON, YAML and SQL stay as written.
-        const code = codeView(content, file);
+        // Keyword rules read code with field-name strings kept (`form["card_number"]`) and comments, prose strings and
+        // regex bodies blanked; JSON, YAML and SQL stay as written.
+        const code = withFieldNames(content, codeView(content, file));
 
         violations.push(...this.checkGDPR(file, content, code, language));
         violations.push(...this.checkHIPAA(file, content, code, language));
@@ -303,7 +304,7 @@ export class ComplianceChecker {
       }
 
       // Missing consent mechanism
-      if (/(collect|store|process).*user.*data/i.test(code) && !/consent/i.test(content) && once('consent')) {
+      if (/(collect|store|process).*user.*data/i.test(line) && !/consent/i.test(content) && once('consent')) {
         violations.push({
           standard: 'GDPR',
           type: 'Missing Consent Mechanism',
@@ -317,7 +318,7 @@ export class ComplianceChecker {
       }
 
       // Data retention without expiry
-      if (/(create|insert|save).*user/i.test(code) && !/retention|expire|delete|ttl/i.test(content) && once('retention')) {
+      if (/(create|insert|save).*user/i.test(line) && !/retention|expire|delete|ttl/i.test(content) && once('retention')) {
         violations.push({
           standard: 'GDPR',
           type: 'Missing Data Retention Policy',
@@ -331,7 +332,7 @@ export class ComplianceChecker {
       }
 
       // Missing right to erasure (right to be forgotten)
-      if (/(user|profile|account).*delete/i.test(code) && !/cascade|purge|permanent/i.test(content) && once('erasure')) {
+      if (/(user|profile|account).*delete/i.test(line) && !/cascade|purge|permanent/i.test(content) && once('erasure')) {
         violations.push({
           standard: 'GDPR',
           type: 'Incomplete Data Deletion',
@@ -345,7 +346,7 @@ export class ComplianceChecker {
       }
 
       // Missing data portability
-      if (/(export|download).*user.*data/i.test(code) && !/structured|json|csv|xml/i.test(content) && once('portability')) {
+      if (/(export|download).*user.*data/i.test(line) && !/structured|json|csv|xml/i.test(content) && once('portability')) {
         violations.push({
           standard: 'GDPR',
           type: 'Missing Data Portability',
@@ -373,7 +374,7 @@ export class ComplianceChecker {
       }
 
       // Missing audit logging
-      if (/(update|modify|delete|access).*user/i.test(code) && !/log|audit|track/i.test(content) && once('audit')) {
+      if (/(update|modify|delete|access).*user/i.test(line) && !/log|audit|track/i.test(content) && once('audit')) {
         violations.push({
           standard: 'GDPR',
           type: 'Missing Audit Trail',
@@ -447,7 +448,7 @@ export class ComplianceChecker {
       }
 
       // Missing audit controls
-      if (/(access|view|update|delete).*patient/i.test(code) && !/audit|log/i.test(content) && once('audit')) {
+      if (/(access|view|update|delete).*patient/i.test(line) && !/audit|log/i.test(content) && once('audit')) {
         violations.push({
           standard: 'HIPAA',
           type: 'Missing Audit Controls',
@@ -461,7 +462,7 @@ export class ComplianceChecker {
       }
 
       // Transmission security
-      if (/(send|transmit|transfer).*patient/i.test(code) && !/https|tls|ssl|encrypt/i.test(line)) {
+      if (/(send|transmit|transfer).*patient/i.test(line) && !/https|tls|ssl|encrypt/i.test(line)) {
         violations.push({
           standard: 'HIPAA',
           type: 'Insecure PHI Transmission',
@@ -489,7 +490,7 @@ export class ComplianceChecker {
       }
 
       // Missing integrity controls
-      if (/(update|modify).*patient/i.test(code) && !/hash|checksum|verify/i.test(content) && once('integrity')) {
+      if (/(update|modify).*patient/i.test(line) && !/hash|checksum|verify/i.test(content) && once('integrity')) {
         violations.push({
           standard: 'HIPAA',
           type: 'Missing Integrity Controls',
@@ -503,7 +504,7 @@ export class ComplianceChecker {
       }
 
       // Breach notification missing
-      if (/(leak|breach|unauthorized|exposed).*patient/i.test(code) && !/notify|alert|incident/i.test(content) && once('breach')) {
+      if (/(leak|breach|unauthorized|exposed).*patient/i.test(line) && !/notify|alert|incident/i.test(content) && once('breach')) {
         violations.push({
           standard: 'HIPAA',
           type: 'Missing Breach Notification',

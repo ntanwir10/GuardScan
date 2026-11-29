@@ -1,34 +1,36 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
-import { codeView } from './source-analysis';
+import { codeView, withFieldNames } from './source-analysis';
 
 const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // Route definitions, matched on the code view (comments and string bodies blanked, quotes kept). Dotted forms must
 // pass a path literal that starts with `/`, so `app.get('env')`, `map.delete(key)` and `@patch('mod.fn')` do not count.
 // The dotted form also covers Flask/FastAPI `@app.route('/x')` and `@router.get('/x')`.
-const DOTTED_ROUTE = /(?<![\w$.])(?:this\.)?(?:app|router)\.(get|post|put|patch|delete|all|route)\s*\(\s*['"`]/;
+const DOTTED_ROUTE = /(?<![\w$.])(?:this\.)?([\w$]+)\.(get|post|put|patch|delete|all|route)\s*\(\s*['"`]/;
 const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete)\s*\(\s*['"]/;
 const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete)(?:Mapping)?\s*\(/;
-const ANY_ROUTE = new RegExp([DOTTED_ROUTE, LOWER_DECORATOR_ROUTE, VERB_DECORATOR_ROUTE].map(r => r.source).join('|'));
 
 interface Route {
   verb: string;
-  /** `app.delete(…)` style, as the destructive-method check has always required. */
+  /** `x.delete('/path', …)` on any receiver, as the destructive-method check has always accepted (`fastify.delete`). */
   dotted: boolean;
+  /** A decorator, or a receiver named like an app or router (`app`, `usersRouter`), as the auth and rate-limit checks require. */
+  framework: boolean;
 }
 
 /** The route this line defines, if any. `code` is the line's code view; `line` the raw text at the same offsets. */
 function routeOn(code: string, line: string): Route | undefined {
-  for (const [pattern, dotted, needsPath] of [
-    [DOTTED_ROUTE, true, true], [LOWER_DECORATOR_ROUTE, false, true], [VERB_DECORATOR_ROUTE, false, false],
-  ] as const) {
-    const match = pattern.exec(code);
-    if (match && (!needsPath || line[match.index + match[0].length] === '/')) {
-      return {verb: match[1].toLowerCase(), dotted};
-    }
+  const dotted = DOTTED_ROUTE.exec(code);
+  if (dotted && line[dotted.index + dotted[0].length] === '/') {
+    return {verb: dotted[2].toLowerCase(), dotted: true, framework: /app|router/i.test(dotted[1])};
   }
-  return undefined;
+  const lower = LOWER_DECORATOR_ROUTE.exec(code);
+  if (lower && line[lower.index + lower[0].length] === '/') {
+    return {verb: lower[1], dotted: false, framework: true};
+  }
+  const verb = VERB_DECORATOR_ROUTE.exec(code);
+  return verb ? {verb: verb[1].toLowerCase(), dotted: false, framework: true} : undefined;
 }
 
 export interface APIFinding {
@@ -55,12 +57,11 @@ export class APIScanner {
         const language = this.detectLanguage(file);
         const code = codeView(content, file);
 
-        // REST checks only for files that are API code by name or define a route; the rest run on every code file.
-        if (this.isAPIFile(path.basename(file)) || ANY_ROUTE.test(code)) {
-          findings.push(...this.scanRESTAPI(file, content, code, language));
-        }
+        // REST checks only for API code (by path, such as controllers/ or *.routes.ts) or a file that defines a
+        // route; the GraphQL and general checks run on every code file.
+        findings.push(...this.scanRESTAPI(file, content, code, language, this.isAPIFile(path.relative(repoPath, file))));
         findings.push(...this.scanGraphQL(file, content, language));
-        findings.push(...this.scanGeneralAPI(file, content, code, language));
+        findings.push(...this.scanGeneralAPI(file, content, withFieldNames(content, code), language));
       } catch {
         onSkippedInput();
       }
@@ -137,19 +138,21 @@ export class APIScanner {
   /**
    * Scan for REST API vulnerabilities
    */
-  private scanRESTAPI(file: string, content: string, codeContent: string, language: string): APIFinding[] {
+  private scanRESTAPI(file: string, content: string, codeContent: string, language: string, apiFile: boolean): APIFinding[] {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
     const codeLines = codeContent.split('\n');
+    const routes = lines.map((line, i) => routeOn(codeLines[i] ?? line, line));
+    if (!apiFile && !routes.some(Boolean)) {return findings;}
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const code = codeLines[i] ?? line;
       const lineNum = i + 1;
-      const route = routeOn(code, line);
+      const route = routes[i];
 
       // Missing authentication/authorization
-      if (route && this.isMissingAuth(lines, i)) {
+      if (route?.framework && this.isMissingAuth(lines, i)) {
         findings.push({
           type: 'Missing Authentication',
           file,
@@ -162,7 +165,7 @@ export class APIScanner {
       }
 
       // Missing rate limiting
-      if (route && this.isMissingRateLimit(lines, i)) {
+      if (route?.framework && this.isMissingRateLimit(lines, i)) {
         findings.push({
           type: 'Missing Rate Limiting',
           file,

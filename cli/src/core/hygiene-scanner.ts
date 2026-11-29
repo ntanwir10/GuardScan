@@ -567,19 +567,24 @@ function shellCode(script: string, powershell = false): string {
 }
 
 const SHELL_FILE_EXTENSIONS = new Set(['.sh', '.bash', '.zsh']);
-/** A quote right after `eval` or `sh -c` opens a command, not data. Tested on a short bounded tail only. */
-const COMMAND_STRING_PREFIX = /(?:\beval|\b(?:ba|z|da|k)?sh\s{1,3}(?:-[a-z]{1,3}\s{1,3}){0,2}-[a-z]{0,3}c)\s{1,3}$/;
+const PIPED_TO_SHELL = /^[^\n;&|]{0,400}\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
+
+const ECHO_COMMAND = /^\s{0,32}(?:echo|printf)\b/;
+const SEGMENT_BREAK = '\n;&|(';
 
 /**
- * Same-length copy of a shell script with plain quoted strings blanked (newlines kept, so line numbers hold).
- * Strings after `eval` or `sh -c`, and anything inside `$(...)` or backticks, stay visible because they run.
- * One linear pass; shortcut: heredoc bodies and `ssh host '...'` strings are treated as plain quoting.
+ * Same-length copy of a shell script with the quoted arguments of `echo`/`printf` blanked (newlines kept, so line
+ * numbers hold): text a script prints is not a command it runs. Every other string (`sh -c '…'`, `eval "…"`,
+ * `ssh host '…'`, `su -c "…"`), anything inside `$(...)` or backticks, and printed text piped into a shell
+ * (`echo '…' | bash`) stay visible. One linear pass.
  */
 function maskShellData(text: string): string {
   // One element per UTF-16 unit, so indexes match `text` (Array.from would merge surrogate pairs).
   const out = text.split('');
   const blank = (i: number): void => {if (i < out.length && out[i] !== '\n') {out[i] = ' ';}};
-  const frames: {quote: string; end: string; depth: number; keep: boolean}[] = [{quote: '', end: '', depth: 0, keep: true}];
+  // `segment` is where the frame's current command starts, so the echo/printf test is constant-time per quote.
+  const frames: {quote: string; end: string; depth: number; keep: boolean; start: number; segment: number}[] =
+    [{quote: '', end: '', depth: 0, keep: true, start: 0, segment: 0}];
   for (let i = 0; i < text.length; i++) {
     const frame = frames[frames.length - 1];
     const ch = text[i];
@@ -588,18 +593,24 @@ function maskShellData(text: string): string {
       if (masked) {blank(i); blank(i + 1);}
       i++;
     } else if (frame.quote) {
-      if (ch === frame.quote) {frame.quote = '';}
-      else if (frame.quote === '"' && (ch === '`' || (ch === '$' && text[i + 1] === '('))) {
-        frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true});
+      if (ch === frame.quote) {
+        frame.quote = '';
+        // Printed text piped into a shell runs: put the string back.
+        if (!frame.keep && PIPED_TO_SHELL.test(text.slice(i + 1, i + 401))) {
+          for (let k = frame.start; k <= i; k++) {out[k] = text[k];}
+        }
+      } else if (frame.quote === '"' && (ch === '`' || (ch === '$' && text[i + 1] === '('))) {
+        frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '$' ? 2 : 1)});
         if (ch === '$') {i++;}
       } else if (masked) {blank(i);}
     } else if (ch === frame.end && frames.length > 1 && (frame.end !== ')' || frame.depth === 0)) {
       frames.pop();
     } else if (ch === '"' || ch === "'") {
       frame.quote = ch;
-      frame.keep = COMMAND_STRING_PREFIX.test(text.slice(Math.max(0, i - 40), i));
+      frame.start = i;
+      frame.keep = !ECHO_COMMAND.test(text.slice(frame.segment, Math.min(i, frame.segment + 40)));
     } else if (ch === '`' || (ch === '$' && text[i + 1] === '(')) {
-      frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true});
+      frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '$' ? 2 : 1)});
       if (ch === '$') {i++;}
     } else if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) {
       const eol = text.indexOf('\n', i);
@@ -607,6 +618,8 @@ function maskShellData(text: string): string {
     } else if (frame.end === ')') {
       if (ch === '(') {frame.depth++;} else if (ch === ')') {frame.depth--;}
     }
+    const top = frames[frames.length - 1];
+    if (!top.quote && SEGMENT_BREAK.includes(text[i])) {top.segment = i + 1;}
   }
   // A quote still open at the end is not a string the shell would accept; scan the raw text rather than hide the tail.
   return frames.some(frame => frame.quote !== '') ? text : out.join('');

@@ -355,3 +355,65 @@ describe('code view on hostile long lines', () => {
     expect(at(owasp('broken.ts', 'eval(userInput);\nconst open = `never closed\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
   });
 });
+
+// ---------------------------------------------------------------------------
+// True positives that the first cut of these rules lost (found by probing main against the branch)
+// ---------------------------------------------------------------------------
+
+describe('keeps review-probe true positives', () => {
+  it.each([
+    ['cmd.js', "require('child_process').exec('rm ' + d);"],
+    ['cmd.js', "import * as proc from 'child_process';\nproc.exec('ls ' + d);"],
+  ])('keeps shell calls on any receiver in a file that loads child_process: %s %s', (file, content) => {
+    expect(at(owasp(file, `${content}\n`), 'command-injection').map(([, severity]) => severity)).toContain('critical');
+  });
+
+  it('keeps RegExp.exec silent in a file that does not load a process API', () => {
+    expect(at(owasp('re.js', "const m = /x/.exec('a' + b);\n"), 'command-injection')).toEqual([]);
+  });
+
+  it('keeps a naive ../ strip next to path.join', () => {
+    expect(at(owasp('p.ts', "const p = path.join(root, name.replace('../', ''));\n"), 'path-traversal')).toEqual([[1, 'high']]);
+  });
+
+  it('keeps routes on named routers and destructive routes on any server', async () => {
+    const named = await api('users.js', "usersRouter.delete('/users/:id', h);\n");
+    expect(at(named, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(named, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it('keeps destructive routes on any server object', async () => {
+    expect(at(await api('server.js', "fastify.delete('/x', h);\n"), 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it('treats a file under controllers/ as API code', async () => {
+    expect(at(await api('controllers/users.js', 'const name = req.body.name;\n'), 'Missing Input Validation')).toEqual([[1, 'high']]);
+  });
+
+  it.each([
+    ['pay.py', 'charge(request.form["card_number"])'],
+    ['pay.php', "<?php\nsave($_POST['card_number']);"],
+    ['pay.js', "const n = req.body['cardNumber'];"],
+    ['exp.js', 'const exp = card.cardExpiry;'],
+    ['cvc.js', 'const c = form.securitycode;'],
+  ])('keeps cardholder field names, including string subscripts: %s', async (file, content) => {
+    expect((await compliance(file, `${content}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it.each([
+    ['log.py', 'print(os.environ["API_TOKEN"])'],
+    ['log.js', "console.log(req.headers['authorization']);"],
+  ])('keeps sensitive values named by a string subscript in logs: %s', async (file, line) => {
+    expect(at(await api(file, `${line}\n`), 'Sensitive Data in Logs')).toEqual([[1, 'high']]);
+  });
+
+  it('keeps credential names with a suffix', async () => {
+    const violations = await compliance('cfg.py', 'SECRET_KEY_BASE = "abc123"\nprivate_key_pem = "xyz"\npassword1 = "hunter2"\n');
+    expect(violations.filter(v => v.type === 'Hardcoded Credentials').map(v => v.line)).toEqual([1, 2, 3]);
+  });
+
+  it('keeps GDPR operation rules that read route paths', async () => {
+    const violations = await compliance('users.js', "usersRouter.delete('/users/:id', h);\n");
+    expect(violations.map(v => v.type)).toContain('Missing Audit Trail');
+  });
+});

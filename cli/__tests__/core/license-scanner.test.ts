@@ -178,12 +178,14 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     ]);
   });
 
-  it('keeps Unknown at high risk once registry and tool resolution ran (true positive)', () => {
-    const scanner = new LicenseScanner() as unknown as {
-      calculateRisk(license: string, category: string, projectType: string, resolved: boolean): string;
-    };
-    expect(scanner.calculateRisk('Unknown', 'unknown', 'proprietary', true)).toBe('high');
-    expect(scanner.calculateRisk('Unknown', 'unknown', 'proprietary', false)).toBe('medium');
+  it('keeps Unknown at high risk when not offline (true positive)', async () => {
+    const report = await new LicenseScanner().scan(repository, 'proprietary', {
+      inventory: inventory(repository, [coordinate({ name: 'missing', dependencyPaths: ['node_modules/missing'] })]),
+    });
+
+    expect(report.findings).toEqual([
+      expect.objectContaining({ package: 'missing', license: 'Unknown', risk: 'high' }),
+    ]);
   });
 
   it('keeps an explicit UNLICENSED declaration at high risk (true positive)', async () => {
