@@ -1,0 +1,36 @@
+name: Action test
+
+on:
+  pull_request:
+    paths:
+      - action.yml
+      - .github/workflows/action-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-fixture:
+    # The release pull request pins a CLI version that npm does not have until it is published.
+    if: ${{ github.head_ref != 'release-please--branches--main' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      # GuardScan scans the enclosing git repository, so give the fixture its own.
+      - name: Prepare fixture repository
+        run: |
+          cp -r .github/action-test-fixture fixture-run
+          git -C fixture-run init -q
+      - uses: ./
+        with:
+          offline: "true"
+          upload-sarif: "false"
+          working-directory: fixture-run
+          sarif-file: guardscan-fixture.sarif
+      - name: Assert SARIF was produced
+        run: |
+          test -s guardscan-fixture.sarif
+          node -e 'const s=JSON.parse(require("fs").readFileSync("guardscan-fixture.sarif","utf8"));if(!s.version||!Array.isArray(s.runs))process.exit(1)'

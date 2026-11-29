@@ -8,7 +8,17 @@
       "release-type": "node",
       "package-name": "guardscan",
       "changelog-path": "CHANGELOG.md",
-      "include-component-in-tag": false
+      "include-component-in-tag": false,
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "/action.yml"
+        },
+        {
+          "type": "generic",
+          "path": "/docs/OFFLINE_AND_CI.md"
+        }
+      ]
     }
   }
 }
