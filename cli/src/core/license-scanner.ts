@@ -203,8 +203,9 @@ export class LicenseScanner {
       this.findingFromCoordinate(repoPath, coordinate)
     );
     let findings = this.mergeFindings(localFindings);
+    const resolved = !options.offline && options.runProjectCode === true;
 
-    if (!options.offline && options.runProjectCode === true) {
+    if (resolved) {
       // Scan different ecosystems
       const enrichment = filterLicenseEnrichment([
         ...await this.scanNpm(repoPath, options.networkIsolation),
@@ -222,7 +223,7 @@ export class LicenseScanner {
 
     // Calculate risk for each finding
     findings.forEach(finding => {
-      finding.risk = this.calculateRisk(finding.license, finding.category, projectType);
+      finding.risk = this.calculateRisk(finding.license, finding.category, projectType, resolved);
     });
 
     // Check compatibility
@@ -740,7 +741,8 @@ export class LicenseScanner {
   private calculateRisk(
     license: string,
     category: string,
-    projectType: 'proprietary' | 'open-source'
+    projectType: 'proprietary' | 'open-source',
+    resolved = false
   ): 'critical' | 'high' | 'medium' | 'low' | 'info' {
     const normalized = this.normalizeLicense(license);
 
@@ -753,13 +755,13 @@ export class LicenseScanner {
       }
     }
 
-    // High risks
-    if (normalized === 'UNLICENSED') {
+    // High risks. 'Unknown' after registry and tool resolution ran is risky; without that pass (offline, or no
+    // project tooling) it only means local metadata was missing, which is a coverage gap rather than a license.
+    if (normalized === 'UNLICENSED' || (normalized === 'Unknown' && resolved)) {
       return 'high';
     }
 
     // Medium risks
-    // 'Unknown' means no license was resolved (no installed metadata, or none declared); the two are not told apart.
     if (normalized === 'Unknown') {
       return 'medium';
     }

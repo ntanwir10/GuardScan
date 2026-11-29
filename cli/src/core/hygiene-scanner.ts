@@ -576,7 +576,8 @@ const COMMAND_STRING_PREFIX = /(?:\beval|\b(?:ba|z|da|k)?sh\s{1,3}(?:-[a-z]{1,3}
  * One linear pass; shortcut: heredoc bodies and `ssh host '...'` strings are treated as plain quoting.
  */
 function maskShellData(text: string): string {
-  const out = Array.from(text);
+  // One element per UTF-16 unit, so indexes match `text` (Array.from would merge surrogate pairs).
+  const out = text.split('');
   const blank = (i: number): void => {if (i < out.length && out[i] !== '\n') {out[i] = ' ';}};
   const frames: {quote: string; end: string; depth: number; keep: boolean}[] = [{quote: '', end: '', depth: 0, keep: true}];
   for (let i = 0; i < text.length; i++) {
@@ -607,7 +608,8 @@ function maskShellData(text: string): string {
       if (ch === '(') {frame.depth++;} else if (ch === ')') {frame.depth--;}
     }
   }
-  return out.join('');
+  // A quote still open at the end is not a string the shell would accept; scan the raw text rather than hide the tail.
+  return frames.some(frame => frame.quote !== '') ? text : out.join('');
 }
 
 function inlineShellScript(shell: string, args: unknown[]): string | undefined {

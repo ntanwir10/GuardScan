@@ -178,6 +178,14 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     ]);
   });
 
+  it('keeps Unknown at high risk once registry and tool resolution ran (true positive)', () => {
+    const scanner = new LicenseScanner() as unknown as {
+      calculateRisk(license: string, category: string, projectType: string, resolved: boolean): string;
+    };
+    expect(scanner.calculateRisk('Unknown', 'unknown', 'proprietary', true)).toBe('high');
+    expect(scanner.calculateRisk('Unknown', 'unknown', 'proprietary', false)).toBe('medium');
+  });
+
   it('keeps an explicit UNLICENSED declaration at high risk (true positive)', async () => {
     fs.mkdirSync(path.join(repository, 'node_modules', 'closed'), { recursive: true });
     fs.writeFileSync(path.join(repository, 'node_modules', 'closed', 'package.json'), JSON.stringify({

