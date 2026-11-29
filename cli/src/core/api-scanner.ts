@@ -209,7 +209,7 @@ export class APIScanner {
 
       // Missing authentication/authorization
       // A multi-line registration lists its middleware on the following lines.
-      const argsEnd = framework ? callEnd(codeLines, i) : i;
+      const argsEnd = routes[i].length > 0 ? callEnd(codeLines, i) : i;
       if (framework && this.isMissingAuth(lines, i, argsEnd)) {
         findings.push({
           type: 'Missing Authentication',
@@ -236,7 +236,7 @@ export class APIScanner {
       }
 
       // Insecure HTTP methods: a DELETE/PUT/PATCH route definition, not any `.delete(` call (Map, cache and ORM calls).
-      if (routes[i].some(route => route.server && /^(delete|put|patch)$/.test(route.verb)) && !this.hasAuthCheck(lines, i)) {
+      if (routes[i].some(route => route.server && /^(delete|put|patch)$/.test(route.verb)) && !this.hasAuthCheck(lines, i, argsEnd)) {
         findings.push({
           type: 'Unprotected Destructive Operation',
           file,
@@ -554,8 +554,8 @@ export class APIScanner {
   /**
    * Check if there's an auth check in surrounding context
    */
-  private hasAuthCheck(lines: string[], index: number): boolean {
-    const contextLines = lines.slice(Math.max(0, index - 5), Math.min(lines.length, index + 5)).join('\n');
+  private hasAuthCheck(lines: string[], index: number, argsEnd = index): boolean {
+    const contextLines = lines.slice(Math.max(0, index - 5), Math.min(lines.length, Math.max(index + 5, argsEnd + 1))).join('\n');
     return /(authenticate|authorize|checkAuth|requireAuth|isAuthenticated|@auth)/i.test(contextLines);
   }
 

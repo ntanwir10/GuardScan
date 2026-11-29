@@ -652,6 +652,11 @@ describe('tenth-review cases', () => {
     expect(at(findings, 'Missing Rate Limiting')).toEqual([]);
   });
 
+  it('reads auth middleware late in a long destructive registration', async () => {
+    const findings = await api('server.js', longRoute('').replace('  handler', '  requireAuth,\n  handler'));
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([]);
+  });
+
   it('still reports a long unprotected registration', async () => {
     const findings = await api('server.js', longRoute(''));
     expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
