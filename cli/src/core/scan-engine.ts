@@ -93,7 +93,7 @@ function customRuleOutput(findings: Finding[], diagnostics: RuleDiagnostic[], ru
     findings,
     error: {
       code: codes.length === 1 ? codes[0] : 'CUSTOM_RULES_PARTIAL',
-      message: `Custom-rule coverage incomplete (${codes.join(', ')}).`,
+      message: `Custom-rule coverage incomplete (${codes.join(', ')}).${diagnostics.length === 1 ? ` ${diagnostics[0].message}` : ''}`,
       retryable: codes.some(code => code === 'RULE_TIMEOUT' || code === 'SEMGREP_TIMEOUT' || code === 'RULE_INPUT_UNREADABLE'),
     },
   };

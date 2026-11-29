@@ -11,6 +11,11 @@ export const AWS_ACCESS_KEY_PATTERN = /AKIA[0-9A-Z]{16}/g;
 const MAX_SECRET_LINE_FRAGMENT_CHARS = 256 * 1024;
 const SECRET_LINE_OVERLAP_CHARS = 1024;
 const PRIVATE_KEY_BLOCK = /^-----BEGIN ((?:RSA |OPENSSH |DSA |EC )?PRIVATE KEY)-----[ \t]*\r?\n((?:[A-Za-z0-9+/=]{1,80}[ \t]*\r?\n){1,1024})-----END \1-----[ \t]*\r?$/gm;
+// `git show` prefixes every hunk line with a one-character diff marker.
+const DIFF_PRIVATE_KEY_BLOCK = /^[-+ ]-----BEGIN ((?:RSA |OPENSSH |DSA |EC )?PRIVATE KEY)-----[ \t]*\r?\n((?:[-+ ][A-Za-z0-9+/=]{1,80}[ \t]*\r?\n){1,1024})[-+ ]-----END \1-----[ \t]*\r?$/gm;
+const PRIVATE_KEY_BEGIN_LINE = /^-----BEGIN ((?:RSA |OPENSSH |DSA |EC )?PRIVATE KEY)-----[ \t]*$/;
+const PRIVATE_KEY_BODY_LINE = /^[A-Za-z0-9+/=]{1,80}[ \t]*$/;
+const MAX_PRIVATE_KEY_BODY_LINES = 1024;
 export const SECRET_IGNORED_DIRECTORIES: ReadonlySet<string> = new Set([
   '.git', '.guardscan', 'node_modules', 'vendor', 'dist', 'build', 'coverage', 'target',
 ]);
@@ -158,7 +163,7 @@ export class SecretsDetector {
             maxBuffer: SECURITY_CONSTANTS.GIT_HISTORY_DIFF_MAX_BYTES,
           });
 
-          const commitFindings = this.scanContent(`commit:${commit.substring(0, 8)}`, diff);
+          const commitFindings = this.scanContent(`commit:${commit.substring(0, 8)}`, diff, true);
           findings.push(...commitFindings);
         } catch {
           onSkippedInput();
@@ -172,7 +177,7 @@ export class SecretsDetector {
   }
 
   /** Scan text for secrets; `file` is reported as given, so pass a repository-relative path for index content. */
-  scanContent(file: string, content: string): SecretFinding[] {
+  scanContent(file: string, content: string, diffMarkers = false): SecretFinding[] {
     const findings: SecretFinding[] = [];
     const lines = content.split('\n');
 
@@ -180,17 +185,17 @@ export class SecretsDetector {
       findings.push(...this.scanLine(file, lines[i], i + 1));
     }
 
-    this.attachMarkerDigests(content, lines, findings);
+    this.attachMarkerDigests(content, lines, findings, diffMarkers);
     return findings;
   }
 
-  private attachMarkerDigests(content: string, lines: string[], findings: SecretFinding[]): void {
+  private attachMarkerDigests(content: string, lines: string[], findings: SecretFinding[], diffMarkers: boolean): void {
     const keys = findings.filter(finding => finding.type === 'Private Key');
     if (keys.length) {
       let line = 1;
       let offset = 0;
       let keyIndex = 0;
-      for (const match of content.matchAll(PRIVATE_KEY_BLOCK)) {
+      for (const match of content.matchAll(diffMarkers ? DIFF_PRIVATE_KEY_BLOCK : PRIVATE_KEY_BLOCK)) {
         while (offset < match.index) {
           offset += lines[line - 1].length + 1;
           line++;
@@ -198,7 +203,7 @@ export class SecretsDetector {
         while (keys[keyIndex]?.line < line) {keyIndex++;}
         const key = keys[keyIndex];
         if (key?.line === line) {
-          secretDigests.set(key, new Set([crypto.createHash('sha256').update(match[2].replace(/\s/g, '')).digest('hex')]));
+          secretDigests.set(key, new Set([crypto.createHash('sha256').update((diffMarkers ? match[2].replace(/^[-+ ]/gm, '') : match[2]).replace(/\s/g, '')).digest('hex')]));
         }
       }
     }
@@ -228,8 +233,26 @@ export class SecretsDetector {
     const stream = fs.createReadStream(file, {highWaterMark: 64 * 1024});
     let pending = '';
     let lineNumber = 1;
-    const record = (fragment: string): void => {
-      for (const finding of this.scanLine(file, fragment.replace(/\r$/, ''), lineNumber)) {
+    // Bounded multiline capture of a PEM block so its digest equals the small-file digest.
+    let block: {type: string; line: number; body: string[]} | undefined;
+    const trackBlock = (text: string, whole: boolean): void => {
+      const begin = whole ? PRIVATE_KEY_BEGIN_LINE.exec(text) : null;
+      if (block && whole && text.replace(/[ \t]+$/, '') === `-----END ${block.type}-----`) {
+        const finding = findings.find(f => f.type === 'Private Key' && f.line === block!.line);
+        if (finding && block.body.length) {
+          secretDigests.set(finding, new Set([crypto.createHash('sha256').update(block.body.join('').replace(/\s/g, '')).digest('hex')]));
+        }
+        block = undefined;
+      } else if (block && whole && PRIVATE_KEY_BODY_LINE.test(text) && block.body.length < MAX_PRIVATE_KEY_BODY_LINES) {
+        block.body.push(text);
+      } else {
+        block = begin ? {type: begin[1], line: lineNumber, body: []} : undefined;
+      }
+    };
+    const record = (fragment: string, whole = true): void => {
+      const text = fragment.replace(/\r$/, '');
+      trackBlock(text, whole);
+      for (const finding of this.scanLine(file, text, lineNumber)) {
         const key = [finding.type, finding.line, finding.secret, finding.severity].join('\0');
         const existing = seen.get(key);
         if (existing) {
@@ -251,7 +274,7 @@ export class SecretsDetector {
           continue;
         }
         if (pending.length > MAX_SECRET_LINE_FRAGMENT_CHARS) {
-          record(pending.slice(0, MAX_SECRET_LINE_FRAGMENT_CHARS));
+          record(pending.slice(0, MAX_SECRET_LINE_FRAGMENT_CHARS), false);
           pending = pending.slice(MAX_SECRET_LINE_FRAGMENT_CHARS - SECRET_LINE_OVERLAP_CHARS);
           continue;
         }

@@ -109,7 +109,9 @@ const RUN_TIMEOUT_MS = 30_000;
 const RULE_LIMIT = 256;
 const SOURCE_EXTENSIONS: Record<string, string[]> = {
   typescript: ['ts', 'tsx', 'mts', 'cts'], javascript: ['js', 'jsx', 'mjs', 'cjs'], python: ['py'], java: ['java'],
-  go: ['go'], rust: ['rs'], ruby: ['rb'],
+  go: ['go'], rust: ['rs'], ruby: ['rb'], yaml: ['yml', 'yaml'], json: ['json'], kotlin: ['kt', 'kts'],
+  csharp: ['cs'], php: ['php'], scala: ['scala'], swift: ['swift'], bash: ['sh', 'bash'], c: ['c', 'h'],
+  cpp: ['cc', 'cpp', 'cxx', 'hpp', 'h'], html: ['html', 'htm'], terraform: ['tf'],
 };
 const DEFAULT_SEMGREP_LANGUAGES = ['javascript', 'typescript'];
 
@@ -186,7 +188,9 @@ export class RuleEngine {
       const dir = fs.realpathSync(path.join(root, this.RULES_DIR));
       if (isWithinRoot(root, dir)) {return this.loadCustomRules(dir);}
     } catch (error) {
-      if (!required && (error as NodeJS.ErrnoException).code === 'ENOENT') {return [];}
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return required ? [{code: 'RULE_INPUT_UNREADABLE', message: `No custom rules directory found at ${this.RULES_DIR}.`}] : [];
+      }
     }
     return [{code: 'RULE_INPUT_UNREADABLE', message: 'Unable to read the repository custom rule directory.'}];
   }

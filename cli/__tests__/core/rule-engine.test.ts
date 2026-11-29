@@ -3,7 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { Script } from 'node:vm';
 import childProcess = require('child_process');
-import { RuleEngine } from '../../src/core/rule-engine';
+import { RuleEngine, ruleAppliesToFile } from '../../src/core/rule-engine';
 import { createScanEnvelope, evaluateScanPolicy, ScanEngine } from '../../src/core/scan-engine';
 import { rulesTestCommand } from '../../src/commands/rules-test';
 
@@ -222,4 +222,31 @@ it('reports skipped and inapplicable negative fixtures as incomplete', async () 
   } finally {
     process.exitCode = exitCode;
   }
+});
+
+describe('ruleAppliesToFile', () => {
+  const rule = (languages: string[]) => ({languages}) as Parameters<typeof ruleAppliesToFile>[0];
+
+  it('maps Semgrep languages to their file extensions', () => {
+    expect(ruleAppliesToFile(rule(['yaml']), 'ok.yml', true)).toBe(true);
+    expect(ruleAppliesToFile(rule(['yaml']), 'ok.yaml', true)).toBe(true);
+    expect(ruleAppliesToFile(rule(['bash']), 'run.sh', true)).toBe(true);
+    expect(ruleAppliesToFile(rule(['yaml']), 'bad.js', true)).toBe(false);
+    expect(ruleAppliesToFile(rule(['javascript']), 'bad.yml', true)).toBe(false);
+  });
+});
+
+describe('missing custom rules directory', () => {
+  it('names the missing directory when rules are required and stays silent when optional', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'no-rules-'));
+    try {
+      const engine = new RuleEngine(false);
+      expect(engine.loadRepositoryRules(root, true)).toEqual([
+        {code: 'RULE_INPUT_UNREADABLE', message: 'No custom rules directory found at .guardscan/rules.'},
+      ]);
+      expect(engine.loadRepositoryRules(root)).toEqual([]);
+    } finally {
+      fs.rmSync(root, {recursive: true, force: true});
+    }
+  });
 });

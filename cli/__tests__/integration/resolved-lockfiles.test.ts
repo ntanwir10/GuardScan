@@ -125,6 +125,45 @@ describe('Bun and uv resolved inventory', () => {
     }));
   });
 
+  const conflictLock = (extraTail: string): string => [
+    'version = 1', 'revision = 3', 'requires-python = ">=3.9"', '',
+    '[[package]]', 'name = "project"', 'version = "0.1.0"', 'source = { virtual = "." }',
+    '[package.optional-dependencies]',
+    'a = [{ name = "numpy", version = "2.1.2", source = { registry = "https://pypi.org/simple" } }]',
+    `b = [{ name = "numpy", version = "${extraTail}", source = { registry = "https://pypi.org/simple" } }]`, '',
+    uvRecord('numpy', '2.1.2'), uvRecord('numpy', '2.0.0'), uvRecord('numpy', '1.0.0'),
+  ].join('\n');
+
+  it('keeps uv extras separate so conflicting extras may resolve one package differently', () => {
+    const manifest = (b: string): string =>
+      `[project]\nname = "project"\nversion = "0.1.0"\n[project.optional-dependencies]\na = ["numpy==2.1.2"]\nb = ["numpy==${b}"]\n`;
+    write('pyproject.toml', manifest('2.0.0'));
+    write('uv.lock', conflictLock('2.0.0'));
+    expect(collectPackageInventory(repo).errors).toEqual([]);
+    write('pyproject.toml', manifest('1.0.0'));
+    expect(collectPackageInventory(repo).errors).toContainEqual(expect.objectContaining({
+      file: 'pyproject.toml', code: 'UNRESOLVED_VERSION', scope: 'optional',
+    }));
+  });
+
+  it('does not claim coverage for conditional uv pins that map to several locked versions', () => {
+    write('pyproject.toml', [
+      '[project]', 'name = "project"', 'version = "0.1.0"',
+      'dependencies = ["numpy==2.0.0; python_version < \'3.11\'", "numpy==1.0.0; python_version >= \'3.11\'"]',
+    ].join('\n'));
+    write('uv.lock', [
+      'version = 1', 'revision = 3', 'requires-python = ">=3.9"', '',
+      '[[package]]', 'name = "project"', 'version = "0.1.0"', 'source = { virtual = "." }',
+      'dependencies = [',
+      '  { name = "numpy", version = "2.0.0", marker = "python_full_version < \'3.11\'" },',
+      '  { name = "numpy", version = "1.0.0", marker = "python_full_version >= \'3.11\'" },', ']', '',
+      uvRecord('numpy', '2.0.0'), uvRecord('numpy', '1.0.0'),
+    ].join('\n'));
+    expect(collectPackageInventory(repo).errors).toContainEqual(expect.objectContaining({
+      file: 'pyproject.toml', code: 'UNRESOLVED_VERSION', scope: 'runtime',
+    }));
+  });
+
   it('handles projectless uv groups and marks dangling references without discarding known versions', () => {
     write('pyproject.toml', '[dependency-groups]\ndev = ["example-tool>=1.0rc1"]\n');
     write('uv.lock', [

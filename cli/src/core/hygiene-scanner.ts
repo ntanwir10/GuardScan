@@ -563,6 +563,11 @@ function shellCode(script: string, powershell = false): string {
 function inlineShellScript(shell: string, args: unknown[]): string | undefined {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
+    if (shell === 'cmd' && typeof arg === 'string' && /^\/[a-z]$/i.test(arg)) {
+      if (!/^\/[ck]$/i.test(arg)) {continue;}
+      const command = args.slice(index + 1);
+      return command.every(part => typeof part === 'string') ? command.join(' ') : undefined;
+    }
     if (typeof arg !== 'string' || !/^[-+]/.test(arg) || arg === '--') {return undefined;}
     if (POWERSHELL.has(shell)) {
       if (/^-(?:f|file|e|enc|encodedcommand)$/i.test(arg)) {return undefined;}
@@ -580,6 +585,27 @@ function inlineShellScript(shell: string, args: unknown[]): string | undefined {
     }
   }
   return undefined;
+}
+
+function jsoncValue(ts: typeof TypeScript, node: TypeScript.Expression): unknown {
+  if (ts.isObjectLiteralExpression(node)) {
+    const result: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+    for (const property of node.properties) {
+      if (ts.isPropertyAssignment(property) && ts.isStringLiteral(property.name)) {
+        Object.defineProperty(result, property.name.text, {
+          value: jsoncValue(ts, property.initializer), enumerable: true, writable: true, configurable: true,
+        });
+      }
+    }
+    return result;
+  }
+  if (ts.isArrayLiteralExpression(node)) {return node.elements.map(element => jsoncValue(ts, element));}
+  if (ts.isStringLiteralLike(node)) {return node.text;}
+  if (ts.isNumericLiteral(node)) {return Number(node.text);}
+  if (ts.isPrefixUnaryExpression(node) && ts.isNumericLiteral(node.operand)) {return -Number(node.operand.text);}
+  if (node.kind === ts.SyntaxKind.TrueKeyword) {return true;}
+  if (node.kind === ts.SyntaxKind.FalseKeyword) {return false;}
+  return null;
 }
 
 function isWildcardGrant(grant: unknown, claudeAllow: boolean): boolean {
@@ -604,7 +630,9 @@ function agentConfigFindings(file: string, relativePath: string, text: string, o
   if (jsonc) {
     const parsed = ts.parseConfigFileTextToJson(file, text);
     if (parsed.error) {onSkippedInput?.(); return [];}
-    doc = parsed.config;
+    // parseConfigFileTextToJson assigns onto `{}`, which loses a "__proto__" key; rebuild from the syntax tree.
+    const root = ts.parseJsonText(file, text).statements[0]?.expression;
+    doc = root ? jsoncValue(ts, root) : parsed.config;
   }
   const config = asRecord(doc);
   if (!config) {onSkippedInput?.(); return [];}

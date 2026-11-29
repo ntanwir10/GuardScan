@@ -39,11 +39,11 @@ export function handleCommandError(
   context: string,
   exitCode: number = 1
 ): never {
-  // Log error with debug logger
+  // The debug logger prints stacks and absolute paths; keep stderr to the one-line message unless debugging.
   const errorData = error instanceof Error 
     ? { message: error.message, code: (error as any).code, stack: error.stack }
     : { error: String(error) };
-  logger.error(`Command error in ${context}`, errorData);
+  if (process.env.GUARDSCAN_DEBUG === 'true') {logger.error(`Command error in ${context}`, errorData);}
 
   // Determine error type and provide appropriate message
   let userMessage: string;

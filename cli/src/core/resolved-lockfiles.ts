@@ -12,6 +12,8 @@ interface Edge {
   target?: LockPackage;
   scope?: EdgeScope;
   extras?: string[];
+  /** uv extra or dependency-group the edge was declared under; empty for the base dependencies. */
+  group?: string;
 }
 interface LockPackage {
   key: string;
@@ -326,7 +328,7 @@ function uvSource(value: unknown): string {
   return JSON.stringify(Object.entries(record(value) ?? {}).sort(([left], [right]) => left.localeCompare(right)));
 }
 
-function uvDeclaredRequirements(text: string): {name: string; scope: DependencyScope; specifier: string; conditional: boolean}[] {
+function uvDeclaredRequirements(text: string): {name: string; scope: DependencyScope; group: string; specifier: string; conditional: boolean}[] {
   const manifest = parseToml(text);
   const project = record(manifest.project);
   const tools = record(manifest.tool);
@@ -337,8 +339,8 @@ function uvDeclaredRequirements(text: string): {name: string; scope: DependencyS
       group => record(group)?.dependencies !== undefined
     )) {throw new UnsupportedLockfile('uv does not validate legacy Poetry or PDM dependency declarations');}
   }
-  const requirements: {name: string; scope: DependencyScope; specifier: string; conditional: boolean}[] = [];
-  const read = (values: unknown, scope: DependencyScope): void => {
+  const requirements: {name: string; scope: DependencyScope; group: string; specifier: string; conditional: boolean}[] = [];
+  const read = (values: unknown, scope: DependencyScope, group = ''): void => {
     if (values === undefined) {return;}
     if (!Array.isArray(values)) {throw new Error('Invalid dependency list');}
     for (const value of values as unknown[]) {
@@ -351,13 +353,13 @@ function uvDeclaredRequirements(text: string): {name: string; scope: DependencyS
       if (constraint.startsWith('@')) {throw new UnsupportedLockfile('uv direct URL requirements are unsupported');}
       const specifier = constraint.replace(/^\((.*)\)$/, '$1').trim();
       if (specifier.length > 512 || (specifier && !validRange(specifier))) {throw new Error('Invalid dependency constraint');}
-      requirements.push({name: pythonName(name), scope, specifier, conditional: marker !== undefined});
+      requirements.push({name: pythonName(name), scope, group, specifier, conditional: marker !== undefined});
     }
   };
   read(project?.dependencies, 'runtime');
-  for (const list of Object.values(record(project?.['optional-dependencies']) ?? {})) {read(list, 'optional');}
-  for (const list of Object.values(record(manifest['dependency-groups']) ?? {})) {read(list, 'development');}
-  read(tool?.['dev-dependencies'], 'development');
+  for (const [extra, list] of Object.entries(record(project?.['optional-dependencies']) ?? {})) {read(list, 'optional', extra);}
+  for (const [group, list] of Object.entries(record(manifest['dependency-groups']) ?? {})) {read(list, 'development', group);}
+  read(tool?.['dev-dependencies'], 'development', 'dev');
   return requirements;
 }
 
@@ -442,6 +444,8 @@ export function inventoryFromUv(
     return result;
   };
 
+  const grouped = (rows: unknown, scope: EdgeScope, requirement = false): Edge[] =>
+    Object.entries(record(rows) ?? {}).flatMap(([group, list]) => edges(list, scope, requirement).map(edge => ({...edge, group})));
   const roots: LockRoot[] = [];
   for (const pkg of found.values()) {
     pkg.edges = edges(pkg.fields.dependencies);
@@ -450,8 +454,8 @@ export function inventoryFromUv(
       const dev = record(pkg.fields['dev-dependencies']);
       roots.push({manifest: pkg.localManifest, edges: [
         ...pkg.edges,
-        ...Object.values(optional ?? {}).flatMap(rows => edges(rows, 'optional')),
-        ...Object.values(dev ?? {}).flatMap(rows => edges(rows, 'development')),
+        ...grouped(optional, 'optional'),
+        ...grouped(dev, 'development'),
       ]});
     } else if (optional) {
       pkg.extras = new Map(Object.entries(optional).map(([name, rows]) => [name, edges(rows)]));
@@ -464,7 +468,7 @@ export function inventoryFromUv(
     coveredManifests.add(manifest);
     roots.push({manifest, edges: [
       ...edges(projectless?.requirements, undefined, true),
-      ...Object.values(groupRows ?? {}).flatMap(rows => edges(rows, 'development', true)),
+      ...grouped(groupRows, 'development', true),
     ]});
   }
   coveredManifests.add(manifest);
@@ -473,7 +477,7 @@ export function inventoryFromUv(
     const direct = directByProject.get(root.manifest) ?? new Map<string, Set<string>>();
     for (const edge of root.edges) {
       if (!edge.target) {continue;}
-      const key = `${edge.scope ?? 'runtime'}\0${edge.name}`;
+      const key = `${edge.scope ?? 'runtime'}\0${edge.group ?? ''}\0${edge.name}`;
       const versions = direct.get(key) ?? new Set<string>();
       versions.add(edge.target.version);
       direct.set(key, versions);
@@ -484,14 +488,18 @@ export function inventoryFromUv(
     if (!projectFiles.has(project)) {continue;}
     try {
       const locked = directByProject.get(project);
-      for (const {name, scope, specifier, conditional} of uvDeclaredRequirements(readProject(project))) {
-        const versions = [...(locked?.get(`${scope}\0${name}`) ?? [])];
+      for (const {name, scope, group, specifier, conditional} of uvDeclaredRequirements(readProject(project))) {
+        const versions = [...(locked?.get(`${scope}\0${group}\0${name}`) ?? [])];
         const matches = specifier
           ? versions.map(version => satisfies(version, specifier, {prereleases: true}))
           : versions.map(() => true);
-        if (matches.length && (conditional ? matches.some(Boolean) : matches.every(Boolean))) {continue;}
+        // A conditional pin cannot be tied to a locked marker here, so a mix of satisfying and
+        // non-satisfying versions is reported instead of being claimed as complete coverage.
+        if (matches.length && matches.every(Boolean)) {continue;}
         errors.push({file: project, ecosystem: 'pip', code: 'UNRESOLVED_VERSION', scope,
-          message: versions.length
+          message: conditional && matches.some(Boolean)
+            ? `uv.lock resolves ${name} to several versions and its conditional pyproject.toml constraint cannot be matched to one`
+            : versions.length
             ? `uv.lock resolution for ${name} does not satisfy its pyproject.toml constraint`
             : `pyproject.toml dependency ${name} is missing from its scope in uv.lock`});
       }

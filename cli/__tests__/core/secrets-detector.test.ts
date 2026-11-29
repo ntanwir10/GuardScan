@@ -1,7 +1,8 @@
-import { SecretsDetector } from '../../src/core/secrets-detector';
+import { SecretsDetector, secretDigestsFor, MAX_SECRET_FILE_BYTES } from '../../src/core/secrets-detector';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import * as crypto from 'crypto';
 import {execFileSync} from 'child_process';
 import {SECURITY_CONSTANTS} from '../../src/constants/security-constants';
 
@@ -357,6 +358,48 @@ GOOGLE_API_KEY=AIzaSyD1234567890abcdefghijklmnopqrstuvw
     it('should mask short secrets', () => {
       const masked = (detector as any).maskSecret('12345');
       expect(masked).toBe('***');
+    });
+  });
+
+  describe('private key digests', () => {
+    const pem = (): string => crypto.generateKeyPairSync('rsa', {modulusLength: 1024})
+      .privateKey.export({type: 'pkcs1', format: 'pem'}).toString();
+    const keyFinding = (findings: ReturnType<SecretsDetector['scanContent']>) =>
+      findings.find(finding => finding.type === 'Private Key')!;
+
+    it('digests a PEM block embedded in a diff identically to the working-tree file', () => {
+      const key = pem();
+      const diff = `commit abc\n\n+++ b/key.pem\n@@ -0,0 +1 @@\n${key.trimEnd().split('\n').map(line => `+${line}`).join('\n')}\n`;
+      const historic = keyFinding(detector.scanContent('commit:abc', diff, true));
+      const working = keyFinding(detector.scanContent('key.pem', key));
+
+      expect(secretDigestsFor(working)).toHaveLength(1);
+      expect(secretDigestsFor(historic)).toEqual(secretDigestsFor(working));
+    });
+
+    it('does not treat a leading + in a working-tree base64 line as a diff marker', () => {
+      const body = '+AAAA\n';
+      const finding = keyFinding(detector.scanContent('k.pem', `-----BEGIN PRIVATE KEY-----\n${body}-----END PRIVATE KEY-----\n`));
+      expect(secretDigestsFor(finding)).toHaveLength(1);
+    });
+
+    it('digests a PEM block in a file over the size limit like the small-file path', async () => {
+      const key = pem();
+      const file = path.join(testDir, 'big.pem');
+      fs.writeFileSync(file, `${'# filler\n'.repeat(Math.ceil(MAX_SECRET_FILE_BYTES / 9) + 1)}${key}`);
+      const [large] = (await detector.detectInFiles([file])).filter(finding => finding.type === 'Private Key');
+      const small = keyFinding(detector.scanContent('key.pem', key));
+
+      expect(secretDigestsFor(large)).toEqual(secretDigestsFor(small));
+      expect(secretDigestsFor(large)).toHaveLength(1);
+    });
+
+    it('leaves a marker-only finding in a large file without a digest', async () => {
+      const file = path.join(testDir, 'big-marker.txt');
+      fs.writeFileSync(file, `${'# filler\n'.repeat(Math.ceil(MAX_SECRET_FILE_BYTES / 9) + 1)}-----BEGIN PRIVATE KEY-----\nnot a key!\n`);
+      const [finding] = (await detector.detectInFiles([file])).filter(f => f.type === 'Private Key');
+      expect(finding).toBeDefined();
+      expect(secretDigestsFor(finding)).toEqual([]);
     });
   });
 });
