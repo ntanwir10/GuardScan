@@ -192,6 +192,13 @@ describe("OwaspScanner", () => {
       );
       expect(pathTraversal).toBeUndefined();
     });
+
+    it("flags a path variable only inside a file operation", async () => {
+      const code = "const fullPath = baseDir + '/report.txt';\nconst data = fs.readFileSync(uploadPath + name);\n";
+      const results = await scanner.scanFile(path.join(tempDir, "path-var.ts"), code, "typescript");
+      const lines = results.filter((r) => r.category === "path-traversal").map((r) => r.line);
+      expect([...new Set(lines)]).toEqual([2]);
+    });
   });
 
   describe("Insecure Deserialization Detection", () => {
@@ -462,8 +469,8 @@ describe("OwaspScanner linear-time line patterns", () => {
   const cases: Array<[string, (l: string) => boolean, (l: string) => boolean, string[]]> = [
     ["file op concat", (l) => new RegExp(`(${FILE_OPS})\\s*\\([^)]*\\+`).test(l), (l) => owasp.FILE_OP_CONCAT.test(l),
       ["readFile", "open", "createReadStream", "(", "+", ")", " ", "\r"]],
-    ["file op filename or path", (l) => new RegExp(`(${FILE_OPS})\\s*\\([^)]*filename|path`, "i").test(l),
-      (l) => owasp.FILE_OP_FILENAME.test(l) || /path/i.test(l), ["readFile", "OPEN", "(", "filename", "FILENAME", ")", "path", "Path", " "]],
+    ["file op filename or path", (l) => new RegExp(`(${FILE_OPS})\\s*\\([^)]*(?:filename|path)`, "i").test(l),
+      (l) => owasp.FILE_OP_FILENAME.test(l), ["readFile", "OPEN", "(", "filename", "FILENAME", ")", "path", "Path", " "]],
     ["weak key literal", (l) => /(encrypt|cipher|aes).*key.*=.*['"][^'"]{16,}['"]/i.test(l), (l) => owasp.WEAK_KEY_LITERAL.test(l),
       ["encrypt", "Cipher", "key", "KEY", "=", "\"abcdefghijklmnop\"", "\"abc\"", "\"", "\r"]],
     ["sql concat", (l) => /(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE).*\+/.test(l), (l) => owasp.SQL_CONCAT.test(l),

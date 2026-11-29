@@ -52,7 +52,7 @@ export const ARRAY_WITH_IDENTIFIER = chain([/\[/, /[a-zA-Z_$]/, /\]/]);
 export const LDAP_FILTER_CONCAT = chain([/ldap/, /filter/, /\+/]);
 const FILE_OP = /(readFile|writeFile|readFileSync|writeFileSync|open|createReadStream|createWriteStream)\s*\(/;
 export const FILE_OP_CONCAT = chain([FILE_OP, /\+/], /\)/);
-export const FILE_OP_FILENAME = chain([new RegExp(FILE_OP.source, 'i'), /filename/i], /\)/);
+export const FILE_OP_FILENAME = chain([new RegExp(FILE_OP.source, 'i'), /filename|path/i], /\)/);
 export const WEAK_KEY_LITERAL = chain([/encrypt|cipher|aes/i, /key/i, /=/, /['"][^'"]{16,}['"]/]);
 export const SHORT_PASSWORD_LENGTH = chain([/password/i, /length/i, /</, /6/]);
 export const SHORT_PASSWORD_QUANTIFIER = chain([/password/i, /\{1,5\}/]);
@@ -251,8 +251,8 @@ export class OwaspScanner {
       });
     }
     // Also check for path variables in file operations (but exclude sanitized)
-    if (!isSanitized && (FILE_OP_FILENAME.test(line) || /path/i.test(line)) && 
-        /\+/.test(line)) {
+    // "path" counts only inside the file operation's arguments, not anywhere on the line.
+    if (!isSanitized && FILE_OP_FILENAME.test(line) && /\+/.test(line)) {
       findings.push({
         severity: 'high',
         category: 'path-traversal',
