@@ -53,4 +53,18 @@ describe('release pull request automation', () => {
     expect(source).not.toContain('secrets.GITHUB_TOKEN');
     expect(source).not.toContain('github.token');
   });
+
+  it('keeps the GitHub Action pinned to the released CLI version with SHA-pinned actions', () => {
+    const config = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'release-please-config.json'), 'utf8'));
+    const manifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, '.release-please-manifest.json'), 'utf8'));
+    const source = fs.readFileSync(path.join(repositoryRoot, 'action.yml'), 'utf8');
+
+    expect(config.packages.cli['extra-files']).toContainEqual({type: 'generic', path: '/action.yml'});
+    expect(source).toContain(`GUARDSCAN_VERSION: ${manifest.cli} # x-release-please-version`);
+    for (const match of source.matchAll(/^\s*(?:-\s+)?uses:\s+([^./\s][^@\s]+)@([^\s#]+)/gm)) {
+      expect(match[2]).toMatch(/^[a-f0-9]{40}$/);
+    }
+    const action = yaml.load(source) as {runs: {steps: Array<{run?: string}>}};
+    for (const step of action.runs.steps) expect(step.run ?? '').not.toContain('${{');
+  });
 });
