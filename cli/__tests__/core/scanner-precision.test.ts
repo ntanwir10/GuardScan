@@ -498,3 +498,26 @@ describe('keeps third-review true positives', () => {
     expect(at(owasp('tool.php', "<?php\n$note = 'never eval($x)';\n"), 'dangerous-function')).toEqual([]);
   });
 });
+
+describe('fourth-review cases', () => {
+  it('does not report an outbound HTTP client call as an unprotected destructive route', async () => {
+    expect(at(await api('client.js', "axios.delete('/users/1');\n"), 'Unprotected Destructive Operation')).toEqual([]);
+  });
+
+  it('keeps eval after a regex that follows an if condition', () => {
+    expect(at(owasp('check.js', 'if (ok) /[//]/.test(value); eval(input);\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('stays fast on a long whitespace run after import', () => {
+    const start = Date.now();
+    owasp('mod.ts', `const file = "../"; import${' '.repeat(200000)}name\n`);
+    expect(Date.now() - start).toBeLessThan(5000);
+  });
+
+  it('measures the code-view size limit in UTF-8 bytes', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const {codeView} = require('../../src/core/source-analysis') as typeof import('../../src/core/source-analysis');
+    const content = `// eval(x)\n${'界'.repeat(2_000_000)}`;
+    expect(codeView(content, 'big.ts')).toBe(content);
+  });
+});

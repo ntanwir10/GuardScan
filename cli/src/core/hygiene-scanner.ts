@@ -579,8 +579,32 @@ function shellCode(script: string, powershell = false): string {
 }
 
 const SHELL_FILE_EXTENSIONS = new Set(['.sh', '.bash', '.zsh']);
-// The printed text reaches a shell at any later stage of the same pipeline (`echo '…' | bash`, `echo '…' | cat | sh`).
-const PIPED_TO_SHELL = /^[^\n;&]{0,400}?(?<!\|)\|(?!\|)\s{0,4}(?:sudo\s{1,3})?(?:ba|z|da)?sh\b/;
+// A shell launcher after a pipe: `sh`, `bash`, `/bin/sh`, `env bash`, `/usr/bin/env zsh`, optionally under sudo.
+const SHELL_LAUNCHER = /^\s{0,4}(?:sudo\s{1,3})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?(?:env\s{1,3}(?:(?:\/[\w.-]{1,40}){0,4}\/)?)?(?:ba|z|da|k)?sh\b/;
+
+/**
+ * The text after a closing quote reaches a shell at some later stage of the same pipeline (`| bash`, `| cat | sh`,
+ * `| /bin/sh`). Quote-aware, so a `| bash` inside another quoted argument is data. Looks at most 400 chars ahead.
+ */
+function pipesToShell(text: string, from: number): boolean {
+  let quote = '';
+  for (let i = from; i < Math.min(text.length, from + 400); i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) {quote = '';} else if (ch === '\\' && quote === '"') {i++;}
+    } else if (ch === '\\') {
+      i++;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '\n' || ch === ';' || ch === '&') {
+      return false;
+    } else if (ch === '|') {
+      if (text[i + 1] === '|') {return false;}
+      if (SHELL_LAUNCHER.test(text.slice(i + 1, i + 81))) {return true;}
+    }
+  }
+  return false;
+}
 
 const ECHO_COMMAND = /^\s{0,32}(?:echo|printf)\b/;
 const SEGMENT_BREAK = '\n;&|(';
@@ -598,6 +622,7 @@ function maskShellData(text: string): string {
   // `segment` is where the frame's current command starts, so the echo/printf test is constant-time per quote.
   const frames: {quote: string; end: string; depth: number; keep: boolean; start: number; segment: number}[] =
     [{quote: '', end: '', depth: 0, keep: true, start: 0, segment: 0}];
+  const restores: Array<[number, number]> = [];
   for (let i = 0; i < text.length; i++) {
     const frame = frames[frames.length - 1];
     const ch = text[i];
@@ -608,10 +633,8 @@ function maskShellData(text: string): string {
     } else if (frame.quote) {
       if (ch === frame.quote) {
         frame.quote = '';
-        // Printed text piped into a shell runs: put the string back.
-        if (!frame.keep && PIPED_TO_SHELL.test(text.slice(i + 1, i + 401))) {
-          for (let k = frame.start; k <= i; k++) {out[k] = text[k];}
-        }
+        // Printed text piped into a shell runs: put the string back (applied once at the end, see below).
+        if (!frame.keep && pipesToShell(text, i + 1)) {restores.push([frame.start, i]);}
       } else if (frame.quote === '"' && (ch === '`' || (ch === '$' && text[i + 1] === '('))) {
         frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '$' ? 2 : 1)});
         if (ch === '$') {i++;}
@@ -635,7 +658,15 @@ function maskShellData(text: string): string {
     if (!top.quote && SEGMENT_BREAK.includes(text[i])) {top.segment = i + 1;}
   }
   // A quote still open at the end is not a string the shell would accept; scan the raw text rather than hide the tail.
-  return frames.some(frame => frame.quote !== '') ? text : out.join('');
+  if (frames.some(frame => frame.quote !== '')) {return text;}
+  // Nested spans (`echo "$(echo "…" | sh)" | sh`) overlap: copy each unit back at most once.
+  restores.sort((a, b) => a[0] - b[0]);
+  let restored = 0;
+  for (const [start, end] of restores) {
+    for (let k = Math.max(start, restored); k <= end; k++) {out[k] = text[k];}
+    restored = Math.max(restored, end + 1);
+  }
+  return out.join('');
 }
 
 // Splits a command line into words, honouring single and double quotes (no expansion); hook commands are short.

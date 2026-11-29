@@ -120,7 +120,7 @@ function emptyAnalysis(language: SourceLanguage, content: string): SourceAnalysi
  */
 export function codeView(content: string, file: string): string {
   const language = languageOf(file);
-  if (!language || content.length > MAX_SOURCE_BYTES) {
+  if (!language || Buffer.byteLength(content, 'utf8') > MAX_SOURCE_BYTES) {
     return content;
   }
   try {

