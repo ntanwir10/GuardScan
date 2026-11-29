@@ -596,3 +596,42 @@ describe('eighth-review true positives', () => {
     expect((await compliance('main.go', 'if key == "PATH" {}\n')).map(v => v.type)).not.toContain('Hardcoded Credentials');
   });
 });
+
+describe('ninth-review cases', () => {
+  it('reads middleware listed on the lines of a multi-line route', async () => {
+    const protectedRoute = "app.delete(\n  '/users/:id',\n  requireAuth,\n  rateLimit,\n  handler\n);\n";
+    const findings = await api('server.js', protectedRoute);
+    expect(at(findings, 'Missing Authentication')).toEqual([]);
+    expect(at(findings, 'Missing Rate Limiting')).toEqual([]);
+  });
+
+  it('keeps credentials with a spaced union type', async () => {
+    expect((await compliance('config.ts', 'const password: string | undefined = "hunter2";\n')).map(v => v.type)).toContain('Hardcoded Credentials');
+  });
+
+  it('scans raw when a regex may follow >', () => {
+    expect(at(owasp('check.js', 'const ok = count > /[//]/.test(value); eval(input);\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+    expect(at(owasp('ratio.ts', 'const ratio = fn<number> / eval(input) / scale;\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('exempts only the fixed anchored path, not the rest of the line', () => {
+    const line = "const base = path.join(__dirname, 'assets'); fs.readFileSync('../' + req.query.path);";
+    expect(at(owasp('read.ts', `${line}\n`), 'path-traversal')).toEqual([[1, 'high']]);
+  });
+
+  it('keeps lowercase embedded SQL that has SQL punctuation', async () => {
+    const violations = await compliance('store.py', 'database.execute("insert into cards (cvv) values (?)", [value])\n');
+    expect(violations.map(v => v.type)).toEqual(expect.arrayContaining(['CVV/CVC Storage', 'Unencrypted Cardholder Data']));
+  });
+
+  it.each([
+    ['pay.js', 'charge(form[`card_number`]);'],
+    ['pay.go', 'number := r.FormValue(`card_number`)'],
+  ])('keeps field names in static backtick strings: %s', async (file, line) => {
+    expect((await compliance(file, `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it('scans raw when an f-string expression holds a quoted brace', () => {
+    expect(at(owasp('calc.py', 'result = f"{value.rstrip(\'}\') + eval(user_input)}"\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+});

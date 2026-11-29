@@ -208,7 +208,9 @@ export class APIScanner {
       const framework = routes[i].some(route => route.framework);
 
       // Missing authentication/authorization
-      if (framework && this.isMissingAuth(lines, i)) {
+      // A multi-line registration lists its middleware on the following lines.
+      const argsEnd = framework ? callEnd(codeLines, i) : i;
+      if (framework && this.isMissingAuth(lines, i, argsEnd)) {
         findings.push({
           type: 'Missing Authentication',
           file,
@@ -221,7 +223,7 @@ export class APIScanner {
       }
 
       // Missing rate limiting
-      if (framework && this.isMissingRateLimit(lines, i)) {
+      if (framework && this.isMissingRateLimit(lines, i, argsEnd)) {
         findings.push({
           type: 'Missing Rate Limiting',
           file,
@@ -531,9 +533,9 @@ export class APIScanner {
   /**
    * Check if endpoint is missing authentication
    */
-  private isMissingAuth(lines: string[], index: number): boolean {
+  private isMissingAuth(lines: string[], index: number, argsEnd = index): boolean {
     // Check surrounding lines of the route definition for auth middleware/decorators
-    const contextLines = lines.slice(Math.max(0, index - 3), index + 1).join('\n');
+    const contextLines = lines.slice(Math.max(0, index - 3), argsEnd + 1).join('\n');
     const hasAuth = /(authenticate|authorize|@auth|requireAuth|isAuthenticated|protected|middleware.*auth)/i.test(contextLines);
 
     return !hasAuth;
@@ -542,8 +544,8 @@ export class APIScanner {
   /**
    * Check if endpoint is missing rate limiting
    */
-  private isMissingRateLimit(lines: string[], index: number): boolean {
-    const contextLines = lines.slice(Math.max(0, index - 3), index + 1).join('\n');
+  private isMissingRateLimit(lines: string[], index: number, argsEnd = index): boolean {
+    const contextLines = lines.slice(Math.max(0, index - 3), argsEnd + 1).join('\n');
     const hasRateLimit = /(rateLimit|limiter|throttle|@RateLimit)/i.test(contextLines);
 
     return !hasRateLimit;
@@ -577,6 +579,18 @@ export class APIScanner {
     const contextLines = lines.slice(Math.max(0, index - 10), Math.min(lines.length, index + 3)).join('\n');
     return /(try\s*{|catch\s*\(|except|recover|\.catch\(|error|Error)/i.test(contextLines);
   }
+}
+
+/** Index of the line that closes the call starting on `index` (code view, so parentheses in strings do not count), up to 12 lines on. */
+function callEnd(codeLines: string[], index: number): number {
+  let depth = 0;
+  for (let j = index; j < Math.min(codeLines.length, index + 12); j++) {
+    for (const ch of codeLines[j]) {
+      if (ch === '(') {depth++;} else if (ch === ')') {depth--;}
+    }
+    if (depth <= 0) {return j;}
+  }
+  return index;
 }
 
 function isCodeFile(filename: string): boolean {

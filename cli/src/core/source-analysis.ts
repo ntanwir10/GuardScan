@@ -130,7 +130,7 @@ export function codeView(content: string, file: string): string {
     // shortcut: PHP and Ruby strings can span lines and run code inside them (`"{$o->{eval($x)}}"`, `#{…}`), which
     // the line-oriented lexer does not model, and PHP templates mix in HTML quotes; scan both raw until it does. The
     // same holds for Python 3.12 f-strings that reuse their quote inside `{…}`.
-    if (language === 'php' || language === 'ruby' || (language === 'python' && hasNestedFStringQuote(content))) {
+    if (language === 'php' || language === 'ruby' || (language === 'python' && hasComplexFString(content))) {
       return content;
     }
     return lexSource(content, language).code;
@@ -142,10 +142,11 @@ export function codeView(content: string, file: string): string {
 const F_STRING_START = /\b(?:[fF][rR]?|[rR][fF])(["'])/g;
 
 /**
- * True when a Python f-string reuses its own quote inside `{…}` (`f"{d["x"]}"`, Python 3.12+), which the lexer would
- * read as the string's end. Each f-string is scanned once, up to its closing quote or the end of its line.
+ * True when a Python f-string has a quote inside `{…}` that the lexer's brace counting cannot follow: the f-string's
+ * own quote (`f"{d["x"]}"`, Python 3.12+) or a quoted brace (`f"{s.rstrip('}')}"`). Each f-string is scanned once,
+ * up to its closing quote or the end of its line.
  */
-function hasNestedFStringQuote(content: string): boolean {
+function hasComplexFString(content: string): boolean {
   F_STRING_START.lastIndex = 0;
   for (let match = F_STRING_START.exec(content); match; match = F_STRING_START.exec(content)) {
     const quote = match[1];
@@ -162,6 +163,14 @@ function hasNestedFStringQuote(content: string): boolean {
           return true;
         }
         break;
+      } else if ((ch === '"' || ch === "'") && depth > 0) {
+        // A string inside the expression: complex when it holds a brace the lexer would count.
+        const close = content.indexOf(ch, i + 1);
+        const inner = content.slice(i + 1, close < 0 ? content.length : close);
+        if (/[{}\n]/.test(inner)) {
+          return true;
+        }
+        i = close < 0 ? content.length : close;
       } else if (ch === '\\' && depth === 0) {
         i++;
       }
@@ -172,9 +181,11 @@ function hasNestedFStringQuote(content: string): boolean {
 }
 
 const FIELD_NAME = /^[A-Za-z_$][\w$-]{0,63}$/;
-// shortcut: uppercase keywords only, so prose such as "Select a file from the list" stays blanked; lowercase SQL is
-// still blanked until a real SQL tokenizer is worth it.
+// Uppercase SQL statement shapes are kept as written. Lowercase ones also need SQL punctuation (`(`, `=`, `*`, `?`,
+// `$1`, `:name`), so prose such as "Select a card from the list" stays blanked.
 const SQL_STATEMENT = /^\s*(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|SELECT\s[^]*?\sFROM|CREATE\s+TABLE)\s/;
+const SQL_STATEMENT_ANY_CASE = /^\s*(?:insert\s+into|delete\s+from|update\s+\S+\s+set|select\s[^]*?\sfrom|create\s+table)\s/i;
+const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
 
 /**
  * `code` (the codeView of `content`) with field-naming string bodies put back: short identifier-like ones
@@ -203,7 +214,9 @@ export function withFieldNames(content: string, code: string): string {
       continue;
     }
     const body = content.slice(i + 1, end);
-    if ((quote !== '`' && end - i - 1 <= 64 && FIELD_NAME.test(body)) || SQL_STATEMENT.test(body)) {
+    // Static template and Go raw-string bodies count too: the blank span above excludes `${…}` interpolation.
+    if ((end - i - 1 <= 64 && FIELD_NAME.test(body)) || SQL_STATEMENT.test(body) ||
+        (SQL_STATEMENT_ANY_CASE.test(body) && SQL_PUNCTUATION.test(body))) {
       parts.push(code.slice(kept, i + 1), body);
       kept = end;
     }

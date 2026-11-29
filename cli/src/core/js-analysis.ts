@@ -36,8 +36,7 @@ interface LexedJs {
 /**
  * True when a `/` after a token of this kind starts a regex literal rather than a division: after an operator,
  * punctuation other than a closing bracket, a reserved word such as `return`, or at the start of the file.
- * After `>` it divides: `fn<number> / x` is a TypeScript instantiation expression, a regex right after `>` is very
- * rare, and misreading one usually leaves more text visible or ends in a lexer error (raw fallback).
+ * (After `}` and `>` the reading is ambiguous; lexJs fails open there instead.)
  */
 function regexAllowedAfter(K: typeof TS.SyntaxKind, kind: TS.SyntaxKind | undefined): boolean {
   if (kind === undefined) {return true;}
@@ -46,7 +45,6 @@ function regexAllowedAfter(K: typeof TS.SyntaxKind, kind: TS.SyntaxKind | undefi
   case K.NoSubstitutionTemplateLiteral: case K.TemplateTail: case K.RegularExpressionLiteral:
   case K.CloseParenToken: case K.CloseBracketToken: case K.CloseBraceToken: case K.PlusPlusToken: case K.MinusMinusToken:
   case K.ThisKeyword: case K.SuperKeyword: case K.NullKeyword: case K.TrueKeyword: case K.FalseKeyword:
-  case K.GreaterThanToken:
     return false;
   default:
     // Contextual keywords (`type`, `of`, `get`, …) are usually identifiers. The public typings do not export the
@@ -99,9 +97,11 @@ function lexJs(
     }
     let kind = scanner.scan();
     if (kind === K.EndOfFileToken) {break;}
-    // After `}` a `/` divides (object literal) or starts a regex (block end), which only the parser can tell; a wrong
-    // guess could turn `/[//]/` into a comment that hides code, so report the file as unlexable (raw fallback).
-    if (!regexStarts && previous === K.CloseBraceToken && (kind === K.SlashToken || kind === K.SlashEqualsToken)) {
+    // After `}` (object literal or block end) or `>` (`fn<T> / x` or `n > /re/`) a `/` may divide or start a regex,
+    // which only the parser can tell; a wrong guess could turn `/[//]/` into a comment that hides code, so report the
+    // file as unlexable (raw fallback).
+    if (!regexStarts && (previous === K.CloseBraceToken || previous === K.GreaterThanToken) &&
+        (kind === K.SlashToken || kind === K.SlashEqualsToken)) {
       lexError = true;
     }
     const regexStart = regexStarts ? regexStarts.has(scanner.getTokenStart()) : regexAllowedAfter(K, previous);

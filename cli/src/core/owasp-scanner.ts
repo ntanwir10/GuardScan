@@ -65,7 +65,7 @@ const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];
 const MODULE_SPECIFIER = /(?:\bfrom|\brequire\s*\(|\bimport(?:\s*\()?)\s*(['"`]) *\1(?!\s*\+)/g;
 // A fixed path under the module's own directory, in the code view: every argument after the anchor is a string literal.
 // `path.join(__dirname, '../uploads', req.query.path)` has a dynamic part and stays a finding.
-const MODULE_ANCHORED_PATH = /\bpath\.(?:join|resolve)\(\s*(?:__dirname|__filename|import\.meta\.dirname)(?:\s*,\s*(['"`])\s*\1)*\s*\)/;
+const MODULE_ANCHORED_PATH = /\bpath\.(?:join|resolve)\(\s*(?:__dirname|__filename|import\.meta\.dirname)(?:\s*,\s*(['"`])\s*\1)*\s*\)/g;
 export const ARRAY_WITH_IDENTIFIER = chain([/\[/, /[a-zA-Z_$]/, /\]/]);
 export const LDAP_FILTER_CONCAT = chain([/ldap/, /filter/, /\+/]);
 const FILE_OP = /(readFile|writeFile|readFileSync|writeFileSync|open|createReadStream|createWriteStream)\s*\(/;
@@ -274,10 +274,10 @@ export class OwaspScanner {
         description: 'File operation with filename/path variable - potential path traversal',
         suggestion: 'Validate and sanitize file paths, use path.join() and restrict to allowed directories',
       });
-    } else if (!MODULE_ANCHORED_PATH.test(code) && /\.\.\/|\.\.\\/.test(line)) {
-      // A `../` that names a source module (`import … from '../x'`, `require('../x')`), or a path built from the
-      // module's own directory, is not a runtime path.
-      const runtimeText = withoutModuleSpecifiers(line, code);
+    } else if (/\.\.\/|\.\.\\/.test(line)) {
+      // A `../` that names a source module (`import … from '../x'`, `require('../x')`), or sits in a fixed path built
+      // from the module's own directory, is not a runtime path. Only those spans are removed, not the whole line.
+      const runtimeText = withoutSpans(withoutModuleSpecifiers(line, code), code, MODULE_ANCHORED_PATH);
       if (/\.\.\/|\.\.\\/.test(runtimeText) && /file|path|dir|read|write/i.test(runtimeText)) {
         findings.push({
           severity: 'high',
@@ -779,6 +779,18 @@ function withoutModuleSpecifiers(line: string, code: string): string {
     const end = match.index + match[0].length;
     parts.push(line.slice(kept, start), ' '.repeat(end - start));
     kept = end;
+  }
+  parts.push(line.slice(kept));
+  return parts.join('');
+}
+
+/** `line` with every match of the global `pattern` in the aligned code view blanked. */
+function withoutSpans(line: string, code: string, pattern: RegExp): string {
+  const parts: string[] = [];
+  let kept = 0;
+  for (const match of code.matchAll(pattern)) {
+    parts.push(line.slice(kept, match.index), ' '.repeat(match[0].length));
+    kept = match.index + match[0].length;
   }
   parts.push(line.slice(kept));
   return parts.join('');

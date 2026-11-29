@@ -589,6 +589,7 @@ const SHELL_LAUNCHER = /^\s{0,4}(?:sudo\s{1,3})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?(?
  */
 function pipesToShell(text: string, from: number): boolean {
   let quote = '';
+  let afterPipe = false; // a pipeline may continue on the next line after `|`
   for (let i = from; i < Math.min(text.length, from + 400); i++) {
     const ch = text[i];
     if (quote) {
@@ -597,20 +598,28 @@ function pipesToShell(text: string, from: number): boolean {
       i++;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
+      afterPipe = false;
+    } else if (ch === '\n' && afterPipe) {
+      continue;
     } else if (ch === '\n' || ch === ';' || ch === '&') {
       return false;
     } else if (ch === '>' && text[i + 1] !== '&' && text[i + 1] !== '(') {
       return true; // written to a file (`> install.sh`), which a later line may run
     } else if (ch === '|') {
       if (text[i + 1] === '|') {return false;}
+      if (text[i + 1] === '&') {i++;} // `|&` pipes stderr too
       const next = text.slice(i + 1, i + 81);
       if (SHELL_LAUNCHER.test(next) || /^\s{0,4}(?:sudo\s{1,3})?tee\b/.test(next)) {return true;}
+      afterPipe = true;
+    } else if (!/\s/.test(ch)) {
+      afterPipe = false;
     }
   }
   return false;
 }
 
-const ECHO_COMMAND = /^\s{0,32}(?:echo|printf)\b/;
+// `printf -v var …` assigns to a variable instead of printing, so its text is not masked.
+const ECHO_COMMAND = /^\s{0,32}(?:echo\b|printf\b(?!\s{1,8}-v\b))/;
 const SEGMENT_BREAK = '\n;&|(';
 
 /**
