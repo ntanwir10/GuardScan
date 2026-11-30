@@ -189,6 +189,8 @@ function withoutLeadingSqlComments(body: string): string {
     }
   }
 }
+// A Go struct tag names the serialized fields (`json:"cvv" db:"cvv"`).
+const STRUCT_TAG = /^(?:\s*[A-Za-z_]\w*:"[^"]*")+\s*$/;
 // A key or subscript may hold spaces (`form["card number"]`, `{'card number': n}`); elsewhere such a string is prose.
 const SPACED_FIELD_NAME = /^[A-Za-z_$][\w$ -]{0,63}$/;
 // A log or print call's sole argument is a message, not a field: `console.log('password')`.
@@ -251,7 +253,8 @@ export function withFieldNames(content: string, code: string): string {
     const [before, after] = [code.slice(Math.max(0, i - 8), i), code.slice(end + 1, end + 9)];
     const key = (/\[\s*$/.test(before) && /^\s*\]/.test(after)) || (/[{,]\s*$/.test(before) && /^\s*:(?!:)/.test(after));
     const record = /^\s*[{[]/.test(body) && PARSE_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i));
-    if ((end - i - 1 <= 64 && (FIELD_NAME.test(body) ? !logMessage : key && SPACED_FIELD_NAME.test(body))) || sql || record) {
+    const tag = quote === '`' && end - i - 1 <= 512 && STRUCT_TAG.test(body);
+    if ((end - i - 1 <= 64 && (FIELD_NAME.test(body) ? !logMessage : key && SPACED_FIELD_NAME.test(body))) || sql || record || tag) {
       parts.push(code.slice(kept, i + 1), body);
       kept = end;
     }

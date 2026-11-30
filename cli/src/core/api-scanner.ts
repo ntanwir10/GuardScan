@@ -12,9 +12,10 @@ const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // The receiver may sit on an object (`this.app`, `api.router`); the last name is the receiver.
 // Generic registrations count too: FastAPI `api_route`/`add_api_route`/`websocket`, Flask `add_url_rule`, express-ws `ws`,
 // Go `HandleFunc`/`Handle`.
-// Any case, for Go and others (Gin `router.DELETE(…)`, chi `r.Get(…)`).
+// Any case, for Go and others (Gin `router.DELETE(…)`, chi `r.Get(…)`). Ruby may drop the parentheses before a path
+// literal (`app.get '/private' do`).
 const DOTTED_CALL =
-  /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|head|options|all|route|api_route|add_api_route|add_url_rule|websocket|websocket_route|ws|handlefunc|handle)\s*\(\s*/gi;
+  /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|head|options|all|route|api_route|add_api_route|add_url_rule|websocket|websocket_route|ws|handlefunc|handle)(?:\s*\(\s*|[ \t]+(?=['"]\/))/gi;
 // Named like an app or router: `app`, `usersRouter`, `flask_app`, Go `mux`, not `app_config` or `mapper`. Go's `http`
 // package registers on its default mux with `Handle`/`HandleFunc`.
 const FRAMEWORK_RECEIVER = /(?:app|router|mux)$/i;

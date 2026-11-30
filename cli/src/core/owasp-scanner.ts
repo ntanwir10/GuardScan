@@ -207,8 +207,13 @@ export class OwaspScanner {
       findings.push(...this.checkCryptography(line, filePath, lineNum, language, lines, i));
 
       // A03: Injection
-      // A call that opens at the end of the line is checked with its next line.
-      const callCode = SHELL_CALL_AT_LINE_END.test(code) ? `${code} ${codeLines[i + 1] ?? ''}` : code;
+      // A call that opens at the end of the line is checked with its next code line (past blank and comment lines).
+      let callCode = code;
+      if (SHELL_CALL_AT_LINE_END.test(code)) {
+        let k = i + 1;
+        while (k < codeLines.length && k <= i + 8 && /^\s*(?:(?:\/\/|#).*)?$/.test(codeLines[k])) {k++;}
+        callCode = `${code} ${codeLines[k] ?? ''}`;
+      }
       findings.push(...this.checkInjection(line, callCode, filePath, lineNum, receiverRule, language === 'php'));
 
       // A04: Insecure Design

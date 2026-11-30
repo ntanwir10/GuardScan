@@ -1189,3 +1189,28 @@ describe('thirty-third-review cases', () => {
     expect(at(owasp('timer.js', `const prefix = '';\n${line}\n`), 'dangerous-function')).toContainEqual([2, 'critical']);
   });
 });
+
+describe('thirty-fourth-review cases', () => {
+  it.each([
+    ["import {exec} from 'child_process';\nexec(\n  // run command\n  `cat ${req.query.path}`\n);\n"],
+    ["import {exec} from 'child_process';\nexec(\n\n  `cat ${req.query.path}`\n);\n"],
+  ])('reads a shell argument past comment and blank lines %#', content => {
+    expect(at(owasp('run.ts', content), 'command-injection')).toContainEqual([2, 'critical']);
+  });
+
+  it('reads field names in a Go struct tag', async () => {
+    const content = 'package store\n\ntype Stored struct {\n\tValue string `json:"cvv" db:"cvv"`\n}\n';
+    expect((await compliance('store.go', content)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it('keeps a Go raw-string message masked', async () => {
+    const content = 'package store\n\nconst help = `card number: see the docs`\n';
+    expect((await compliance('store.go', content)).map(v => v.type)).not.toContain('Unencrypted Cardholder Data');
+  });
+
+  it('keeps a Ruby route registered without parentheses', async () => {
+    const findings = await api('server.rb', "app = Class.new(Sinatra::Base)\napp.get '/private' do\n  'ok'\nend\n");
+    expect(at(findings, 'Missing Authentication')).toContainEqual([2, 'critical']);
+    expect(at(findings, 'Missing Rate Limiting')).toContainEqual([2, 'high']);
+  });
+});
