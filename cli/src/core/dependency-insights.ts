@@ -1490,9 +1490,9 @@ function excludedDirectory(run: Run, directory: string): boolean {
 }
 
 /** Runs every dependency insight over manifests the inventory already found. */
-export async function analyzeDependencyInsights(inventory: PackageInventory): Promise<DependencyInsightsReport> {
-  const run: Run = {
-    root: inventory.repository,
+function newRun(root: string): Run {
+  return {
+    root,
     ignores: new Map(),
     readWorkspaces: new Set(),
     findings: [],
@@ -1506,6 +1506,21 @@ export async function analyzeDependencyInsights(inventory: PackageInventory): Pr
       installScripts: {lockfilesChecked: 0, notDeterminable: []},
     },
   };
+}
+
+/** Packages whose active lockfile records an install script, and the lockfiles that cannot say. */
+export function installScriptEvidence(inventory: PackageInventory): {packages: Set<string>; notDeterminable: Set<string>} {
+  const run = newRun(inventory.repository);
+  analyzeInstallScripts(run, inventory, loadNpmLocks(run, inventory));
+  return {
+    packages: new Set(run.findings.filter(finding => finding.ruleId === HYGIENE_RULES.installScript)
+      .map(finding => `${String(finding.metadata.ecosystem)}\0${String(finding.metadata.package)}`)),
+    notDeterminable: new Set(run.coverage.installScripts.notDeterminable),
+  };
+}
+
+export async function analyzeDependencyInsights(inventory: PackageInventory): Promise<DependencyInsightsReport> {
+  const run = newRun(inventory.repository);
   const locks = loadNpmLocks(run, inventory);
   await analyzeNpm(run, inventory, locks);
   analyzePython(run, inventory);

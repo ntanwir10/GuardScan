@@ -171,7 +171,7 @@ Options:
   -o, --output <path>        Output file path
   --fail-on <severity>       Fail when findings meet severity (critical, high,
                              medium, low, info)
-  --baseline-ref <ref>       Compare committed secrets at a trusted Git ref and HEAD
+  --baseline-ref <ref>       Compare committed secrets and dependencies at a trusted Git ref
   --baseline-file <path>     Compare working-tree secrets with a trusted saved baseline
   --write-baseline <path>    Capture a redacted working-tree secrets baseline
   --suppressions             Apply reviewed working-tree suppressions in local scans
@@ -189,6 +189,8 @@ Options:
 The scanner is `required: false`, so its own errors never fail a scan. Its findings still count toward `--fail-on` and `--max-findings`: `--fail-on low` fails on a missing dependency or an install script, and `--fail-on info` also fails on an unused dependency or an uncertain result. With the default policy or `--fail-on medium` or higher, these heuristic findings never fail the severity threshold; `--max-findings` still counts them on its own. Use `--no-dependency-insights` to turn the scanner off.
 
 JSON reports always include `sbom.services`, the services and SDKs found in direct dependencies. They include `sbom.dependencyInsights`, the scanner's coverage, only when dependency insights ran; it is omitted with `--no-dependency-insights`. Markdown reports show both in the summary. See [Dependency insights](VULNERABILITY_SCANNING.md#dependency-insights).
+
+`--baseline-ref` also reviews dependency changes. GuardScan builds the package inventory from the dependency files committed at the ref (read through Git, never executed) and compares it with the working tree. The scan result gains an optional `dependencyChanges` section (JSON) and a "Dependency changes" table (Markdown) listing packages added, removed, upgraded, downgraded, or changed (a version that cannot be ordered, such as a non-semver pre-release), with the ecosystem, versions, direct or transitive, and scope. Version changes never fail a scan. A package whose active lockfile newly records an install script (`package-lock.json` v2/v3 `hasInstallScript` or pnpm `requiresBuild`) is also reported as a low finding, `guardscan.dependency.install-script-added`, worded as review evidence, not a verdict; it reaches SARIF like any finding. No claim is made when either lockfile cannot record scripts (`yarn.lock`, `bun.lock`, npm lockfile v1). If either inventory has errors (a lockless manifest, an unsupported format), `status` is `incomplete`, the reasons are listed, and the advisory `dependency-changes` scanner reports `DEPENDENCY_CHANGES_INCOMPLETE` without changing the exit code; an empty list is then not proof of no changes. Only a lockfile-backed inventory is compared fully; the comparison needs no full history and works with `--offline`.
 
 Choose one baseline option per scan. Use static analysis and keep baseline files outside the checkout. An incomplete baseline operation exits `2`, including with `--allow-partial`. Comparison labels are report-only. [Secrets baseline comparison](OFFLINE_AND_CI.md#secrets-baseline-comparison)
 

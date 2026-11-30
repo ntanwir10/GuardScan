@@ -7,6 +7,7 @@ import { Finding } from '../utils/reporter';
 import { atomicReplaceText, prepareAtomicOutputTarget } from '../utils/private-state';
 import { apiScanner } from './api-scanner';
 import { complianceChecker } from './compliance-checker';
+import { dependencyChangeFindings, DependencyChangesReport } from './dependency-changes';
 import { analyzeDependencyInsights, DependencyInsightsReport } from './dependency-insights';
 import { dependencyScanner } from './dependency-scanner';
 import { dockerfileScanner } from './dockerfile-scanner';
@@ -132,6 +133,8 @@ export interface ScanEngineOptions {
    */
   includeDependencyInsights?: boolean;
   customRules?: CustomRuleMode;
+  /** Adds the advisory `dependency-changes` scanner (install scripts new since the base ref). */
+  dependencyChanges?: DependencyChangesReport | Promise<DependencyChangesReport>;
   /** Caller-owned (or in-flight) insights report shared with the SBOM section. */
   dependencyInsights?: DependencyInsightsReport | Promise<DependencyInsightsReport>;
   concurrency?: number;
@@ -203,6 +206,7 @@ export interface ScanSerializationContext {
   executionErrors?: ScanExecutionError[];
   executionMode?: 'static-analysis' | 'project-code-executed';
   baseline?: import('./scan-baseline').ScanBaseline;
+  dependencyChanges?: DependencyChangesReport;
 }
 
 export interface GuardScanResultEnvelope {
@@ -222,6 +226,7 @@ export interface GuardScanResultEnvelope {
   };
   summary: Record<ScanSeverity, number> & { total: number };
   baseline?: import('./scan-baseline').BaselineSummary;
+  dependencyChanges?: DependencyChangesReport;
   suppressions?: ScanEngineResult['suppressions'];
   security: {
     status: ScanExecutionStatus;
@@ -614,6 +619,25 @@ export class ScanEngine {
       });
     }
 
+    if (options.dependencyChanges) {
+      tasks.push({
+        scanner: 'dependency-changes',
+        required: false,
+        run: async () => {
+          const report = await options.dependencyChanges!;
+          const findings = dependencyChangeFindings(report);
+          return report.status === 'complete' ? findings : {
+            findings,
+            error: {
+              code: 'DEPENDENCY_CHANGES_INCOMPLETE',
+              message: 'The dependency comparison with the base ref is partial; absent changes are not proof of none.',
+              retryable: false,
+            },
+          };
+        },
+      });
+    }
+
     if (options.includeLicenses) {
       tasks.push({
         scanner: 'licenses',
@@ -929,6 +953,7 @@ export function createScanEnvelope(
     },
     summary: summarizeFindings(result.findings),
     ...(context.baseline ? {baseline: context.baseline.summary} : {}),
+    ...(context.dependencyChanges ? {dependencyChanges: context.dependencyChanges} : {}),
     ...(result.suppressions ? {suppressions: result.suppressions} : {}),
     security: {
       status: result.status,
