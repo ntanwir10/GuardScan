@@ -625,6 +625,7 @@ export class ScanEngine {
             : await licenseScanner.scan(repoPath, projectLicense.projectType, {
               offline,
               inventory: options.packageInventory,
+              projectLicense: projectLicense.license,
             });
           const licenseFindings: Finding[] = [];
 

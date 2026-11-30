@@ -140,6 +140,44 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     });
   });
 
+  it.each([
+    ['GPL-3.0', 'GPL-2.0-only', true],
+    ['GPL-3.0-only', 'GPL-2.0', true],
+    ['GPL-2.0-only', 'GPL-3.0-or-later', true],
+    ['GPL-2.0-only', 'GPL-3.0-only', true],
+    ['GPL-3.0-only', 'GPL-2.0-or-later', false],
+    ['GPL-3.0-or-later', 'GPL-2.0-only', true],
+    ['GPL-3.0', 'GPL-3.0-or-later', false],
+    ['GPL-2.0-or-later', 'GPL-3.0-only', false],
+    ['AGPL-3.0', 'GPL-3.0', false],
+    ['AGPL-3.0', 'GPL-2.0-only', true],
+    ['GPL-3.0', 'AGPL-3.0-only', false],
+    ['GPL-3.0', 'MIT', false],
+    ['GPL-3.0', 'LGPL-2.1', false],
+    ['MIT', 'GPL-2.0-only', false],
+  ])('checks the %s project against a %s dependency by version (conflict: %s)', (project, dependency, conflict) => {
+    const issues = (new LicenseScanner() as unknown as {
+      checkProjectCompatibility(values: LicenseFinding[], license?: string): Array<{package2: string; conflict: string}>;
+    }).checkProjectCompatibility([
+      finding({package: 'a', license: dependency}), finding({package: 'b', license: dependency}),
+    ], project);
+    expect(issues).toHaveLength(conflict ? 1 : 0);
+    if (conflict) {expect(issues[0]).toMatchObject({package2: 'a (+1 more)', conflict: expect.stringContaining('a:')});}
+  });
+
+  it('reports a GPL-2.0-only dependency in a GPL-3.0 project from a full scan', async () => {
+    fs.writeFileSync(path.join(repository, 'package.json'), JSON.stringify({name: 'app', version: '1.0.0', dependencies: {dep: '1.0.0'}}));
+    fs.writeFileSync(path.join(repository, 'package-lock.json'), JSON.stringify({
+      name: 'app', version: '1.0.0', lockfileVersion: 3,
+      packages: {'': {name: 'app', version: '1.0.0', dependencies: {dep: '1.0.0'}}, 'node_modules/dep': {version: '1.0.0'}},
+    }));
+    fs.mkdirSync(path.join(repository, 'node_modules', 'dep'), {recursive: true});
+    fs.writeFileSync(path.join(repository, 'node_modules', 'dep', 'package.json'), JSON.stringify({name: 'dep', version: '1.0.0', license: 'GPL-2.0-only'}));
+    const report = await new LicenseScanner().scan(repository, 'open-source', {offline: true, projectLicense: 'GPL-3.0'});
+    expect(report.compatibilityIssues).toEqual([expect.objectContaining({package2: 'dep', severity: 'critical'})]);
+    expect((await new LicenseScanner().scan(repository, 'open-source', {offline: true, projectLicense: 'GPL-2.0-or-later'})).compatibilityIssues).toEqual([]);
+  });
+
   it('uses only exact installed npm metadata and resolves nested lockfile-v1 packages', async () => {
     fs.mkdirSync(path.join(repository, 'node_modules', 'child'), { recursive: true });
     fs.mkdirSync(path.join(repository, 'node_modules', 'parent', 'node_modules', 'child'), { recursive: true });
