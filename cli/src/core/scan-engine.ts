@@ -630,7 +630,8 @@ export class ScanEngine {
           const licenseFindings: Finding[] = [];
 
           for (const licenseFinding of report.findings) {
-            if (licenseFinding.risk === 'critical' || licenseFinding.risk === 'high') {
+            if (licenseFinding.risk === 'critical' || licenseFinding.risk === 'high'
+              || (licenseFinding.risk === 'medium' && licenseFinding.license === 'Unknown')) {
               licenseFindings.push({
                 severity: normalizeSeverity(licenseFinding.risk),
                 category: `License Compliance: ${licenseFinding.category}`,

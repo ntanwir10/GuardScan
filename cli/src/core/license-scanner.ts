@@ -231,8 +231,13 @@ export class LicenseScanner {
     }
 
     // Calculate risk for each finding
+    // Without enrichment an Unknown license only means the metadata was not available here.
+    const unresolvedOffline = options.offline === true || options.runProjectCode !== true;
     findings.forEach(finding => {
-      finding.risk = this.calculateRisk(finding.license, finding.category, projectType);
+      finding.risk = this.calculateRisk(finding.license, finding.category, projectType, unresolvedOffline);
+      if (unresolvedOffline && finding.risk === 'medium' && finding.license === 'Unknown') {
+        finding.description += ' (license could not be resolved offline)';
+      }
     });
 
     // Check compatibility
@@ -753,7 +758,8 @@ export class LicenseScanner {
   private calculateRisk(
     license: string,
     category: string,
-    projectType: 'proprietary' | 'open-source'
+    projectType: 'proprietary' | 'open-source',
+    unresolvedOffline = false
   ): 'critical' | 'high' | 'medium' | 'low' | 'info' {
     const normalized = this.normalizeLicense(license);
 
@@ -767,6 +773,9 @@ export class LicenseScanner {
     }
 
     // High risks
+    if (normalized === 'Unknown' && unresolvedOffline) {
+      return 'medium'; // Not declared unlicensed, just unreadable here: surface it without failing --ci.
+    }
     if (normalized === 'UNLICENSED' || normalized === 'Unknown') {
       return 'high'; // Unknown license is risky
     }

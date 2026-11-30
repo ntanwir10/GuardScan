@@ -178,6 +178,23 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     expect((await new LicenseScanner().scan(repository, 'open-source', {offline: true, projectLicense: 'GPL-2.0-or-later'})).compatibilityIssues).toEqual([]);
   });
 
+  it('reports an offline-unresolvable license as medium and keeps a declared UNLICENSED high', async () => {
+    fs.writeFileSync(path.join(repository, 'package.json'), JSON.stringify({name: 'app', version: '1.0.0', dependencies: {dep: '1.0.0', locked: '1.0.0'}}));
+    fs.writeFileSync(path.join(repository, 'package-lock.json'), JSON.stringify({
+      name: 'app', version: '1.0.0', lockfileVersion: 3,
+      packages: {
+        '': {name: 'app', version: '1.0.0', dependencies: {dep: '1.0.0', locked: '1.0.0'}},
+        'node_modules/dep': {version: '1.0.0'}, 'node_modules/locked': {version: '1.0.0'},
+      },
+    }));
+    fs.mkdirSync(path.join(repository, 'node_modules', 'locked'), {recursive: true});
+    fs.writeFileSync(path.join(repository, 'node_modules', 'locked', 'package.json'), JSON.stringify({name: 'locked', version: '1.0.0', license: 'UNLICENSED'}));
+    const report = await new LicenseScanner().scan(repository, 'proprietary', {offline: true});
+    const byName = Object.fromEntries(report.findings.map(f => [f.package, f]));
+    expect(byName.dep).toMatchObject({license: 'Unknown', risk: 'medium', description: expect.stringContaining('could not be resolved offline')});
+    expect(byName.locked.risk).toBe('high');
+  });
+
   it('uses only exact installed npm metadata and resolves nested lockfile-v1 packages', async () => {
     fs.mkdirSync(path.join(repository, 'node_modules', 'child'), { recursive: true });
     fs.mkdirSync(path.join(repository, 'node_modules', 'parent', 'node_modules', 'child'), { recursive: true });
