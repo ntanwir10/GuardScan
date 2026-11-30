@@ -9,6 +9,7 @@ import { licenseScanner } from '../core/license-scanner';
 import { locCounter } from '../core/loc-counter';
 import { collectPackageInventory } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
+import { loadLicensePolicy, LicensePolicyOptions } from '../core/license-policy';
 import { loadReviewedSuppressions, ReviewedSuppressionOptions, reviewScanSuppressions, suppressionReportLines } from '../core/reviewed-suppressions';
 import { resolveCustomRuleMode } from '../core/rule-engine';
 import {
@@ -34,7 +35,7 @@ import { environmentDisablesCache, resolveExecutionPolicy } from '../utils/execu
 import { Finding, reporter, ReviewResult } from '../utils/reporter';
 import { SECURITY_CONSTANTS } from '../constants/security-constants';
 
-interface SecurityOptions extends ReviewedSuppressionOptions {
+interface SecurityOptions extends ReviewedSuppressionOptions, LicensePolicyOptions {
   files?: string[];
   licenses?: boolean;
   cve?: boolean;
@@ -65,6 +66,7 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
     warnDeprecatedNoCloud(options.cloud);
     const repoInfo = repositoryManager.getRepoInfo();
     const reviewedPolicy = loadReviewedSuppressions(repoInfo.path, options);
+    const licensePolicy = loadLicensePolicy(repoInfo.path, options);
     const includeVulnerabilities = options.cve === true && config.vulnerabilities?.enabled !== false;
     const executionPolicy = resolveExecutionPolicy({
       configOffline: config.offlineMode,
@@ -102,6 +104,7 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
       customRules: options.staged ? undefined : resolveCustomRuleMode(options, config.customRules),
       offline,
       includeLicenses: options.licenses === true,
+      licensePolicy,
       includeVulnerabilities,
       allowPartial,
       cache: useCache,
