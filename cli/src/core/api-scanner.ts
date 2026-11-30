@@ -10,7 +10,9 @@ const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // `app.get('env')`, `map.delete(key)` and `@patch('mod.fn')` do not count. The dotted form also covers Flask/FastAPI
 // `@app.route('/x')` and `@router.get('/x')`.
 // The receiver may sit on an object (`this.app`, `api.router`); the last name is the receiver.
-const DOTTED_CALL = /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|all|route)\s*\(\s*/g;
+// Generic registrations count too: FastAPI `api_route`/`add_api_route`, Flask `add_url_rule`.
+const DOTTED_CALL =
+  /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|all|route|api_route|add_api_route|add_url_rule)\s*\(\s*/g;
 // Named like an app or router: `app`, `usersRouter`, `flask_app`, not `app_config` or `mapper`.
 const FRAMEWORK_RECEIVER = /(?:app|router)$/i;
 // First argument then a handler: a path string, a static template, an identifier (`paths[i]` too), an array of paths or

@@ -14,7 +14,7 @@ import { HYGIENE_RULE_SET_VERSION, hygieneScanner } from './hygiene-scanner';
 import { iacScanner } from './iac-scanner';
 import { licenseScanner, LicenseReport } from './license-scanner';
 import { owaspScanner } from './owasp-scanner';
-import { codeView } from './source-analysis';
+import { executableView } from './source-analysis';
 import { collectPackageInventory, PackageInventory } from './package-inventory';
 import { normalizeRelativePathForPlatform } from './loc-counter';
 import { isGuardScanReport } from './scan-ignored-directories';
@@ -1515,7 +1515,7 @@ function scanFileForVulnerabilities(filePath: string, content: string): Finding[
   const findings: Finding[] = [];
   const lines = content.split('\n');
   // Comments and string/regex bodies blanked: calls must be code, while secrets and SQL live inside strings.
-  const codeLines = codeView(content, filePath).split('\n');
+  const codeLines = executableView(content, filePath).split('\n');
   const securityPatterns = [
     {
       code: false,

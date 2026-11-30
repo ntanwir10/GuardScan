@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { Finding } from '../utils/reporter';
 import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
-import { codeView } from './source-analysis';
+import { executableView } from './source-analysis';
 
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
 
@@ -188,7 +188,7 @@ export class OwaspScanner {
     const findings: Finding[] = [];
     const lines = content.split('\n');
     // Comments and string/regex bodies blanked, for rules that must match code (same line count as `lines`).
-    const codeLines = codeView(content, filePath).split('\n');
+    const codeLines = executableView(content, filePath).split('\n');
     // In JS/TS, `x.exec(…)` is RegExp.prototype.exec unless the file loads a process API; then any receiver counts
     // (`proc.exec(…)`, `require('child_process').exec(…)`).
     const receiverRule = (language === 'javascript' || language === 'typescript') &&

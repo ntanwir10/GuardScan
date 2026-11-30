@@ -843,7 +843,8 @@ describe('eighteenth-review cases', () => {
   });
 
   it('exempts a fixed module specifier in a raw-fallback file', () => {
-    const content = "setTimeout('noop()', 1);\nconst file = require('../lib/file');\nconst loaded = require('../files/' + name);\n";
+    // `count > /re/` is ambiguous to the lexer, so the whole file is scanned raw.
+    const content = "const ok = count > /[//]/.test(value);\nconst file = require('../lib/file');\nconst loaded = require('../files/' + name);\n";
     expect(at(owasp('load.js', content), 'path-traversal')).toEqual([[3, 'high']]);
   });
 
@@ -926,5 +927,75 @@ describe('twenty-second-review cases', () => {
   it('keeps an optional typed credential field', async () => {
     const violations = await compliance('connection.ts', "class Connection { password?: string = 's3cr3t'; }\n");
     expect(violations.map(v => v.type)).toContain('Hardcoded Credentials');
+  });
+});
+
+describe('twenty-third-review cases', () => {
+  it.each([
+    ['server.py', '@app.api_route("/users/{id}", methods=["DELETE"])\ndef remove(id):\n    return id\n'],
+    ['server.py', 'app.add_api_route("/users/{id}", remove, methods=["DELETE"])\n'],
+  ])('keeps FastAPI generic route registrations: %s', async (file, content) => {
+    const findings = await api(file, content);
+    expect(at(findings, 'Missing Authentication')).toContainEqual([1, 'critical']);
+    expect(at(findings, 'Missing Rate Limiting')).toContainEqual([1, 'high']);
+  });
+
+  it('reads keys inside a YAML flow mapping', async () => {
+    const violations = await compliance('users.yaml', 'user: {address: "123 Main St", dob: "1990-01-01"}\n');
+    expect(violations.map(v => v.description)).toEqual(expect.arrayContaining([
+      expect.stringContaining('Physical Address'), expect.stringContaining('Date of Birth'),
+    ]));
+  });
+
+  it('keeps the source passed to a VM Script constructor', () => {
+    expect(at(owasp('vm.js', "new vm.Script('eval(input)').runInNewContext({input});\n"), 'dangerous-function'))
+      .toContainEqual([1, 'critical']);
+  });
+
+  it.each([
+    ['charge(form["card number"]);'],
+    ["const row = {'card number': value};"],
+  ])('restores a field name with spaces in a key or subscript: %s', async line => {
+    expect((await compliance('pay.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it('keeps prose with spaces blanked outside keys and subscripts', async () => {
+    const line = "const message = ok ? 'card number saved' : 'card number missing';";
+    expect((await compliance('pay.js', `${line}\n`)).map(v => v.type)).not.toContain('Unencrypted Cardholder Data');
+  });
+});
+
+describe('code-executing call arguments', () => {
+  it.each([
+    ["Function('a', 'return eval(a)');"],
+    ["eval('x' + 'eval(y)');"],
+    ["setTimeout(`${prefix}eval(input)`, 10);"],
+  ])('reads every string in the call as code: %s', line => {
+    expect(at(owasp('run.js', `${line}\n`), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('keeps other strings in the file masked', () => {
+    const content = "const run = new Script(`return 1`);\nconst description = 'Avoid eval() usage';\n";
+    expect(at(owasp('engine.ts', content), 'dangerous-function')).toEqual([]);
+  });
+
+  it('keeps field names after a sink string that holds an escaped quote', async () => {
+    const content = "setTimeout('it\\'s', 1);\ncharge(form['card_number']);\n";
+    expect((await compliance('pay.js', content)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it('scans raw when a sink call is not closed', () => {
+    expect(at(owasp('run.js', "setTimeout('eval(input)', 10\n"), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it.each([
+    ['Function('.repeat(400_000)],
+    ["eval('a');".repeat(200_000)],
+    ['setTimeout(`' + 'a'.repeat(2_000_000) + '`);'],
+    ['setTimeout(`${'.repeat(200_000) + '`);'],
+  ])('restores sink arguments in linear time on a hostile line %#', line => {
+    const start = process.hrtime.bigint();
+    owasp('big.js', line);
+    expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(5);
   });
 });

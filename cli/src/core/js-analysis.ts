@@ -227,13 +227,16 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
  */
 // Direct, optional (`eval?.(…)`), parenthesized (`(eval)(…)`) and indirect (`(0, eval)(…)`) calls, and a `Function`
 // body after its parameter names (`Function(name, 'return eval(x)')`).
-const STRING_SINKS = 'setTimeout|setInterval|setImmediate|Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction';
+// `Script`/`SourceTextModule`: `new vm.Script('…')` compiles its source to run later.
+const STRING_SINKS = 'setTimeout|setInterval|setImmediate|Function|eval|execScript|runInNewContext|runInContext|runInThisContext|' +
+  'compileFunction|Script|SourceTextModule';
 // The string may sit in extra parentheses: `setTimeout(("eval(x)"), 10)`.
 const STRING_START = String.raw`\((?:\s*\(){0,8}\s*['"\x60]`;
 const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?${STRING_START}|` +
   String.raw`\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*${STRING_START}|` +
   String.raw`\bFunction\s*\([^;\n]{0,200}?,\s*['"\x60]`);
 
+/** The code view (`lexJs` code only), or undefined when the file must be scanned raw. */
 export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
   const jsx = /\.[jt]sx$/i.test(filePath) || language === 'javascript';
   // shortcut: JSX text has no string delimiters (`<p>don't {eval(x)}</p>`), which only the parser can tell apart;
@@ -242,8 +245,69 @@ export function maskJs(content: string, filePath: string, language: 'javascript'
     return undefined;
   }
   const lexed = lexJs(getTs(), content, jsx, undefined, new Map(), true);
-  // A string passed to a code-executing sink (`setTimeout('eval(x)')`, `Function('…')`) is code: keep the file raw.
-  return lexed.lexError || STRING_CODE_SINK.test(lexed.code) ? undefined : lexed.code;
+  return lexed.lexError ? undefined : lexed.code;
+}
+
+const STRING_CODE_SINK_ALL = new RegExp(STRING_CODE_SINK.source, 'g');
+const SINK_NAME = new RegExp(String.raw`\b(?:${STRING_SINKS})\b`);
+
+/** Index of the backtick that closes the template opened at `start` in the code view, or -1. Nested templates in `${…}` count. */
+function templateEnd(code: string, start: number): number {
+  const depths = [0];
+  for (let k = start + 1; k < code.length; k++) {
+    const ch = code[k];
+    const top = depths.length - 1;
+    if (ch === '`') {
+      if (depths[top] > 0) {
+        depths.push(0);
+      } else {
+        depths.pop();
+        if (depths.length === 0) {return k;}
+      }
+    } else if (ch === '{') {
+      depths[top]++;
+    } else if (ch === '}') {
+      depths[top]--;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The code view with every string and template literal inside the arguments of a code-executing call put back from
+ * `content` (`setTimeout('eval(x)')`, `Function('a', 'return eval(a)')`, `new vm.Script(`…`)`): that text runs as code.
+ * Undefined when such a call or literal is not closed, so the caller can scan the raw text. One pass: a call inside
+ * one already read is skipped.
+ */
+export function restoreSinkStrings(content: string, code: string): string | undefined {
+  const parts: string[] = [];
+  let kept = 0;
+  let scanned = 0;
+  for (const match of code.matchAll(STRING_CODE_SINK_ALL)) {
+    if (match.index < scanned) {continue;}
+    const name = SINK_NAME.exec(match[0]);
+    let j = match.index + match[0].indexOf('(', name ? name.index + name[0].length : 0) + 1;
+    let depth = 1;
+    for (; j < code.length && depth > 0; j++) {
+      const ch = code[j];
+      if ((ch === '"' || ch === "'" || ch === '`') && content[j] === ch) {
+        const end = ch === '`' ? templateEnd(code, j) : code.indexOf(ch, j + 1);
+        if (end < 0) {return undefined;}
+        parts.push(code.slice(kept, j + 1), content.slice(j + 1, end));
+        kept = end;
+        j = end;
+      } else if (ch === '(') {
+        depth++;
+      } else if (ch === ')') {
+        depth--;
+      }
+    }
+    if (depth > 0) {return undefined;}
+    scanned = j;
+  }
+  if (parts.length === 0) {return code;}
+  parts.push(code.slice(kept));
+  return parts.join('');
 }
 
 export function analyzeJs(content: string, filePath: string, language: 'javascript' | 'typescript', verbatim = false): SourceAnalysis {

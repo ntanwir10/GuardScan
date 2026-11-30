@@ -9,7 +9,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { lexSource, LexLanguage } from '../utils/source-lexer';
-import { analyzeJs, maskJs } from './js-analysis';
+import { analyzeJs, maskJs, restoreSinkStrings } from './js-analysis';
 
 export type SourceLanguage = 'javascript' | 'typescript' | LexLanguage;
 
@@ -119,6 +119,24 @@ function emptyAnalysis(language: SourceLanguage, content: string): SourceAnalysi
  * or the lexer fails, so a file the lexer cannot handle is still scanned.
  */
 export function codeView(content: string, file: string): string {
+  return maskedView(content, file);
+}
+
+/**
+ * The code view with the string arguments of code-executing calls put back (`setTimeout('eval(x)')`,
+ * `new vm.Script(`…`)`), whose text runs as code: for rules that look for code (OWASP, built-in patterns). Field-name
+ * rules keep `codeView`, whose blank string interiors `withFieldNames` relies on to pair quotes.
+ */
+export function executableView(content: string, file: string): string {
+  const code = maskedView(content, file);
+  const language = languageOf(file);
+  if (code === content || (language !== 'javascript' && language !== 'typescript')) {
+    return code;
+  }
+  return restoreSinkStrings(content, code) ?? content;
+}
+
+function maskedView(content: string, file: string): string {
   const language = languageOf(file);
   if (!language || Buffer.byteLength(content, 'utf8') > MAX_SOURCE_BYTES) {
     return content;
@@ -147,6 +165,8 @@ const SQL_STATEMENT_ANY_CASE = /^\s*(?:insert\s+into|delete\s+from|update\s+\S+\
 const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
 // The string is the first argument of a database call (`cursor.execute("select card_number from cards")`).
 const DB_CALL_BEFORE = /\b(?:execute|executemany|query|run|prepare|raw|exec)\s*\(\s*$/;
+// A key or subscript may hold spaces (`form["card number"]`, `{'card number': n}`); elsewhere such a string is prose.
+const SPACED_FIELD_NAME = /^[A-Za-z_$][\w$ -]{0,63}$/;
 // A log or print call's sole argument is a message, not a field: `console.log('password')`.
 const LOG_CALL_BEFORE = /\b(?:console\.\w{1,10}|logger\.\w{1,10}|log\.\w{1,10}|print|println|fmt\.Print\w{0,3})\s*\(\s*$/;
 
@@ -201,7 +221,9 @@ export function withFieldNames(content: string, code: string): string {
     }
     // Static template and Go raw-string bodies count too: the blank span above excludes `${…}` interpolation.
     const logMessage = /^\s*\)/.test(code.slice(end + 1, end + 9)) && LOG_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i));
-    if ((end - i - 1 <= 64 && FIELD_NAME.test(body) && !logMessage) || sql) {
+    const [before, after] = [code.slice(Math.max(0, i - 8), i), code.slice(end + 1, end + 9)];
+    const key = (/\[\s*$/.test(before) && /^\s*\]/.test(after)) || (/[{,]\s*$/.test(before) && /^\s*:(?!:)/.test(after));
+    if ((end - i - 1 <= 64 && (FIELD_NAME.test(body) ? !logMessage : key && SPACED_FIELD_NAME.test(body))) || sql) {
       parts.push(code.slice(kept, i + 1), body);
       kept = end;
     }
