@@ -160,8 +160,11 @@ function maskedView(content: string, file: string): string {
 const FIELD_NAME = /^[A-Za-z_$][\w$-]{0,63}$/;
 // Uppercase SQL statement shapes are kept as written. Lowercase ones also need SQL punctuation (`(`, `=`, `*`, `?`,
 // `$1`, `:name`), so prose such as "Select a card from the list" stays blanked.
-const SQL_STATEMENT = /^\s*(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|SELECT\s[^]*?\sFROM|CREATE\s+TABLE)\s/;
-const SQL_STATEMENT_ANY_CASE = /^\s*(?:insert\s+into|delete\s+from|update\s+\S+\s+set|select\s[^]*?\sfrom|create\s+table)\s/i;
+// A common table expression (`WITH stored AS (SELECT …) …`) is a statement too.
+const SQL_STATEMENT =
+  /^\s*(?:(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|SELECT\s[^]*?\sFROM|CREATE\s+TABLE)\s|WITH\s+(?:RECURSIVE\s+)?\w+\s+AS\s*\()/;
+const SQL_STATEMENT_ANY_CASE =
+  /^\s*(?:(?:insert\s+into|delete\s+from|update\s+\S+\s+set|select\s[^]*?\sfrom|create\s+table)\s|with\s+(?:recursive\s+)?\w+\s+as\s*\()/i;
 const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
 // The string is the first argument of a database call (`cursor.execute("select card_number from cards")`).
 const DB_CALL_BEFORE = /\b(?:execute|executemany|query|run|prepare|raw|exec)\s*\(\s*$/;

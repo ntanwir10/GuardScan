@@ -579,9 +579,11 @@ function shellCode(script: string, powershell = false): string {
 }
 
 const SHELL_FILE_EXTENSIONS = new Set(['.sh', '.bash', '.zsh']);
-// A shell launcher after a pipe: `sh`, `bash`, `/bin/sh`, or a grouped one (`| (bash)`, `| { sh; }`). `env` and `sudo`
-// take options and assignments before the command they run (`env -i bash`, `sudo -u x sh`), so either counts as one.
-const SHELL_LAUNCHER = /^\s{0,4}(?:[({]\s{0,4})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?(?:sudo|env|(?:ba|z|da|k)?sh)\b/;
+// A shell launcher after a pipe: `sh`, `bash`, `/bin/sh`, or a grouped one (`| (bash)`, `| { sh; }`). A wrapper that
+// runs the command after it (`env -i bash`, `sudo -u x sh`, `command bash`, `nohup sh`) counts as one too: its options
+// and assignments are not parsed.
+const SHELL_LAUNCHER = new RegExp(String.raw`^\s{0,4}(?:[({]\s{0,4})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?` +
+  String.raw`(?:sudo|doas|env|command|builtin|exec|nohup|time|nice|ionice|stdbuf|timeout|setsid|xargs|(?:ba|z|da|k)?sh)\b`);
 
 /**
  * The text after a closing quote reaches a shell at some later stage of the same pipeline (`| bash`, `| cat | sh`,

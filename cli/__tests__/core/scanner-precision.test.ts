@@ -999,3 +999,12 @@ describe('code-executing call arguments', () => {
     expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(5);
   });
 });
+
+describe('twenty-fourth-review cases', () => {
+  it.each([
+    ['db.query("WITH stored AS (SELECT card_number, cvv FROM cards) SELECT * FROM stored");'],
+    ['db.query("with recursive stored as (select card_number from cards) select * from stored");'],
+  ])('keeps column names in a CTE query: %s', async line => {
+    expect((await compliance('store.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+});
