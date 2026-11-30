@@ -1008,3 +1008,11 @@ describe('twenty-fourth-review cases', () => {
     expect((await compliance('store.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
   });
 });
+
+describe('twenty-fifth-review cases', () => {
+  it('keeps an uppercase Go route registration', async () => {
+    const findings = await api('server.go', 'func routes(router *gin.Engine) {\n\trouter.DELETE("/users/:id", removeUser)\n}\n');
+    expect(at(findings, 'Missing Authentication')).toEqual([[2, 'critical']]);
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[2, 'critical']]);
+  });
+});

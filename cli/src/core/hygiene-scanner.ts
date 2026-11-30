@@ -647,7 +647,8 @@ function pipesToShell(text: string, from: number): boolean {
 
 // `printf -v var …` assigns to a variable instead of printing, so its text is not masked.
 // The command word itself, so `echo=1 sh -c '…'` (an assignment) and `echo.sh '…'` do not count.
-const ECHO_COMMAND = /^\s{0,32}(?:echo(?=\s)|printf(?=\s)(?!\s*-v\b))/;
+// `printf -v var` and `printf -vvar` assign instead of printing.
+const ECHO_COMMAND = /^\s{0,32}(?:echo(?=\s)|printf(?=\s)(?!\s*-v))/;
 
 /**
  * The command before a quote prints it. `prefix` is at most the first 40 characters of the command; when the quote is

