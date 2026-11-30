@@ -3,11 +3,11 @@ version: '3.8'
 services:
   alpine-test:
     build:
-      context: ../..
+      context: ../../..
       dockerfile: cli/__tests__/docker/Dockerfile.test
     image: guardscan-test:alpine
     volumes:
-      - ../../cli:/workspace/cli:ro
+      - ../..:/workspace/cli:ro
       - test-data:/workspace/test-data
     environment:
       - GUARDSCAN_HOME=/tmp/guardscan
@@ -18,7 +18,7 @@ services:
   debian-test:
     image: node:lts
     volumes:
-      - ../../cli:/workspace/cli:ro
+      - ../..:/workspace/cli:ro
       - test-data:/workspace/test-data
     environment:
       - GUARDSCAN_HOME=/tmp/guardscan
