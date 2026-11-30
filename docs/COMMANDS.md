@@ -129,7 +129,7 @@ Options:
   --no-cloud                 Deprecated alias for --offline
   --cve                      Opt in to exact-version dependency vulnerability
                              scanning
-  --allow-partial            Allow incomplete CVE coverage
+  --allow-partial            Allow incomplete scanner or CVE coverage
   -h, --help                 display help for command
 ```
 
