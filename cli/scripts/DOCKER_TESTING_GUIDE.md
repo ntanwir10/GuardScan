@@ -2,6 +2,33 @@
 
 This guide walks you through manually testing GuardScan CLI in both Alpine and Debian Docker environments.
 
+The Docker tests verify that:
+
+- The TypeScript dependency is installed and available after `npm install`
+- AST parsing works in Docker environments
+- Error messages are helpful when dependencies are missing
+- Commands that require TypeScript work correctly
+
+## Test Harness Files
+
+The scripted harness lives in `cli/__tests__/docker/`:
+
+- `Dockerfile.test` - Alpine-based test image with the native build dependencies
+- `docker-compose.test.yml` - Compose configuration for Alpine and Debian runs
+- `docker-test-setup.sh` - builds the `guardscan-test:alpine` image
+- `test-alpine.sh` - Alpine Linux tests
+- `test-debian.sh` - Debian-based Linux tests
+
+To run them (from `cli/__tests__/docker/`):
+
+```bash
+./docker-test-setup.sh   # build the test image
+./test-alpine.sh         # Alpine tests
+./test-debian.sh         # Debian tests
+```
+
+Set `GUARDSCAN_DEBUG=true` in the test scripts for debug output. These tests are run manually; they are not wired into CI.
+
 ## Prerequisites
 
 1. **Docker Desktop** or Docker daemon running
@@ -114,7 +141,7 @@ docker run --rm \
     apk add --no-cache python3 make g++ pkgconfig cairo-dev pango-dev \
       libjpeg-turbo-dev giflib-dev pixman-dev freetype-dev build-base git
     npm install -g /tmp/guardscan.tgz
-    guardscan init --no-telemetry
+    guardscan init
   '
 ```
 
@@ -130,7 +157,7 @@ docker run --rm \
     apk add --no-cache python3 make g++ pkgconfig cairo-dev pango-dev \
       libjpeg-turbo-dev giflib-dev pixman-dev freetype-dev build-base git
     npm install -g /tmp/guardscan.tgz
-    guardscan security --files sample.ts --no-telemetry
+    guardscan security --files sample.ts
   '
 ```
 
@@ -147,7 +174,7 @@ docker run --rm \
     apk add --no-cache python3 make g++ pkgconfig cairo-dev pango-dev \
       libjpeg-turbo-dev giflib-dev pixman-dev freetype-dev build-base git
     npm install -g /tmp/guardscan.tgz
-    guardscan run --no-telemetry
+    guardscan run
   '
 
 # Test scan command
@@ -160,7 +187,7 @@ docker run --rm \
     apk add --no-cache python3 make g++ pkgconfig cairo-dev pango-dev \
       libjpeg-turbo-dev giflib-dev pixman-dev freetype-dev build-base git
     npm install -g /tmp/guardscan.tgz
-    guardscan scan --no-telemetry
+    guardscan scan
   '
 ```
 
@@ -199,7 +226,7 @@ docker run --rm \
   -e GUARDSCAN_HOME=/tmp/guardscan \
   node:lts sh -c '
     npm install -g /tmp/guardscan.tgz
-    guardscan init --no-telemetry
+    guardscan init
   '
 ```
 
@@ -213,7 +240,7 @@ docker run --rm \
   -e GUARDSCAN_HOME=/tmp/guardscan \
   node:lts sh -c '
     npm install -g /tmp/guardscan.tgz
-    guardscan security --files sample.ts --no-telemetry
+    guardscan security --files sample.ts
   '
 ```
 
@@ -228,7 +255,7 @@ docker run --rm \
   -e GUARDSCAN_HOME=/tmp/guardscan \
   node:lts sh -c '
     npm install -g /tmp/guardscan.tgz
-    guardscan run --no-telemetry
+    guardscan run
   '
 
 # Test scan command
@@ -239,7 +266,7 @@ docker run --rm \
   -e GUARDSCAN_HOME=/tmp/guardscan \
   node:lts sh -c '
     npm install -g /tmp/guardscan.tgz
-    guardscan scan --no-telemetry
+    guardscan scan
   '
 ```
 
@@ -327,6 +354,12 @@ cd /path/to/GuardScan
 
 ## Troubleshooting
 
+### Issue: tests fail to start
+
+1. Check Docker is running: `docker ps`
+2. Verify the image was built: `docker images | grep guardscan-test`
+3. Make sure `npm pack` succeeds in the `cli` directory
+
 ### Issue: "Cannot find module 'typescript'"
 
 **Solution:** TypeScript should be installed automatically. If not:
@@ -397,7 +430,7 @@ npx guardscan --version
 
 ## Next Steps
 
-- Test all 21 CLI commands in both environments
+- Test the remaining CLI commands in both environments
 - Test with different Node.js versions (`node:22-alpine`, `node:24-alpine`, etc.)
 - Test with different flag combinations
 - Integrate into CI/CD pipeline

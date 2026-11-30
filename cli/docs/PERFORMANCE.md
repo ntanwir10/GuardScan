@@ -133,8 +133,8 @@ Scan specific files instead of entire repository:
 # Scan only specific files
 guardscan security --files src/**/*.ts
 
-# Scan specific directory
-guardscan scan --files src/
+# Security-scan a specific directory
+guardscan security --files src/
 ```
 
 ### 4. Skip Optional Checks
