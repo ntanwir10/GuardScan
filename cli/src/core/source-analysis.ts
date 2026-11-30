@@ -170,6 +170,8 @@ const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
 const DB_CALL_BEFORE = /\b(?:execute|executemany|query|run|prepare|raw|exec)\s*\(\s*$/;
 // The start of a statement built from pieces (`'SELECT card_number, cvv ' + 'FROM cards'`).
 const SQL_FRAGMENT = /^\s*(?:select|insert\s+into|update|delete\s+from|with|create\s+table)\s/i;
+// A query kept in a query-named variable (`const query = 'select …'`) or a tagged template (`sql`select …``).
+const SQL_CONTEXT_BEFORE = /\b[\w$]*(?:sql|query|stmt|statement)[\w$]*\s*(?::=|[:=])?\s*$/i;
 // A serialized record passed to a parser (`JSON.parse('{"cvv":"123"}')`): its keys are fields.
 const PARSE_CALL_BEFORE = /\b(?:JSON\.parse|json\.loads|YAML\.parse|yaml\.(?:safe_)?load)\s*\(\s*$/;
 
@@ -235,7 +237,8 @@ export function withFieldNames(content: string, code: string): string {
     }
     const body = content.slice(i + 1, end);
     const statement = withoutLeadingSqlComments(body);
-    const dbCall = DB_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i));
+    const prefix = code.slice(Math.max(0, i - 40), i);
+    const dbCall = DB_CALL_BEFORE.test(prefix) || SQL_CONTEXT_BEFORE.test(prefix);
     const sql = SQL_STATEMENT.test(statement) || (SQL_STATEMENT_ANY_CASE.test(statement) &&
       (SQL_PUNCTUATION.test(body) || dbCall)) ||
       // A query built from pieces: its first piece in a database call, or a piece joined to an SQL string with `+`.

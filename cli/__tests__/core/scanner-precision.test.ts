@@ -1306,3 +1306,18 @@ describe('thirty-eighth-review cases', () => {
     expect((await compliance('pay.go', content)).map(v => v.type)).toContain('Card Data in Logs');
   });
 });
+
+describe('thirty-ninth-review cases', () => {
+  it.each([
+    ["const query = 'select card_number, cvv from cards';\ndb.query(query);"],
+    ['const rows = await sql`select card_number, cvv from cards`;'],
+    ["const cardSql = 'select card_number, cvv ' + 'from cards';"],
+  ])('reads lowercase SQL kept in a query variable or tagged template: %s', async content => {
+    expect((await compliance('store.js', `${content}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it('keeps lowercase prose in an ordinary variable masked', async () => {
+    const content = "const label = 'select card_number then save from the menu';\n";
+    expect((await compliance('store.js', content)).map(v => v.type)).not.toContain('Unencrypted Cardholder Data');
+  });
+});
