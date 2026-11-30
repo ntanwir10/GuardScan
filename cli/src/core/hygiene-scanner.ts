@@ -579,9 +579,9 @@ function shellCode(script: string, powershell = false): string {
 }
 
 const SHELL_FILE_EXTENSIONS = new Set(['.sh', '.bash', '.zsh']);
-// A shell launcher after a pipe: `sh`, `bash`, `/bin/sh`, `env bash`, `/usr/bin/env zsh`, optionally under sudo.
-// A grouped consumer (`| (bash)`, `| { sh; }`) runs it too.
-const SHELL_LAUNCHER = /^\s{0,4}(?:[({]\s{0,4})?(?:sudo\s{1,3})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?(?:env\s{1,3}(?:(?:\/[\w.-]{1,40}){0,4}\/)?)?(?:ba|z|da|k)?sh\b/;
+// A shell launcher after a pipe: `sh`, `bash`, `/bin/sh`, or a grouped one (`| (bash)`, `| { sh; }`). `env` and `sudo`
+// take options and assignments before the command they run (`env -i bash`, `sudo -u x sh`), so either counts as one.
+const SHELL_LAUNCHER = /^\s{0,4}(?:[({]\s{0,4})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?(?:sudo|env|(?:ba|z|da|k)?sh)\b/;
 
 /**
  * The text after a closing quote reaches a shell at some later stage of the same pipeline (`| bash`, `| cat | sh`,

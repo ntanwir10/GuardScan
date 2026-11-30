@@ -850,3 +850,42 @@ describe('eighteenth-review cases', () => {
     expect(at(await api('log.js', "console.log('password');\n"), 'Sensitive Data in Logs')).toEqual([]);
   });
 });
+
+describe('nineteenth-review cases', () => {
+  it('keeps a route on a router stored on an object', async () => {
+    const findings = await api('server.js', "api.router.delete('/users/:id', remove);\n");
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it('drops a two-argument get on a configuration dictionary', async () => {
+    const findings = await api('settings.py', 'app_config = {}\nvalue = app_config.get(CONFIG_KEY, "light")\n');
+    expect(findings.filter(f => f.type === 'Missing Authentication' || f.type === 'Missing Rate Limiting')).toEqual([]);
+  });
+
+  it.each([
+    ['address: {line1: "123 Main St", city: "Boston"}\n'],
+    ['addresses:\n  - 123 Main St\n  - 45 Oak Ave\n'],
+  ])('keeps structured address values in YAML data: %s', async content => {
+    expect((await compliance('users.yaml', content)).map(v => v.type)).toContain('Unprotected PII');
+  });
+
+  it('still skips object-valued declarations in a YAML schema', async () => {
+    const schema = 'type: object\nproperties:\n  address:\n    type: string\n';
+    expect((await compliance('user.schema.yaml', schema)).map(v => v.type)).not.toContain('Unprotected PII');
+  });
+
+  it('keeps a parenthesized string passed to a code-executing sink', () => {
+    expect(at(owasp('timer.js', 'setTimeout(("eval(input)"), 10);\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('keeps PHP backtick execution with an interpolated variable', () => {
+    const content = '<?php\n$name = $_GET["name"];\n$output = `printf %s ${name}`;\n';
+    expect(at(owasp('run.php', content), 'command-injection').map(([line]) => line)).toEqual([3]);
+  });
+
+  it('drops a backtick-quoted SQL identifier in a PHP string', () => {
+    const content = '<?php\n$sql = "SELECT `id` FROM `users` WHERE id = $id";\n';
+    expect(at(owasp('query.php', content), 'command-injection')).toEqual([]);
+  });
+});

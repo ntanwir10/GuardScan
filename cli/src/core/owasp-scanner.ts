@@ -207,7 +207,7 @@ export class OwaspScanner {
       // A03: Injection
       // A call that opens at the end of the line is checked with its next line.
       const callCode = SHELL_CALL_AT_LINE_END.test(code) ? `${code} ${codeLines[i + 1] ?? ''}` : code;
-      findings.push(...this.checkInjection(line, callCode, filePath, lineNum, receiverRule));
+      findings.push(...this.checkInjection(line, callCode, filePath, lineNum, receiverRule, language === 'php'));
 
       // A04: Insecure Design
       findings.push(...this.checkInsecureDesign(line, filePath, lineNum, language));
@@ -397,7 +397,9 @@ export class OwaspScanner {
   /**
    * A03: Injection
    */
-  private checkInjection(line: string, code: string, file: string, lineNum: number, receiverRule: 0 | 1): Finding[] {
+  private checkInjection(
+    line: string, code: string, file: string, lineNum: number, receiverRule: 0 | 1, php = false
+  ): Finding[] {
     const findings: Finding[] = [];
 
     // SQL Injection
@@ -428,7 +430,8 @@ export class OwaspScanner {
     const js = receiverRule;
     const shellCallConcat = js ? JS_COMMAND_CONCAT : COMMAND_CONCAT;
     const shellCallTemplate = js ? JS_COMMAND_TEMPLATE : COMMAND_TEMPLATE;
-    if ((shellCallConcat.test(code) || shellCallTemplate.test(code)) && shellArgumentsBuildCommand(code, js)) {
+    if ((php && phpBacktickInterpolates(code)) ||
+        ((shellCallConcat.test(code) || shellCallTemplate.test(code)) && shellArgumentsBuildCommand(code, js))) {
       const severity = EXEC_CALL[js].test(code) ? 'critical' : 'medium';
       findings.push({
         severity,
@@ -809,6 +812,32 @@ function shellArgumentsBuildCommand(code: string, js: 0 | 1): boolean {
       }
     }
     end = i;
+  }
+  return false;
+}
+
+/**
+ * PHP's backtick operator runs its text through a shell and interpolates variables: a `$` inside a backtick span that is
+ * not in a string or comment. A MySQL identifier quoted with backticks inside an SQL string is string text, not the
+ * operator. One pass.
+ */
+function phpBacktickInterpolates(line: string): boolean {
+  let quote = '';
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === '\\') {
+        i++;
+      } else if (ch === quote) {
+        quote = '';
+      } else if (quote === '`' && ch === '$') {
+        return true;
+      }
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+    } else if (ch === '#' || (ch === '/' && (line[i + 1] === '/' || line[i + 1] === '*'))) {
+      return false;
+    }
   }
   return false;
 }

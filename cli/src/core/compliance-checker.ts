@@ -132,6 +132,9 @@ const JSON_SCALAR_KEY = /"((?:[^"\\\n]|\\.){1,128})"\s*:(?!\s*[{[])/g;
 // Every key, for JSON data: an address may hold an object or an array (`{"address": {"city": …}}`).
 const JSON_ANY_KEY = /"((?:[^"\\\n]|\\.){1,128})"\s*:/g;
 // A JSON Schema describes fields (`"absoluteAddress": {`) rather than holding data.
+// The same evidence in YAML (an OpenAPI or JSON Schema document); `[ \t]*`, not `\s*`, keeps the line anchors linear.
+const YAML_SCHEMA_FILE = {test: (content: string): boolean => /^[ \t]*['"]?\$schema['"]?[ \t]*:/m.test(content) ||
+  (/^[ \t]*type[ \t]*:[ \t]*['"]?object\b/m.test(content) && /^[ \t]*properties[ \t]*:/m.test(content))};
 const JSON_SCHEMA_FILE = {test: (content: string): boolean => /"\$schema"\s*:/.test(content) ||
   (/"type"\s*:\s*"object"/.test(content) && /"properties"\s*:\s*\{/.test(content))};
 
@@ -273,6 +276,7 @@ export class ComplianceChecker {
     const once = oncePerFile();
     const structured = language === 'json' || language === 'yaml';
     const jsonSchema = language === 'json' && JSON_SCHEMA_FILE.test(content);
+    const yamlSchema = language === 'yaml' && YAML_SCHEMA_FILE.test(content);
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
@@ -280,13 +284,13 @@ export class ComplianceChecker {
       const code = codeLines[i] ?? line;
       const lineNum = i + 1;
       // Field-name rules read the name being assigned: code before the last `:`/`=`, or in JSON/YAML the key (every key
-      // in JSON data; in a JSON Schema or YAML only one holding a scalar, since `"addresses": {` is a schema node there).
+      // in data; in a JSON or YAML schema only one holding a scalar, since `"addresses": {` is a schema node there).
       // Prose in a "description" value is never a field.
       const colon = line.indexOf(':');
       const fieldName = language === 'json'
         ? [...line.matchAll(jsonSchema ? JSON_SCALAR_KEY : JSON_ANY_KEY)].map(match => wordLine(match[1])).join(' ')
         : structured
-          ? (colon >= 0 && /^\s*[^\s{[]/.test(line.slice(colon + 1)) ? wordLine(line.slice(0, colon)) : '')
+          ? (colon >= 0 && (!yamlSchema || /^\s*[^\s{[]/.test(line.slice(colon + 1))) ? wordLine(line.slice(0, colon)) : '')
           : wordLine(code.slice(0, Math.max(code.lastIndexOf(':'), code.lastIndexOf('='), 0)));
 
       // PII detection (Personal Identifiable Information). Values live in strings, so value rules read the raw

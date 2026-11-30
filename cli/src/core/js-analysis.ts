@@ -227,7 +227,8 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
  */
 // Direct, optional (`eval?.(…)`), parenthesized (`(eval)(…)`) and indirect (`(0, eval)(…)`) calls.
 const STRING_SINKS = 'setTimeout|setInterval|setImmediate|Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction';
-const STRING_START = String.raw`\(\s*['"\x60]`;
+// The string may sit in extra parentheses: `setTimeout(("eval(x)"), 10)`.
+const STRING_START = String.raw`\((?:\s*\(){0,8}\s*['"\x60]`;
 const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?${STRING_START}|` +
   String.raw`\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*${STRING_START}`);
 

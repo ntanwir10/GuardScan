@@ -9,7 +9,10 @@ const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // router receiver, a first argument followed by a handler (`app.delete('*', h)`, `router.get(routePath, h)`). So
 // `app.get('env')`, `map.delete(key)` and `@patch('mod.fn')` do not count. The dotted form also covers Flask/FastAPI
 // `@app.route('/x')` and `@router.get('/x')`.
-const DOTTED_CALL = /(?<![\w$.])(?:this\.)?([\w$]+)\.(get|post|put|patch|delete|all|route)\s*\(\s*/g;
+// The receiver may sit on an object (`this.app`, `api.router`); the last name is the receiver.
+const DOTTED_CALL = /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|all|route)\s*\(\s*/g;
+// Named like an app or router: `app`, `usersRouter`, `flask_app`, not `app_config` or `mapper`.
+const FRAMEWORK_RECEIVER = /(?:app|router)$/i;
 // First argument then a handler: a path string, a static template, an identifier (`paths[i]` too), an array of paths or
 // a regex path.
 const ROUTE_ARGUMENT = /^(?:(['"])\s*\1|`[^`]{0,200}`|[\w$.]+(?:\[[^\]\n]{0,200}\][\w$.]*)?|\[[^\]]{0,2000}\]|\/[^/\n]{0,200}\/[a-z]{0,8})\s*,/;
@@ -46,7 +49,7 @@ function routesOn(code: string, line: string, following: () => [string, string] 
       const [nextCode, nextLine] = following();
       [argCode, argLine] = [`${code} ${nextCode}`, `${line} ${nextLine}`];
     }
-    const framework = /app|router/i.test(call[1]);
+    const framework = FRAMEWORK_RECEIVER.test(call[1]);
     // A path literal, also passed by keyword (FastAPI `path="/x"`, Flask `rule="/x"`).
     const keyword = /^(?:path|rule)\s*=\s*/.exec(argCode.slice(end, end + 32));
     const pathStart = end + (keyword ? keyword[0].length : 0);
