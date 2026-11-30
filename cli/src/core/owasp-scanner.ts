@@ -64,9 +64,10 @@ const SHELL_CALLS = [new RegExp(shellCall(SHELL_VERBS, false).source, 'g'), new 
 const SPAWN_OR_EXEC = [shellCall('spawn|exec', false), shellCall('spawn|exec', true)];
 const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];
 // Module specifiers: `from '…'`, `require('…')`, `import('…')`, `import '…'`, in the code view (bodies blanked) or a raw
-// fallback (bodies kept). Only a complete specifier: `require('../plugins/' + name)` builds a runtime path and stays
-// a finding, as does a template with `${…}`.
-const MODULE_SPECIFIER = /(?:\bfrom|\brequire\s*\(|\bimport(?:\s*\()?)\s*((['"])[^'"\n]{0,500}\2|`[^`$\n]{0,500}`)(?!\s*\+)/g;
+// fallback (bodies kept). Only a complete specifier, the whole argument or statement: `require('../plugins/' + name)`,
+// `require('../plugins/'.concat(name))` and a template with `${…}` build a runtime path and stay findings.
+const MODULE_SPECIFIER =
+  /(?:\bfrom|\brequire\s*\(|\bimport(?:\s*\()?)\s*((['"])[^'"\n]{0,500}\2|`[^`$\n]{0,500}`)(?=\s*(?:[),;]|\/[/*]|with\b|assert\b|$))/g;
 // A fixed path under the module's own directory, in the code view: every argument after the anchor is a string literal.
 // `path.join(__dirname, '../uploads', req.query.path)` has a dynamic part and stays a finding.
 const MODULE_ANCHORED_PATH = /\bpath\.(?:join|resolve)\(\s*(?:__dirname|__filename|import\.meta\.dirname)(?:\s*,\s*(['"`])\s*\1)*\s*\)/g;

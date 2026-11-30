@@ -108,9 +108,9 @@ export function hasCardDigits(line: string): boolean {
 }
 
 // A credential-named identifier or subscript (`dbPassword`, `SECRET_KEY_BASE`, `config["password"]`), optionally typed
-// (`apiKey: string | undefined`, Go `password string`), assigned a non-empty quoted string with `=`, `:=`, `||=` or `??=`.
+// (`apiKey: string | undefined`, an optional field `password?: string`, Go `password string`), assigned a non-empty quoted string with `=`, `:=`, `||=` or `??=`.
 // Comparisons (`key === 'PATH'`, `typeKeyword !== 'struct'`) do not count.
-const CREDENTIAL_ASSIGNMENT = /(?:password|secret|key)[\w$]{0,30}(?:['"]\s*\])?(?:\s*:\s*[\w.<>[\]]+(?:\s*[|&]\s*[\w.<>[\]]+)*|\s+[\w.*[\]]+)?\s*(?::=|\|\|=|\?\?=|(?<![!=<>])=(?!=))\s*(['"])(?!\1)/i;
+const CREDENTIAL_ASSIGNMENT = /(?:password|secret|key)[\w$]{0,30}(?:['"]\s*\])?(?:\??\s*:\s*[\w.<>[\]]+(?:\s*[|&]\s*[\w.<>[\]]+)*|\s+[\w.*[\]]+)?\s*(?::=|\|\|=|\?\?=|(?<![!=<>])=(?!=))\s*(['"])(?!\1)/i;
 
 // Word-line patterns (see wordLine). Two-piece ones use chain() so they stay linear on long lines.
 const PCI_CARD_NUMBER = chain([/\b(?:card|credit|debit)\b/, /\bnumbers?\b/]);

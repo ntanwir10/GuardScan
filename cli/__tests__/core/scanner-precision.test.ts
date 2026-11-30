@@ -901,3 +901,30 @@ describe('twenty-first-review cases', () => {
     expect((await compliance('pay.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
   });
 });
+
+describe('twenty-second-review cases', () => {
+  it('keeps a Function body passed after a parameter name', () => {
+    const content = "const parameterName = 'input';\nFunction(parameterName, 'return eval(input)')(userInput);\n";
+    expect(at(owasp('run.js', content), 'dangerous-function')).toContainEqual([2, 'critical']);
+  });
+
+  it.each([
+    ["const plugin = require('../plugins/'.concat(req.query.path));"],
+    ["const plugin = require('../plugins/'[0] + req.query.path);"],
+  ])('keeps a module path built from a literal: %s', line => {
+    expect(at(owasp('load.js', `${line}\n`), 'path-traversal')).toEqual([[1, 'high']]);
+  });
+
+  it.each([
+    ["import data from '../fixtures/file.json' with { type: 'json' };"],
+    ["const file = require('../lib/file').default;"],
+    ["import('../lib/file').then(load);"],
+  ])('still exempts a complete specifier: %s', line => {
+    expect(at(owasp('load.ts', `${line}\n`), 'path-traversal')).toEqual([]);
+  });
+
+  it('keeps an optional typed credential field', async () => {
+    const violations = await compliance('connection.ts', "class Connection { password?: string = 's3cr3t'; }\n");
+    expect(violations.map(v => v.type)).toContain('Hardcoded Credentials');
+  });
+});
