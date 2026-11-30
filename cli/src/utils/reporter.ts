@@ -192,6 +192,11 @@ export class Reporter {
     // Findings carry repository-controlled text: escape raw HTML and never emit
     // link or image targets, so a hostile path or snippet cannot inject markup.
     const safeMarked = new Marked({
+      tokenizer: {
+        // Never tokenize inline tags: marked's tag tokenizer enters a raw-block state
+        // that stops escaping later text, so every '<' becomes escaped text instead.
+        tag: (src: string) => (src.startsWith('<') ? {type: 'text', raw: '<', text: '&lt;'} : false),
+      } as never,
       renderer: {
         html: (text: string) => escapeHtml(text),
         link: (_href: string, _title: string | null | undefined, text: string) => text,

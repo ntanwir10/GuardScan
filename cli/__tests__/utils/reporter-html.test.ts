@@ -59,3 +59,19 @@ describe('Reporter.generateHTML', () => {
     expect(html).toContain('[REDACTED]');
   });
 });
+
+describe('Reporter.generateHTML raw-block probe', () => {
+  it('does not let a backtick in a file name switch marked into raw HTML mode', async () => {
+    const probe = 'a` <code><div/style=display:none>/x.js';
+    const html = await new Reporter().generateHTML(result({
+      file: probe,
+      description: '<div style=display:none>hidden</div> <img src=x onerror=alert(1)> <code>',
+    }));
+    // The template's own <div class=...> and chart <img> are fine; repository data must not add tags.
+    expect(html).not.toMatch(/<div[^>]*style/i);
+    expect(html).not.toMatch(/<img[^>]*(onerror|src=x)/i);
+    expect(html).not.toMatch(/<code[^>]*>[^<]*<(code|div)/i);
+    expect(html).not.toMatch(/<[a-z][^>]*display:\s*none/i);
+    expect(html).toContain('&lt;div');
+  });
+});
