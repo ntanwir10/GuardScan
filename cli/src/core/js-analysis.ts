@@ -24,33 +24,94 @@ function getTs(): typeof TS {
 
 const SAFE_NUMBERS = new Set(['0', '1', '100', '1000']);
 
-/** Split source into comment text and comment-free text with the TypeScript scanner. Regex literal starts come from the parser, not from guessing at the previous token. */
-function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<number>, jsxRanges: Map<number, number>): { comments: string; noComments: string } {
+interface LexedJs {
+  comments: string;
+  noComments: string;
+  /** Comments, JSX text and string, template and regex interiors blanked; delimiters and `${…}` expressions kept. */
+  code: string;
+  /** The scanner hit an unterminated string, template, regex or comment, so the views may be misaligned with the source. */
+  lexError: boolean;
+}
+
+/**
+ * True when a `/` after a token of this kind starts a regex literal rather than a division: after an operator,
+ * punctuation other than a closing bracket, a reserved word such as `return`, or at the start of the file.
+ * (After `}` and `>` the reading is ambiguous; lexJs fails open there instead.)
+ */
+function regexAllowedAfter(K: typeof TS.SyntaxKind, kind: TS.SyntaxKind | undefined): boolean {
+  if (kind === undefined) {return true;}
+  switch (kind) {
+  case K.Identifier: case K.PrivateIdentifier: case K.NumericLiteral: case K.BigIntLiteral: case K.StringLiteral:
+  case K.NoSubstitutionTemplateLiteral: case K.TemplateTail: case K.RegularExpressionLiteral:
+  case K.CloseParenToken: case K.CloseBracketToken: case K.CloseBraceToken: case K.PlusPlusToken: case K.MinusMinusToken:
+  case K.ThisKeyword: case K.SuperKeyword: case K.NullKeyword: case K.TrueKeyword: case K.FalseKeyword:
+    return false;
+  default:
+    // Contextual keywords (`type`, `get`, …) are usually identifiers (`await`/`of`/`yield` fail open in lexJs). The public typings do not export the
+    // compiler's FirstContextualKeyword..LastContextualKeyword bounds; AbstractKeyword..OfKeyword covers that range.
+    return !(kind >= K.AbstractKeyword && kind <= K.OfKeyword);
+  }
+}
+
+/**
+ * Split source into comment text and comment-free text with the TypeScript scanner. Regex literal starts come from
+ * the parser when `regexStarts` is given, and from the previous significant token otherwise.
+ */
+function lexJs(
+  ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<number> | undefined, jsxRanges: Map<number, number>,
+  codeOnly = false
+): LexedJs {
+  let lexError = false;
   const scanner = ts.createScanner(
     ts.ScriptTarget.Latest,
     false,
     jsx ? ts.LanguageVariant.JSX : ts.LanguageVariant.Standard,
-    content
+    content,
+    () => {lexError = true;}
   );
   const K = ts.SyntaxKind;
   const comments: string[] = [];
   const noComments: string[] = [];
+  const code: string[] = [];
   const blank = (t: string) => t.replace(/[^\r\n]/g, ' ');
+  // Keep `open` leading and `close` trailing delimiter characters, blank the interior.
+  const literal = (t: string, open: number, close: number) =>
+    t.length < open + close ? t : t.slice(0, open) + blank(t.slice(open, t.length - close)) + t.slice(t.length - close);
   const templateDepth: number[] = [];
+  let previous: TS.SyntaxKind | undefined;
+  let beforePrevious: TS.SyntaxKind | undefined;
+  let lineBreak = false;
+  const controlParens: boolean[] = [];
 
   for (;;) {
     const start = scanner.getTextPos();
     const jsxEnd = jsxRanges.get(start);
     if (jsxEnd !== undefined) {
       const text = content.slice(start, jsxEnd);
-      noComments.push(text);
-      comments.push(blank(text));
+      if (!codeOnly) {
+        noComments.push(text);
+        comments.push(blank(text));
+      }
+      code.push(blank(text));
       scanner.setTextPos(jsxEnd);
       continue;
     }
     let kind = scanner.scan();
     if (kind === K.EndOfFileToken) {break;}
-    if ((kind === K.SlashToken || kind === K.SlashEqualsToken) && regexStarts.has(scanner.getTokenStart())) {
+    // After `}` (object literal or block end) or `>` (`fn<T> / x` or `n > /re/`) a `/` may divide or start a regex,
+    // which only the parser can tell; a wrong guess could turn `/[//]/` into a comment that hides code, so report the
+    // file as unlexable (raw fallback).
+    // The same holds after `await`, `of` and `yield`, which start an expression (`await /re/`) or are identifiers
+    // (`let of = 2; of / x`), and on a new line after `break label`/`continue label`, which a newline ends.
+    if (!regexStarts && (previous === K.CloseBraceToken || previous === K.GreaterThanToken ||
+        previous === K.AwaitKeyword || previous === K.OfKeyword || previous === K.YieldKeyword ||
+        (lineBreak && previous === K.Identifier &&
+          (beforePrevious === K.BreakKeyword || beforePrevious === K.ContinueKeyword))) &&
+        (kind === K.SlashToken || kind === K.SlashEqualsToken)) {
+      lexError = true;
+    }
+    const regexStart = regexStarts ? regexStarts.has(scanner.getTokenStart()) : regexAllowedAfter(K, previous);
+    if ((kind === K.SlashToken || kind === K.SlashEqualsToken) && regexStart) {
       kind = scanner.reScanSlashToken();
     } else if (kind === K.CloseBraceToken && templateDepth.length > 0 && templateDepth[templateDepth.length - 1] === 0) {
       kind = scanner.reScanTemplateToken(false);
@@ -65,15 +126,51 @@ function lexJs(ts: typeof TS, content: string, jsx: boolean, regexStarts: Set<nu
       templateDepth[templateDepth.length - 1]--;
     }
     const text = scanner.getTokenText();
+    if (kind === K.NewLineTrivia || (kind === K.MultiLineCommentTrivia && text.includes('\n'))) {
+      lineBreak = true;
+    } else if (kind !== K.WhitespaceTrivia && kind !== K.SingleLineCommentTrivia && kind !== K.ShebangTrivia &&
+        kind !== K.MultiLineCommentTrivia) {
+      // After an operand on the same line, `!` is TypeScript's non-null assertion (`size! / 2`, `size ! / 2`), which
+      // ends the operand; after a line break it may start a new statement, where it is the prefix operator.
+      const nonNull = kind === K.ExclamationToken && !lineBreak && !regexAllowedAfter(K, previous);
+      // A keyword right after `.` or `?.` is a property name (`obj.default / 2`): an operand, like an identifier.
+      // `as const` names a type, so `1 as const / x` divides like after an identifier.
+      const property = ((previous === K.DotToken || previous === K.QuestionDotToken) &&
+        kind >= K.FirstKeyword && kind <= K.LastKeyword) || (previous === K.AsKeyword && kind === K.ConstKeyword);
+      // The `)` closing `if (…)`, `while (…)`, `for (…)`, `for await (…)` or `with (…)` ends a condition, so a regex may
+      // follow it.
+      if (kind === K.OpenParenToken) {
+        controlParens.push(previous === K.IfKeyword || previous === K.WhileKeyword || previous === K.ForKeyword ||
+          previous === K.WithKeyword || (previous === K.AwaitKeyword && beforePrevious === K.ForKeyword));
+      }
+      const controlClose = kind === K.CloseParenToken && controlParens.pop() === true;
+      beforePrevious = previous;
+      previous = nonNull ? K.CloseParenToken : property ? K.Identifier : controlClose ? K.SemicolonToken : kind;
+      lineBreak = false;
+    }
     if (kind === K.SingleLineCommentTrivia || kind === K.MultiLineCommentTrivia || kind === K.ShebangTrivia) {
-      comments.push(text);
-      noComments.push(blank(text));
+      if (!codeOnly) {
+        comments.push(text);
+        noComments.push(blank(text));
+      }
+      code.push(blank(text));
     } else {
-      comments.push(blank(text));
-      noComments.push(text);
+      if (!codeOnly) {
+        comments.push(blank(text));
+        noComments.push(text);
+      }
+      if (kind === K.StringLiteral || kind === K.NoSubstitutionTemplateLiteral || kind === K.TemplateTail) {
+        code.push(literal(text, 1, 1));
+      } else if (kind === K.TemplateHead || kind === K.TemplateMiddle) {
+        code.push(literal(text, 1, 2));
+      } else if (kind === K.RegularExpressionLiteral) {
+        code.push(literal(text, 1, text.length - text.lastIndexOf('/')));
+      } else {
+        code.push(text);
+      }
     }
   }
-  return { comments: comments.join(''), noComments: noComments.join('') };
+  return { comments: comments.join(''), noComments: noComments.join(''), code: code.join(''), lexError };
 }
 
 interface FnRec extends FnInfo {
@@ -121,6 +218,162 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
     modes.set(directory, verbatim);
     return verbatim;
   };
+}
+
+/**
+ * JS/TS source with comments and string, template and regex interiors blanked (same length, newlines kept), or
+ * undefined when the scanner hit an unterminated token and the view could be misaligned. Scanner only, no parse:
+ * the parser's error recovery costs about 2 µs per character on hostile input, the scanner about 20 ns.
+ */
+// Calls whose arguments are source code, in direct, optional (`eval?.(…)`), parenthesized (`(eval)(…)`) and indirect
+// (`(0, eval)(…)`) form, whatever the first argument is (`new vm.Script(prefix + '…')`, `Function(name, '…')`).
+// `Script`/`SourceTextModule`: `new vm.Script('…')` compiles its source to run later.
+const CODE_SINKS = 'Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction|Script|SourceTextModule';
+// Timers run their first argument as code when it is a string or a string expression (`setTimeout(prefix + '…')`), not
+// when it is a callback, whose strings are data.
+const TIMER_SINKS = 'setTimeout|setInterval|setImmediate';
+const STRING_SINKS = `${CODE_SINKS}|${TIMER_SINKS}`;
+// `eval.call(null, '…')` and `eval.apply(null, ['…'])` run their string arguments too.
+// `Function` as a template tag (`Function`return …`()`) compiles the template too.
+const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?\(|\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*\(|` +
+  String.raw`\b(?:${CODE_SINKS})\s*\.\s*(?:call|apply)\s*\(|\bFunction\s*\x60`);
+// A timer's first argument that starts as a function expression: optional `(`s, `async`, `function`, name and
+// parameters, then the body's `{`.
+const FUNCTION_START = /^([\s(]*)(?:async\s+)?function\b[^{]{0,200}\{/;
+const TIMER_NAME = new RegExp(String.raw`^(?:${TIMER_SINKS})$`);
+// The text before `=>` when the argument is itself an arrow: a parameter list or name, maybe `async`.
+const ARROW_START = /^\s*(?:async\s*)?(?:[\w$]+|\([^()]*\))\s*$/;
+
+/** The code view (`lexJs` code only), or undefined when the file must be scanned raw. */
+export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
+  const jsx = /\.[jt]sx$/i.test(filePath) || language === 'javascript';
+  // shortcut: JSX text has no string delimiters (`<p>don't {eval(x)}</p>`), which only the parser can tell apart;
+  // scan files with JSX-looking closing or self-closing tags raw until JSX ranges are found without a full parse.
+  if (jsx && /<\/[A-Za-z]|\/>/.test(content)) {
+    return undefined;
+  }
+  const lexed = lexJs(getTs(), content, jsx, undefined, new Map(), true);
+  return lexed.lexError ? undefined : lexed.code;
+}
+
+const STRING_CODE_SINK_ALL = new RegExp(STRING_CODE_SINK.source, 'g');
+const SINK_NAME = new RegExp(String.raw`\b(?:${STRING_SINKS})\b`);
+
+/** Index of the backtick that closes the template opened at `start` in the code view, or -1. Nested templates in `${…}` count. */
+export function templateEnd(code: string, start: number): number {
+  const depths = [0];
+  for (let k = start + 1; k < code.length; k++) {
+    const ch = code[k];
+    const top = depths.length - 1;
+    if (ch === '`') {
+      if (depths[top] > 0) {
+        depths.push(0);
+      } else {
+        depths.pop();
+        if (depths.length === 0) {return k;}
+      }
+    } else if (ch === '{') {
+      depths[top]++;
+    } else if (ch === '}') {
+      depths[top]--;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The code view with every string and template literal inside the arguments of a code-executing call put back from
+ * `content` (`Function('a', 'return eval(a)')`, `new vm.Script(prefix + '…')`): that text runs as code. A timer
+ * (`setTimeout`) counts only through its first argument, and not when that is a callback (`() => …`, `function`).
+ * Undefined when such a call or literal is not closed, so the caller can scan the raw text. One pass: a call inside
+ * one already read is skipped, and a timer callback is read only up to its `=>`, which must sit at the timer's own
+ * argument level (an arrow nested deeper is part of a source expression read to its end, so nested timers are not
+ * rescanned).
+ */
+export function restoreSinkStrings(content: string, code: string): string | undefined {
+  const parts: string[] = [];
+  let kept = 0;
+  let scanned = 0;
+  // Each `{` mapped to its `}` (code view), built on first use: a function callback's body is skipped in O(1).
+  let braces: Int32Array | undefined;
+  const closingBrace = (at: number): number => {
+    if (!braces) {
+      braces = new Int32Array(code.length).fill(-1);
+      const stack: number[] = [];
+      for (let k = 0; k < code.length; k++) {
+        if (code[k] === '{') {stack.push(k);} else if (code[k] === '}' && stack.length > 0) {braces[stack.pop()!] = k;}
+      }
+    }
+    return braces[at];
+  };
+  for (const match of code.matchAll(STRING_CODE_SINK_ALL)) {
+    if (match.index < scanned) {continue;}
+    if (match[0].endsWith('`')) {
+      // A `Function` tag: the template is the source.
+      const start = match.index + match[0].length - 1;
+      const end = templateEnd(code, start);
+      if (end < 0) {return undefined;}
+      parts.push(code.slice(kept, start + 1), content.slice(start + 1, end));
+      kept = end;
+      scanned = end;
+      continue;
+    }
+    const name = SINK_NAME.exec(match[0]);
+    const timer = name !== null && TIMER_NAME.test(name[0]);
+    const open = match.index + match[0].indexOf('(', name ? name.index + name[0].length : 0);
+    // A timer whose whole first argument is a function expression takes a callback; `(function () {}, '…')` does not.
+    const fn = timer ? FUNCTION_START.exec(code.slice(open + 1, open + 400)) : null;
+    if (fn) {
+      const body = closingBrace(open + fn[0].length);
+      const extra = fn[1].split('(').length - 1;
+      if (body >= 0 && new RegExp(String.raw`^\s*(?:\)\s*){${extra}}[,)]`).test(code.slice(body + 1, body + 1 + 8 * extra + 64))) {
+        continue;
+      }
+    }
+    const spans: Array<[number, number]> = [];
+    let depth = 1;
+    let nest = 0; // `[`/`{` depth, so a comma in `[a, 'b'].join('')` is not an argument boundary
+    let j = open + 1;
+    let ended = false; // the call (or a timer's first argument) closed
+    let callback = false;
+    for (; j < code.length; j++) {
+      const ch = code[j];
+      if ((ch === '"' || ch === "'" || ch === '`') && content[j] === ch) {
+        const end = ch === '`' ? templateEnd(code, j) : code.indexOf(ch, j + 1);
+        if (end < 0) {return undefined;}
+        spans.push([j, end]);
+        j = end;
+      } else if (ch === '(') {
+        depth++;
+      } else if (ch === ')' && --depth === 0) {
+        ended = true;
+        break;
+      } else if (ch === '[' || ch === '{') {
+        nest++;
+      } else if (ch === ']' || ch === '}') {
+        nest--;
+      } else if (timer && ch === ',' && depth === 1 && nest === 0) {
+        ended = true; // a timer's later arguments go to its callback
+        break;
+      } else if (timer && depth === 1 && nest === 0 && ch === '=' && code[j + 1] === '>' &&
+          ARROW_START.test(code.slice(open + 1, j))) {
+        // The whole first argument is an arrow (`(a) => …`, `async x => …`). An arrow elsewhere (a conditional branch,
+        // `setTimeout(wrap(() => …))`) does not make it a callback, so its strings are restored too.
+        callback = true;
+        break;
+      }
+    }
+    if (callback) {continue;}
+    if (!ended) {return undefined;}
+    for (const [start, end] of spans) {
+      parts.push(code.slice(kept, start + 1), content.slice(start + 1, end));
+      kept = end;
+    }
+    scanned = j;
+  }
+  if (parts.length === 0) {return code;}
+  parts.push(code.slice(kept));
+  return parts.join('');
 }
 
 export function analyzeJs(content: string, filePath: string, language: 'javascript' | 'typescript', verbatim = false): SourceAnalysis {

@@ -14,6 +14,7 @@ import { HYGIENE_RULE_SET_VERSION, hygieneScanner } from './hygiene-scanner';
 import { iacScanner } from './iac-scanner';
 import { licenseScanner, LicenseReport } from './license-scanner';
 import { owaspScanner } from './owasp-scanner';
+import { executableView } from './source-analysis';
 import { collectPackageInventory, PackageInventory } from './package-inventory';
 import { normalizeRelativePathForPlatform } from './loc-counter';
 import { isGuardScanReport } from './scan-ignored-directories';
@@ -1513,8 +1514,11 @@ function hasSqlConcatenation(line: string): boolean {
 function scanFileForVulnerabilities(filePath: string, content: string): Finding[] {
   const findings: Finding[] = [];
   const lines = content.split('\n');
+  // Comments and string/regex bodies blanked: calls must be code, while secrets and SQL live inside strings.
+  const codeLines = executableView(content, filePath).split('\n');
   const securityPatterns = [
     {
+      code: false,
       pattern: /(password|passwd|pwd|secret|api[_-]?key|apikey|token|auth[_-]?token)\s*[=:]\s*['"][^'"]+['"]/i,
       severity: 'critical' as const,
       category: 'Hardcoded Secrets',
@@ -1522,6 +1526,7 @@ function scanFileForVulnerabilities(filePath: string, content: string): Finding[
       suggestion: 'Use environment variables or secure secret management',
     },
     {
+      code: false,
       pattern: {test: hasSqlConcatenation},
       severity: 'high' as const,
       category: 'SQL Injection',
@@ -1529,6 +1534,7 @@ function scanFileForVulnerabilities(filePath: string, content: string): Finding[
       suggestion: 'Use parameterized queries or prepared statements',
     },
     {
+      code: true,
       pattern: /innerHTML\s*=|document\.write\(/,
       severity: 'high' as const,
       category: 'XSS',
@@ -1536,6 +1542,7 @@ function scanFileForVulnerabilities(filePath: string, content: string): Finding[
       suggestion: 'Use textContent or properly sanitize HTML',
     },
     {
+      code: true,
       pattern: /\beval\s*\(|new Function\s*\(/,
       severity: 'high' as const,
       category: 'Code Injection',
@@ -1543,6 +1550,7 @@ function scanFileForVulnerabilities(filePath: string, content: string): Finding[
       suggestion: 'Avoid eval/new Function and use safer parsing strategies',
     },
     {
+      code: true,
       pattern: /child_process\.(exec|execSync)\s*\(/,
       severity: 'high' as const,
       category: 'Command Injection',
@@ -1553,7 +1561,7 @@ function scanFileForVulnerabilities(filePath: string, content: string): Finding[
 
   lines.forEach((line, index) => {
     for (const pattern of securityPatterns) {
-      if (pattern.pattern.test(line)) {
+      if (pattern.pattern.test(pattern.code ? codeLines[index] ?? line : line)) {
         findings.push({
           severity: pattern.severity,
           category: pattern.category,
