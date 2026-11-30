@@ -16,7 +16,8 @@ type ScannerFixture = {
 
 const scanners: ScannerFixture[] = [
   {
-    name: 'api', source: 'security.py', content: 'query = "SELECT * FROM users"\n',
+    // A general API check: REST checks such as excessive data exposure run only in route files.
+    name: 'api', source: 'security.py', content: 'print("login", token)\n',
     scan: (root, skipped) => new APIScanner().scan(root, skipped),
   },
   {
