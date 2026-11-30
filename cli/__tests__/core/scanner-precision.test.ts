@@ -1161,3 +1161,22 @@ describe('thirty-first-review cases', () => {
     expect(at(owasp('view.js', 'const msg = \'never set "dangerouslySetInnerHTML": directly\';\n'), 'xss')).toEqual([]);
   });
 });
+
+describe('thirty-second-review cases', () => {
+  it.each([
+    ['server.py', '@app.websocket("/private")\nasync def private(websocket):\n    await websocket.accept()\n'],
+    ['server.js', "app.ws('/private', handler);\n"],
+  ])('keeps WebSocket endpoints: %s', async (file, content) => {
+    expect(at(await api(file, content), 'Missing Authentication')).toContainEqual([1, 'critical']);
+  });
+
+  it('reads PHP code after a closed block comment', () => {
+    const content = '<?php\n$name = $_GET["name"];\n/* execute */ $output = `printf %s ${name}`;\n';
+    expect(at(owasp('run.php', content), 'command-injection').map(([line]) => line)).toEqual([3]);
+  });
+
+  it('still ignores a backtick inside an unclosed PHP block comment', () => {
+    const content = '<?php\n/* $output = `printf %s ${name}`;\n';
+    expect(at(owasp('run.php', content), 'command-injection')).toEqual([]);
+  });
+});

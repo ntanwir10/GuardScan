@@ -838,7 +838,12 @@ function phpBacktickInterpolates(line: string): boolean {
       }
     } else if (ch === '"' || ch === "'" || ch === '`') {
       quote = ch;
-    } else if (ch === '#' || (ch === '/' && (line[i + 1] === '/' || line[i + 1] === '*'))) {
+    } else if (ch === '/' && line[i + 1] === '*') {
+      // A block comment that closes on the line is skipped; one that runs on hides the rest.
+      const close = line.indexOf('*/', i + 2);
+      if (close < 0) {return false;}
+      i = close + 1;
+    } else if (ch === '#' || (ch === '/' && line[i + 1] === '/')) {
       return false;
     }
   }
