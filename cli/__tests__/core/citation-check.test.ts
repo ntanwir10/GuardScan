@@ -94,3 +94,14 @@ describe('checkCitations token boundaries', () => {
     expect(result).toMatchObject({verified: 0, unverified: 0});
   });
 });
+
+describe('checkCitations performance', () => {
+  it('reads and scans a large file once per call however often it is cited', () => {
+    fs.writeFileSync(path.join(root, 'big.txt'), 'line of text\n'.repeat(380_000)); // ~4.9 MB
+    const text = Array.from({length: 500}, (_, i) => `see big.txt:${i + 1}`).join(' ');
+    const started = Date.now();
+    const result = checkCitations(text, root);
+    expect(result).toMatchObject({verified: 500, unverified: 0});
+    expect(Date.now() - started).toBeLessThan(1500);
+  });
+});
