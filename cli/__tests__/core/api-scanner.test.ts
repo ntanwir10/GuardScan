@@ -43,6 +43,32 @@ describe('Next.js App Router route handlers', () => {
     expect(lines('Missing Rate Limiting')).toEqual([5]);
   });
 
+  it('recognizes re-exported handlers and judges their local definitions', async () => {
+    write('app/api/items/route.ts', [
+      'async function list(req: Request) {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      'const remove = async (req: Request) => {',
+      '  return new Response(null);',
+      '};',
+      'async function POST(req: Request) {',
+      '  return new Response(null);',
+      '}',
+      'export { list as GET, remove as DELETE, POST };',
+      'export { missing as PUT };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    const where = (type: string): string[] => found.filter(f => f.type === type).map(f => `${f.line}:${f.description}`);
+    expect(where('Missing Authentication')).toEqual([
+      '5:API endpoint DELETE /api/items appears to lack authentication checks',
+      '8:API endpoint POST /api/items appears to lack authentication checks',
+      '12:API endpoint PUT /api/items appears to lack authentication checks',
+    ]);
+    expect(found.filter(f => f.type === 'Unprotected Destructive Operation').map(f => f.line)).toEqual([5, 12]);
+  });
+
   it('reports each exported method as its own endpoint with the derived path', async () => {
     write('app/api/users/route.ts', [
       'export async function GET(req: Request) {',

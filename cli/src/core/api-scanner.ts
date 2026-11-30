@@ -17,11 +17,13 @@ const RATE_LIMIT_CONTEXT = /(rateLimit|limiter|throttle|@RateLimit)/i;
 // Next.js App Router: `app/**/route.<ext>` (also under `src/app`) exports one function per HTTP method.
 const NEXT_ROUTE_FILE = /(?:^|\/)((?:src\/)?app(?:\/[^/]+)*)\/route\.(?:ts|js|tsx|jsx|mjs)$/;
 const NEXT_HANDLER = /^\s*export\s+(?:async\s+function\s+|function\s+|const\s+)(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/;
+const NEXT_REEXPORT = /^\s*export\s*\{([^}]{0,500})\}/;
+const NEXT_METHOD = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/;
+const TOP_LEVEL_DECLARATION = /^(?:export\s+)?(?:async\s+function|function|const|let|var|class)\b/;
 
 /**
  * Route path of an App Router handler file: the directory below `app`, without route groups.
  * Dynamic segments keep their `[param]` / `[...slug]` form. Undefined for any other file.
- * shortcut: `export { handler as GET }` re-exports are not recognized.
  */
 // Next.js apps usually authenticate in helpers like auth() or in middleware, which the generic patterns miss.
 const NEXT_AUTH_CONTEXT = /\b(?:auth|getServerSession|getSession|currentUser|getToken|getUser|verifySession|requireUser|withAuth)\s*\(|clerk|supabase\.auth/i;
@@ -253,14 +255,30 @@ export class APIScanner {
   private scanNextRoute(file: string, content: string, route: string): APIFinding[] {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
-    const handlers = lines.flatMap((line, index) => {
+    const direct = lines.flatMap((line, index) => {
       const method = NEXT_HANDLER.exec(line)?.[1];
       return method ? [{method, index}] : [];
     });
-    handlers.forEach(({method, index}, position) => {
-      const end = handlers[position + 1]?.index ?? lines.length;
-      // Only this handler's own lines, so a protected neighbour cannot hide an unprotected one.
-      const context = lines.slice(index, end).join('\n');
+    // Only this handler's own lines, so a protected neighbour cannot hide an unprotected one.
+    const handlers = direct.map(({method, index}, position) =>
+      ({method, index, context: lines.slice(index, direct[position + 1]?.index ?? lines.length).join('\n')}));
+    // `export { handler as GET, POST }`: judge the local definition's lines when it is in this file.
+    lines.forEach((line, exportIndex) => {
+      for (const specifier of NEXT_REEXPORT.exec(line)?.[1].split(',') ?? []) {
+        const [local, exported = local] = specifier.trim().split(/\s+as\s+/);
+        if (!NEXT_METHOD.test(exported) || !/^[\w$]+$/.test(local)) {continue;}
+        const name = local.replace(/\$/g, '\\$');
+        const definition = new RegExp(`^(?:export\\s+)?(?:async\\s+)?(?:function|const|let|var)\\s+${name}\\b`);
+        const start = lines.findIndex(candidate => definition.test(candidate));
+        if (start < 0) {
+          handlers.push({method: exported, index: exportIndex, context: line});
+          continue;
+        }
+        const next = lines.findIndex((candidate, i) => i > start && TOP_LEVEL_DECLARATION.test(candidate));
+        handlers.push({method: exported, index: start, context: lines.slice(start, next < 0 ? lines.length : next).join('\n')});
+      }
+    });
+    handlers.forEach(({method, index, context}) => {
       const endpoint = `${method} ${route}`;
       if (!AUTH_CONTEXT.test(context) && !NEXT_AUTH_CONTEXT.test(context)) {
         findings.push({
