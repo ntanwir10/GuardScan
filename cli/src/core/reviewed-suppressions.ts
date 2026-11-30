@@ -48,7 +48,8 @@ interface SuppressionTarget {
   requiresId: boolean;
 }
 
-class InvalidSuppression extends Error {}
+export class InvalidPolicyFile extends Error {}
+class InvalidSuppression extends InvalidPolicyFile {}
 
 function invalid(message: string): ScanExecutionError {
   return {scanner: 'suppressions', code: 'SUPPRESSIONS_INVALID', message, retryable: false};
@@ -58,24 +59,29 @@ function directoryEntry(file: string): fs.Stats | undefined {
   return fs.lstatSync(file, {throwIfNoEntry: false});
 }
 
-function readWorkingPolicy(root: string): string | undefined {
+export function readWorkingPolicy(
+  root: string, policyPath = POLICY_PATH, label = 'suppression policy', maxBytes = MAX_POLICY_BYTES
+): string | undefined {
   const parent = directoryEntry(path.join(root, '.guardscan'));
   if (!parent) {return undefined;}
-  if (!parent.isDirectory()) {throw new InvalidSuppression('The working-tree .guardscan path must be a directory.');}
-  const file = path.join(root, POLICY_PATH);
+  if (!parent.isDirectory()) {throw new InvalidPolicyFile('The working-tree .guardscan path must be a directory.');}
+  const file = path.join(root, policyPath);
   const stat = directoryEntry(file);
   if (!stat) {return undefined;}
-  if (!stat.isFile()) {throw new InvalidSuppression('The working-tree suppression policy must be a regular file.');}
-  return readInventoryText(file, {maxBytes: MAX_POLICY_BYTES, noFollow: true});
+  if (!stat.isFile()) {throw new InvalidPolicyFile(`The working-tree ${label} must be a regular file.`);}
+  return readInventoryText(file, {maxBytes, noFollow: true});
 }
 
-function readCommittedPolicy(root: string, commit: string): string | undefined {
-  const entry = readLocalGit(root, ['ls-tree', '--full-tree', '-z', commit, '--', POLICY_PATH],
+export function readCommittedPolicy(
+  root: string, commit: string, policyPath = POLICY_PATH, label = 'suppression policy', maxBytes = MAX_POLICY_BYTES
+): string | undefined {
+  const entry = readLocalGit(root, ['ls-tree', '--full-tree', '-z', commit, '--', policyPath],
     undefined, 1024).toString('utf8');
   if (entry === '') {return undefined;}
-  const match = /^100(?:644|755) blob ([a-f0-9]{40}(?:[a-f0-9]{24})?)\t\.guardscan\/suppressions\.yml\0$/.exec(entry);
-  if (!match) {throw new InvalidSuppression('The committed suppression policy must be a regular Git blob.');}
-  return readLocalGit(root, ['cat-file', 'blob', match[1]], undefined, MAX_POLICY_BYTES).toString('utf8');
+  const escaped = policyPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`^100(?:644|755) blob ([a-f0-9]{40}(?:[a-f0-9]{24})?)\\t${escaped}\\0$`).exec(entry);
+  if (!match) {throw new InvalidPolicyFile(`The committed ${label} must be a regular Git blob.`);}
+  return readLocalGit(root, ['cat-file', 'blob', match[1]], undefined, maxBytes).toString('utf8');
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -170,7 +176,7 @@ export function loadReviewedSuppressions(
     }
     if (content !== undefined) {parsePolicy(content, policy, now.toISOString().slice(0, 10));}
   } catch (error) {
-    policy.error = invalid(error instanceof InvalidSuppression ? error.message :
+    policy.error = invalid(error instanceof InvalidPolicyFile ? error.message :
       'The suppression policy could not be read. Check the file or fetch the trusted ref and its objects.');
   }
   return policy;

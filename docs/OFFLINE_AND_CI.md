@@ -126,6 +126,32 @@ guardscan scan --offline --ci --suppressions-ref "$TRUSTED_BASE_SHA" --format sa
 
 Select the trusted ref in CI configuration controlled outside the pull request. Commit the reviewed policy to that ref and fetch its objects before scanning. CI and staged scans require the Git source for suppressions. Findings remain visible in JSON, SARIF, Markdown, and the `vuln` table. Severity and count gates apply to active findings. Invalid policies, duplicate selectors, and overlapping selectors exit `2`. Scanner coverage errors still follow their existing exit rules, and `--allow-partial` does not relax invalid suppression policies.
 
+
+## License policy
+
+With `--licenses`, `scan` and `security` can enforce license allow and deny lists. Create `.guardscan/license-policy.yml` with an `allow` list, a `deny` list, or both. Each entry is a single SPDX identifier such as `MIT`. Matching ignores case and treats `GPL-3.0` as `GPL-3.0-only` and `GPL-3.0+` as `GPL-3.0-or-later`. The file is limited to 64 KiB and 500 entries per list. Unknown keys, non-string entries, empty lists and invalid YAML are rejected.
+
+```yaml
+allow: [MIT, Apache-2.0, BSD-3-Clause, ISC]
+deny: [GPL-3.0-only, AGPL-3.0-only]
+```
+
+| Result | Severity |
+| --- | --- |
+| License on the deny list (category `License Policy: denied`) | high, which fails `--ci` at its default level |
+| License not on the allow list (category `License Policy: not allowed`) | medium |
+
+A deny entry wins over an allow entry. A dependency with no detected license (`Unknown`) is not on any allow list. An `OR` expression passes when any alternative is acceptable, so `MIT OR GPL-3.0-only` passes a policy that denies GPL. An `AND` expression needs every part to pass. `WITH` exceptions are judged by their base license, and a value that is not a valid expression is judged as one identifier. Each finding names the package, and a transitive dependency lists the dependency paths that pull it in (up to three), for example `direct-mit@1.0.0 > deep-gpl@1.0.0`.
+
+A pull request can change a policy file in its own checkout, so CI takes the policy from a trusted ref and ignores the working tree:
+
+```bash
+guardscan scan --offline --ci --licenses --license-policy-ref "$TRUSTED_BASE_SHA"
+guardscan security --offline --licenses --license-policy
+```
+
+`--license-policy` reads the working-tree file for local runs only. It is rejected with `--ci`, `--staged` or `CI=true`, and it cannot be combined with `--license-policy-ref`. The ref is resolved to a commit at the Git checkout root and the file is read from that commit with the same trusted Git helper as reviewed suppressions. A ref that starts with `-` is rejected. Both options require `--licenses`, and a requested policy that is missing is an error rather than a silent pass. Every invalid input exits `2` with a one-line message. `sbom` does not evaluate license findings, so it does not apply the policy.
+
 ## GitHub Actions
 
 ```yaml

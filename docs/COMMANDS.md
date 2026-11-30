@@ -176,6 +176,8 @@ Options:
   --write-baseline <path>    Capture a redacted working-tree secrets baseline
   --suppressions             Apply reviewed working-tree suppressions in local scans
   --suppressions-ref <ref>   Read reviewed suppressions from a trusted Git ref
+  --license-policy           Apply the working-tree license allow and deny lists in local scans
+  --license-policy-ref <ref> Read the license allow and deny lists from a trusted Git ref
   --max-findings <number>    Fail when finding count exceeds this number
   --no-dependency-insights   Skip dependency hygiene and install-script checks
   -h, --help                 display help for command
@@ -194,6 +196,8 @@ Choose one baseline option per scan. Use static analysis and keep baseline files
 
 `scan`, `security`, and `vuln` can apply reviewed suppressions. Use `--suppressions` locally or `--suppressions-ref <ref>` with a trusted Git commit. The reports retain suppressed findings, and the severity and count gates evaluate active findings. [Reviewed suppressions](OFFLINE_AND_CI.md#reviewed-suppressions)
 
+`scan` and `security` can enforce license allow and deny lists with `--licenses`. Use `--license-policy` locally or `--license-policy-ref <ref>` with a trusted Git commit; CI needs the ref. A denied license is high severity and a license off the allow list is medium. [License policy](OFFLINE_AND_CI.md#license-policy)
+
 ### `guardscan security`
 
 ```text
@@ -207,6 +211,8 @@ Options:
                              secrets, lint, and code patterns
   --suppressions             Apply reviewed working-tree suppressions in local scans
   --suppressions-ref <ref>   Read reviewed suppressions from a trusted Git ref
+  --license-policy           Apply the working-tree license allow and deny lists in local scans
+  --license-policy-ref <ref> Read the license allow and deny lists from a trusted Git ref
   --rules                    Scan repository rules from .guardscan/rules
   --no-rules                 Disable configured custom rules
   --require-rules            Run custom rules and fail on incomplete rule coverage

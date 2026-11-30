@@ -13,6 +13,7 @@ import { dockerfileScanner } from './dockerfile-scanner';
 import { HYGIENE_RULE_SET_VERSION, hygieneScanner } from './hygiene-scanner';
 import { iacScanner } from './iac-scanner';
 import { licenseScanner, LicenseReport } from './license-scanner';
+import { evaluateLicensePolicy } from './license-policy';
 import { owaspScanner } from './owasp-scanner';
 import { collectPackageInventory, PackageInventory } from './package-inventory';
 import { normalizeRelativePathForPlatform } from './loc-counter';
@@ -109,6 +110,8 @@ export interface ScanEngineOptions {
   skippedFiles?: string[];
   offline?: boolean;
   includeLicenses?: boolean;
+  /** Reviewed license allow and deny lists, already loaded from a trusted source. */
+  licensePolicy?: import('./license-policy').LicensePolicy;
   includeVulnerabilities?: boolean;
   includeGitHistory?: boolean;
   /** Scan only blobs staged in the Git index: secrets, plus lint and code patterns on added lines. The working tree is never read. */
@@ -640,6 +643,10 @@ export class ScanEngine {
                 suggestion: `Review license compatibility - ${licenseFinding.description}`,
               });
             }
+          }
+
+          if (options.licensePolicy) {
+            licenseFindings.push(...evaluateLicensePolicy(options.licensePolicy, report.findings));
           }
 
           for (const issue of report.compatibilityIssues) {
