@@ -294,6 +294,7 @@ export function restoreSinkStrings(content: string, code: string): string | unde
     if (timer && /^[\s(]*(?:async\s+)?function\b/.test(code.slice(open + 1, open + 64))) {continue;}
     const spans: Array<[number, number]> = [];
     let depth = 1;
+    let nest = 0; // `[`/`{` depth, so a comma in `[a, 'b'].join('')` is not an argument boundary
     let j = open + 1;
     let ended = false; // the call (or a timer's first argument) closed
     let callback = false;
@@ -309,10 +310,14 @@ export function restoreSinkStrings(content: string, code: string): string | unde
       } else if (ch === ')' && --depth === 0) {
         ended = true;
         break;
-      } else if (timer && ch === ',' && depth === 1) {
+      } else if (ch === '[' || ch === '{') {
+        nest++;
+      } else if (ch === ']' || ch === '}') {
+        nest--;
+      } else if (timer && ch === ',' && depth === 1 && nest === 0) {
         ended = true; // a timer's later arguments go to its callback
         break;
-      } else if (timer && depth === 1 && ch === '=' && code[j + 1] === '>') {
+      } else if (timer && depth === 1 && nest === 0 && ch === '=' && code[j + 1] === '>') {
         // shortcut: an arrow nested in the first argument (`setTimeout(wrap(() => …))`) does not make it a callback, so
         // its strings are restored too; read the first argument's own shape if that over-reports.
         callback = true;

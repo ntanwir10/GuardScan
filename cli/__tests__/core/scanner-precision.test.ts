@@ -1180,3 +1180,12 @@ describe('thirty-second-review cases', () => {
     expect(at(owasp('run.php', content), 'command-injection')).toEqual([]);
   });
 });
+
+describe('thirty-third-review cases', () => {
+  it.each([
+    ["setTimeout([prefix, 'eval(input)'].join(''), 10);"],
+    ["setTimeout({a: prefix, b: 'eval(input)'}.b, 10);"],
+  ])('reads a timer source that holds an array or object: %s', line => {
+    expect(at(owasp('timer.js', `const prefix = '';\n${line}\n`), 'dangerous-function')).toContainEqual([2, 'critical']);
+  });
+});
