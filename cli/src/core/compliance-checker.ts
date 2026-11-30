@@ -1,5 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import ignore from 'ignore';
+import { readInventoryText } from './package-inventory';
 import { isGuardScanReport, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
 
 export interface ComplianceViolation {
@@ -134,6 +136,13 @@ export class ComplianceChecker {
    */
   private findCodeFiles(dir: string, onSkippedInput: () => void, reportOutputPath?: string): string[] {
     const files: string[] = [];
+    // shortcut: only the repository-root .gitignore is honored (as loc-counter does); nested ones are not read.
+    const ignored = ignore();
+    try {
+      ignored.add(readInventoryText(path.join(dir, '.gitignore'), {maxBytes: 1024 * 1024, noFollow: true}));
+    } catch {
+      // No readable .gitignore: nothing extra is excluded.
+    }
 
     const search = (currentDir: string, depth: number) => {
       try {
@@ -143,6 +152,8 @@ export class ComplianceChecker {
 
           const fullPath = path.join(currentDir, item);
           const stat = fs.lstatSync(fullPath);
+          const relative = path.relative(dir, fullPath).split(path.sep).join('/');
+          if (ignored.ignores(stat.isDirectory() ? `${relative}/` : relative)) {continue;}
 
           if (stat.isSymbolicLink()) {
             if (this.isCodeFile(item) || isDirectorySymlink(fullPath)) {onSkippedInput();}
