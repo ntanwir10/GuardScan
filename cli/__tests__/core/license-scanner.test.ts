@@ -167,6 +167,42 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     ]));
   });
 
+  it('does not rate an unresolved license as high when offline without node_modules (false positive)', async () => {
+    const report = await new LicenseScanner().scan(repository, 'proprietary', {
+      offline: true,
+      inventory: inventory(repository, [coordinate({ name: 'missing', dependencyPaths: ['node_modules/missing'] })]),
+    });
+
+    expect(report.findings).toEqual([
+      expect.objectContaining({ package: 'missing', license: 'Unknown', risk: 'medium' }),
+    ]);
+  });
+
+  it('keeps Unknown at high risk when not offline (true positive)', async () => {
+    const report = await new LicenseScanner().scan(repository, 'proprietary', {
+      inventory: inventory(repository, [coordinate({ name: 'missing', dependencyPaths: ['node_modules/missing'] })]),
+    });
+
+    expect(report.findings).toEqual([
+      expect.objectContaining({ package: 'missing', license: 'Unknown', risk: 'high' }),
+    ]);
+  });
+
+  it('keeps an explicit UNLICENSED declaration at high risk (true positive)', async () => {
+    fs.mkdirSync(path.join(repository, 'node_modules', 'closed'), { recursive: true });
+    fs.writeFileSync(path.join(repository, 'node_modules', 'closed', 'package.json'), JSON.stringify({
+      name: 'closed', version: '1.0.0', license: 'UNLICENSED',
+    }));
+    const report = await new LicenseScanner().scan(repository, 'proprietary', {
+      offline: true,
+      inventory: inventory(repository, [coordinate({ name: 'closed', dependencyPaths: ['node_modules/closed'] })]),
+    });
+
+    expect(report.findings).toEqual([
+      expect.objectContaining({ package: 'closed', license: 'UNLICENSED', risk: 'high' }),
+    ]);
+  });
+
   it('rates LGPL as weak copyleft rather than critical for proprietary projects', async () => {
     fs.mkdirSync(path.join(repository, 'node_modules', 'fixture'), { recursive: true });
     fs.writeFileSync(path.join(repository, 'node_modules', 'fixture', 'package.json'), JSON.stringify({

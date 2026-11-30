@@ -9,7 +9,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { lexSource, LexLanguage } from '../utils/source-lexer';
-import { analyzeJs } from './js-analysis';
+import { analyzeJs, maskJs, restoreSinkStrings, templateEnd } from './js-analysis';
 
 export type SourceLanguage = 'javascript' | 'typescript' | LexLanguage;
 
@@ -113,6 +113,176 @@ function emptyAnalysis(language: SourceLanguage, content: string): SourceAnalysi
 }
 
 /** Analyze one file. Never throws: a file that cannot be analyzed yields an empty analysis. */
+/**
+ * Source with comments and string/regex interiors blanked (same length, newlines kept), for rules that must match
+ * code rather than prose or data. Fails open to the raw text when the language is unknown, the file is oversize,
+ * or the lexer fails, so a file the lexer cannot handle is still scanned.
+ */
+export function codeView(content: string, file: string): string {
+  return maskedView(content, file);
+}
+
+/**
+ * The code view with the string arguments of code-executing calls put back (`setTimeout('eval(x)')`,
+ * `new vm.Script(`…`)`), whose text runs as code: for rules that look for code (OWASP, built-in patterns). Field-name
+ * rules keep `codeView`, whose blank string interiors `withFieldNames` relies on to pair quotes.
+ */
+export function executableView(content: string, file: string): string {
+  const code = maskedView(content, file);
+  const language = languageOf(file);
+  if (code === content || (language !== 'javascript' && language !== 'typescript')) {
+    return code;
+  }
+  return restoreSinkStrings(content, code) ?? content;
+}
+
+function maskedView(content: string, file: string): string {
+  const language = languageOf(file);
+  if (!language || Buffer.byteLength(content, 'utf8') > MAX_SOURCE_BYTES) {
+    return content;
+  }
+  try {
+    if (language === 'javascript' || language === 'typescript') {
+      return maskJs(content, file, language) ?? content;
+    }
+    // shortcut: PHP, Ruby and Python strings can span lines and run code inside them (`"{$o->{eval($x)}}"`, `#{…}`,
+    // f-string expressions, `exec("…")` payloads), which the line-oriented lexer does not model, and PHP templates mix
+    // in HTML quotes; scan these languages raw until it does.
+    if (language === 'php' || language === 'ruby' || language === 'python') {
+      return content;
+    }
+    // Java decodes `\uXXXX` before it finds comments and strings, so an escaped line break, quote, `*`, `/` or `\`
+    // (`// \u000a exec(…)`) can turn a comment into code: scan such a file raw.
+    if (language === 'java' && JAVA_TOKEN_ESCAPE.test(content)) {
+      return content;
+    }
+    return lexSource(content, language).code;
+  } catch {
+    return content;
+  }
+}
+
+const FIELD_NAME = /^[A-Za-z_$][\w$-]{0,63}$/;
+// Uppercase SQL statement shapes are kept as written. Lowercase ones also need SQL punctuation (`(`, `=`, `*`, `?`,
+// `$1`, `:name`), so prose such as "Select a card from the list" stays blanked.
+// A common table expression (`WITH stored AS (SELECT …) …`, `WITH saved(a, b) AS (…)`) is a statement too.
+const SQL_STATEMENT =
+  /^\s*(?:(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|SELECT\s[^]*?\sFROM|CREATE\s+TABLE)\s|WITH\s+(?:RECURSIVE\s+)?\w+(?:\s*\([^)]{0,500}\))?\s+AS\s*\()/;
+const SQL_STATEMENT_ANY_CASE =
+  /^\s*(?:(?:insert\s+into|delete\s+from|update\s+\S+\s+set|select\s[^]*?\sfrom|create\s+table)\s|with\s+(?:recursive\s+)?\w+(?:\s*\([^)]{0,500}\))?\s+as\s*\()/i;
+const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
+// The string is the first argument of a database call (`cursor.execute("select card_number from cards")`).
+const DB_CALL_BEFORE = /\b(?:execute|executemany|query|run|prepare|raw|exec)\s*\(\s*$/;
+// The start of a statement built from pieces (`'SELECT card_number, cvv ' + 'FROM cards'`).
+const SQL_FRAGMENT = /^\s*(?:select|insert\s+into|update|delete\s+from|with|create\s+table)\s/i;
+// A query kept in a query-named variable (`const query = 'select …'`) or a tagged template (`sql`select …``).
+const SQL_CONTEXT_BEFORE = /\b[\w$]*(?:sql|query|stmt|statement)[\w$]*\s*(?::=|[:=])?\s*$/i;
+// A serialized record passed to a parser (`JSON.parse('{"cvv":"123"}')`): its keys are fields.
+const PARSE_CALL_BEFORE = /\b(?:JSON\.parse|json\.loads|YAML\.parse|yaml\.(?:safe_)?load)\s*\(\s*$/;
+
+/** `body` after any leading SQL comments (`-- note`, `/* note *\/`), so a commented query is still read as one. */
+function withoutLeadingSqlComments(body: string): string {
+  let k = 0;
+  for (;;) {
+    while (k < body.length && /\s/.test(body[k])) {k++;}
+    if (body.startsWith('--', k)) {
+      const eol = body.indexOf('\n', k);
+      if (eol < 0) {return '';}
+      k = eol + 1;
+    } else if (body.startsWith('/*', k)) {
+      const close = body.indexOf('*/', k + 2);
+      if (close < 0) {return '';}
+      k = close + 2;
+    } else {
+      return body.slice(k);
+    }
+  }
+}
+const JAVA_TOKEN_ESCAPE = /\\u+00(?:0[aAdD]|2[27aAfF]|5[cC])/;
+// A Go struct tag names the serialized fields (`json:"cvv" db:"cvv"`).
+const STRUCT_TAG = /^(?:\s*[A-Za-z_]\w*:"[^"]*")+\s*$/;
+// A key or subscript may hold spaces or dots (`form["card number"]`, `{'payment.card_number': n}`); elsewhere such a
+// string is prose.
+const SPACED_FIELD_NAME = /^[A-Za-z_$][\w$ .-]{0,63}$/;
+// A log or print call's sole argument is a message, not a field: `console.log('password')`.
+const LOG_CALL_BEFORE = /\b(?:console\.\w{1,10}|logger\.\w{1,10}|log\.\w{1,10}|print|println|fmt\.Print\w{0,3})\s*\(\s*$/;
+
+/**
+ * `code` (the codeView of `content`) with field-naming string bodies put back: short identifier-like ones
+ * (`form["card_number"]`, `os.environ['API_TOKEN']`, `{status: 'unhealthy'}`) and SQL statements
+ * (`db.execute("INSERT INTO cards (cvv) VALUES (?)")`), whose table and column names are code. Prose, paths and
+ * patterns stay blanked. One pass: each quote pair is visited once.
+ */
+export function withFieldNames(content: string, code: string): string {
+  if (code === content) {
+    return code;
+  }
+  const parts: string[] = [];
+  let kept = 0;
+  // Brace depth in each open interpolated template, innermost last: at depth 0 a backtick closes it (not an opener).
+  const templates: number[] = [];
+  // End of the last SQL string put back: a string joined to it with `+` continues the query.
+  let sqlEnd = -1;
+  for (let i = 0; i < code.length; i++) {
+    const quote = code[i];
+    const open = templates.length - 1;
+    if (open >= 0 && (quote === '{' || quote === '}')) {
+      templates[open] += quote === '{' ? 1 : -1;
+      continue;
+    }
+    if ((quote !== '"' && quote !== "'" && quote !== '`') || content[i] !== quote) {
+      continue;
+    }
+    if (quote === '`' && open >= 0 && templates[open] === 0) {
+      templates.pop();
+      continue;
+    }
+    const end = code.indexOf(quote, i + 1);
+    if (end < 0) {
+      continue;
+    }
+    const body = content.slice(i + 1, end);
+    const statement = withoutLeadingSqlComments(body);
+    const prefix = code.slice(Math.max(0, i - 40), i);
+    const dbCall = DB_CALL_BEFORE.test(prefix) || SQL_CONTEXT_BEFORE.test(prefix);
+    const sql = SQL_STATEMENT.test(statement) || (SQL_STATEMENT_ANY_CASE.test(statement) &&
+      (SQL_PUNCTUATION.test(body) || dbCall)) ||
+      // A query built from pieces: its first piece in a database call, or a piece joined to an SQL string with `+`.
+      (dbCall && SQL_FRAGMENT.test(statement)) || (sqlEnd >= 0 && i - sqlEnd <= 16 && /^\s*\+\s*$/.test(code.slice(sqlEnd + 1, i)));
+    if (code.slice(i + 1, end).trim() !== '') {
+      // A template with `${…}` kept. An SQL one is put back whole (its interpolations are code either way); otherwise
+      // read on through its interpolations, whose strings are code, until its own closing backtick.
+      // Its real end may lie past a nested template (`INSERT … (${column(`cvv`)}) …`).
+      const whole = quote === '`' && sql ? templateEnd(code, i) : -1;
+      if (whole >= 0) {
+        parts.push(code.slice(kept, i + 1), content.slice(i + 1, whole));
+        kept = whole;
+        sqlEnd = whole;
+        i = whole;
+      } else if (quote === '`') {
+        templates.push(0);
+      } else {
+        i = end;
+      }
+      continue;
+    }
+    // Static template and Go raw-string bodies count too: the blank span above excludes `${…}` interpolation.
+    const logMessage = /^\s*\)/.test(code.slice(end + 1, end + 9)) && LOG_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i));
+    const [before, after] = [code.slice(Math.max(0, i - 8), i), code.slice(end + 1, end + 9)];
+    const key = (/\[\s*$/.test(before) && /^\s*\]/.test(after)) || (/[{,]\s*$/.test(before) && /^\s*:(?!:)/.test(after));
+    const record = /^\s*[{[]/.test(body) && PARSE_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i));
+    const tag = quote === '`' && end - i - 1 <= 512 && STRUCT_TAG.test(body);
+    if ((end - i - 1 <= 64 && (FIELD_NAME.test(body) ? !logMessage : key && SPACED_FIELD_NAME.test(body))) || sql || record || tag) {
+      parts.push(code.slice(kept, i + 1), body);
+      kept = end;
+      if (sql) {sqlEnd = end;}
+    }
+    i = end;
+  }
+  parts.push(code.slice(kept));
+  return parts.join('');
+}
+
 export function analyzeSource(content: string, file: string, verbatim = false): SourceAnalysis | undefined {
   const language = languageOf(file);
   if (!language) {
