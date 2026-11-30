@@ -13,31 +13,46 @@ export interface CitationCheckResult {
 
 const MAX_TEXT_CHARS = 200_000;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
-// Bounded quantifiers keep matching linear-time on hostile model output.
-// A path needs a directory separator or an extension, so `port:8080` is not a citation.
-const CITATION = /((?:[A-Za-z0-9_@./-]{1,200}\/[A-Za-z0-9_@.-]{1,100}|[A-Za-z0-9_@.-]{1,100}\.[A-Za-z0-9]{1,10})):(\d{1,7})(?:-(\d{1,7}))?(?!\d)/g;
+// Whole tokens only: no path character, drive colon or backslash may touch either end, so a
+// suffix such as `app.js:1` of `C:\outside\app.js:1` is never verified on its own. Bounded
+// quantifiers and the lookbehind (a match can only start at a token start) keep this linear.
+const CITATION = /(?<![\w@./\\:-])([\w@./\\:-]{1,260}):(\d{1,20})(?:-(\d{1,20}))?(?!\d|[\w@/\\:-]|\.\w)/g;
+const URL_PREFIX = /^[a-z][a-z0-9+.-]*:\/\//i;
+const PATH_SHAPE = /[/\\]|\.\w{1,10}$/;
+
+interface FileLines {lines: number}
+
+function loadFile(repoRoot: string, file: string): FileLines | null {
+  try {
+    const root = fs.realpathSync(repoRoot);
+    const real = fs.realpathSync(path.resolve(root, file));
+    if (real !== root && !real.startsWith(root + path.sep)) {return null;}
+    const stat = fs.statSync(real);
+    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) {return null;}
+    const content = fs.readFileSync(real, 'utf8');
+    let lines = 1;
+    for (let i = content.indexOf('\n'); i !== -1; i = content.indexOf('\n', i + 1)) {lines++;}
+    if (content.endsWith('\n')) {lines--;}
+    return {lines};
+  } catch {
+    return null;
+  }
+}
 
 /**
  * True when `file` (relative to the repository root) exists inside the root and
  * `start..end` (1-based, inclusive) lies within its lines.
  */
-export function citationExists(repoRoot: string, file: string, start: number, end: number = start): boolean {
-  if (!file || file.includes('\0') || path.isAbsolute(file) || file.split(/[\\/]/).includes('..')) {return false;}
+export function citationExists(
+  repoRoot: string,
+  file: string,
+  start: number,
+  end: number = start
+): boolean {
+  if (!file || file.includes('\0') || /^[A-Za-z]:|\\/.test(file) || path.isAbsolute(file) || file.split('/').includes('..')) {return false;}
   if (!Number.isInteger(start) || !Number.isInteger(end) || start < 1 || end < start) {return false;}
-  try {
-    const root = fs.realpathSync(repoRoot);
-    const real = fs.realpathSync(path.resolve(root, file));
-    if (real !== root && !real.startsWith(root + path.sep)) {return false;}
-    const stat = fs.statSync(real);
-    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) {return false;}
-    const content = fs.readFileSync(real, 'utf8');
-    let lines = 1;
-    for (let i = content.indexOf('\n'); i !== -1; i = content.indexOf('\n', i + 1)) {lines++;}
-    if (content.endsWith('\n')) {lines--;}
-    return end <= lines;
-  } catch {
-    return false;
-  }
+  const info = loadFile(repoRoot, file);
+  return info !== null && info !== undefined && end <= info.lines;
 }
 
 /**
@@ -50,6 +65,7 @@ export function checkCitations(text: string, repoRoot: string, noteIfNone: boole
   let verified = 0;
   let unverified = 0;
   const marked = input.replace(CITATION, (match, file: string, from: string, to?: string) => {
+    if (URL_PREFIX.test(file) || !PATH_SHAPE.test(file)) {return match;}
     const start = Number(from);
     const end = to === undefined ? start : Number(to);
     if (citationExists(repoRoot, file, start, end)) {

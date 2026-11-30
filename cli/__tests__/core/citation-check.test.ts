@@ -70,3 +70,27 @@ describe('checkCitations', () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 });
+
+describe('checkCitations token boundaries', () => {
+  it('does not verify a suffix of a Windows-style path', () => {
+    fs.writeFileSync(path.join(root, 'app.js'), 'x\n');
+    const result = checkCitations('See C:\\outside\\app.js:1 now.', root);
+    expect(result.verified).toBe(0);
+    expect(result.text).toContain(`C:\\outside\\app.js:1 ${UNVERIFIED_CITATION_NOTE}`);
+  });
+
+  it('does not drop an oversized range to verify the first line', () => {
+    fs.writeFileSync(path.join(root, 'app.js'), 'x\n');
+    for (const range of ['app.js:1-99999999', 'app.js:1-99999999999999999999999']) {
+      const result = checkCitations(`See ${range} now.`, root);
+      expect(result.verified).toBe(0);
+    }
+    expect(checkCitations('See app.js:1-99999999 now.', root).text).toContain(UNVERIFIED_CITATION_NOTE);
+    expect(checkCitations('See app.js:1, and (app.js:1).', root).verified).toBe(2);
+  });
+
+  it('ignores URLs and bare numbers', () => {
+    const result = checkCitations('Open https://example.com:8080 at 12:30 on port:80.', root, false);
+    expect(result).toMatchObject({verified: 0, unverified: 0});
+  });
+});
