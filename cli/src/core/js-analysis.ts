@@ -229,14 +229,12 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
 // (`(0, eval)(…)`) form, whatever the first argument is (`new vm.Script(prefix + '…')`, `Function(name, '…')`).
 // `Script`/`SourceTextModule`: `new vm.Script('…')` compiles its source to run later.
 const CODE_SINKS = 'Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction|Script|SourceTextModule';
-// Timers run a string argument as code but usually take a callback, whose strings are data: only a string counts.
+// Timers run their first argument as code when it is a string or a string expression (`setTimeout(prefix + '…')`), not
+// when it is a callback, whose strings are data.
 const TIMER_SINKS = 'setTimeout|setInterval|setImmediate';
 const STRING_SINKS = `${CODE_SINKS}|${TIMER_SINKS}`;
-// The string may sit in extra parentheses: `setTimeout(("eval(x)"), 10)`.
-const STRING_START = String.raw`\((?:\s*\(){0,8}\s*['"\x60]`;
-const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${TIMER_SINKS})\s*(?:\?\.\s*)?${STRING_START}|` +
-  String.raw`\(\s*(?:0\s*,\s*)?(?:${TIMER_SINKS})\s*\)\s*${STRING_START}|` +
-  String.raw`\b(?:${CODE_SINKS})\s*(?:\?\.\s*)?\(|\(\s*(?:0\s*,\s*)?(?:${CODE_SINKS})\s*\)\s*\(`);
+const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?\(|\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*\(`);
+const TIMER_NAME = new RegExp(String.raw`^(?:${TIMER_SINKS})$`);
 
 /** The code view (`lexJs` code only), or undefined when the file must be scanned raw. */
 export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
@@ -277,9 +275,10 @@ export function templateEnd(code: string, start: number): number {
 
 /**
  * The code view with every string and template literal inside the arguments of a code-executing call put back from
- * `content` (`setTimeout('eval(x)')`, `Function('a', 'return eval(a)')`, `new vm.Script(`…`)`): that text runs as code.
+ * `content` (`Function('a', 'return eval(a)')`, `new vm.Script(prefix + '…')`): that text runs as code. A timer
+ * (`setTimeout`) counts only through its first argument, and not when that is a callback (`() => …`, `function`).
  * Undefined when such a call or literal is not closed, so the caller can scan the raw text. One pass: a call inside
- * one already read is skipped.
+ * one already read is skipped, and a timer callback is read only up to its `=>`.
  */
 export function restoreSinkStrings(content: string, code: string): string | undefined {
   const parts: string[] = [];
@@ -288,23 +287,40 @@ export function restoreSinkStrings(content: string, code: string): string | unde
   for (const match of code.matchAll(STRING_CODE_SINK_ALL)) {
     if (match.index < scanned) {continue;}
     const name = SINK_NAME.exec(match[0]);
-    let j = match.index + match[0].indexOf('(', name ? name.index + name[0].length : 0) + 1;
+    const timer = name !== null && TIMER_NAME.test(name[0]);
+    const open = match.index + match[0].indexOf('(', name ? name.index + name[0].length : 0);
+    if (timer && /^[\s(]*(?:async\s+)?function\b/.test(code.slice(open + 1, open + 64))) {continue;}
+    const spans: Array<[number, number]> = [];
     let depth = 1;
-    for (; j < code.length && depth > 0; j++) {
+    let j = open + 1;
+    let ended = false; // the call (or a timer's first argument) closed
+    let callback = false;
+    for (; j < code.length; j++) {
       const ch = code[j];
       if ((ch === '"' || ch === "'" || ch === '`') && content[j] === ch) {
         const end = ch === '`' ? templateEnd(code, j) : code.indexOf(ch, j + 1);
         if (end < 0) {return undefined;}
-        parts.push(code.slice(kept, j + 1), content.slice(j + 1, end));
-        kept = end;
+        spans.push([j, end]);
         j = end;
       } else if (ch === '(') {
         depth++;
-      } else if (ch === ')') {
-        depth--;
+      } else if (ch === ')' && --depth === 0) {
+        ended = true;
+        break;
+      } else if (timer && ch === ',' && depth === 1) {
+        ended = true; // a timer's later arguments go to its callback
+        break;
+      } else if (timer && ch === '=' && code[j + 1] === '>') {
+        callback = true;
+        break;
       }
     }
-    if (depth > 0) {return undefined;}
+    if (callback) {continue;}
+    if (!ended) {return undefined;}
+    for (const [start, end] of spans) {
+      parts.push(code.slice(kept, start + 1), content.slice(start + 1, end));
+      kept = end;
+    }
     scanned = j;
   }
   if (parts.length === 0) {return code;}

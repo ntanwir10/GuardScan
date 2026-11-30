@@ -49,9 +49,10 @@ export const SQL_TEMPLATE = chain([/\$\{/, /\}/, /FROM/]);
 export const NOSQL_OPERATOR = chain([/(find|findOne|update|remove)\s*\(/, /\$/]);
 // A shell call is exec/spawn/system/popen and `(`. In JS/TS a call on another receiver is not one (`regex.exec(…)`,
 // `db.exec(…)`), so there only bare calls and child_process or shelljs receivers count. Java `rt.exec(…)`,
-// PHP `shell_exec(…)` and Python `os.system(…)` still match the general form.
+// PHP `shell_exec(…)` and Python `os.system(…)` still match the general form. An optional call (`exec?.(…)`) counts.
 const JS_SHELL_RECEIVER = String.raw`(?:(?<![\w$.])|\b(?:child_process|childProcess|cp|shell)\.)`;
-const shellCall = (verbs: string, js: boolean): RegExp => new RegExp(`${js ? JS_SHELL_RECEIVER : ''}(?:${verbs})\\s*\\(`);
+const shellCall = (verbs: string, js: boolean): RegExp =>
+  new RegExp(`${js ? JS_SHELL_RECEIVER : ''}(?:${verbs})\\s*(?:\\?\\.\\s*)?\\(`);
 const SHELL_VERBS = 'exec|execSync|spawn|spawnSync|system|popen';
 export const COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, false), /\+/]);
 // A template literal counts only as an argument after a shell call, not anywhere on the line.
@@ -59,7 +60,7 @@ export const COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, false), /`/, /\$\{
 export const JS_COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, true), /\+/]);
 export const JS_COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, true), /`/, /\$\{/]);
 // A shell call that opens at the end of the line (`exec(` then the argument on the next line).
-const SHELL_CALL_AT_LINE_END = new RegExp(`\\b(?:${SHELL_VERBS})\\s*\\(\\s*$`);
+const SHELL_CALL_AT_LINE_END = new RegExp(`\\b(?:${SHELL_VERBS})\\s*(?:\\?\\.\\s*)?\\(\\s*$`);
 const SHELL_CALLS = [new RegExp(shellCall(SHELL_VERBS, false).source, 'g'), new RegExp(shellCall(SHELL_VERBS, true).source, 'g')];
 const SPAWN_OR_EXEC = [shellCall('spawn|exec', false), shellCall('spawn|exec', true)];
 const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];

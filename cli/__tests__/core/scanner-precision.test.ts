@@ -1059,3 +1059,49 @@ describe('twenty-seventh-review cases', () => {
     expect(at(owasp('run.js', content), 'dangerous-function')).toContainEqual([3, 'critical']);
   });
 });
+
+describe('twenty-eighth-review cases', () => {
+  it.each([
+    ['router := http.NewServeMux()\nrouter.HandleFunc("/private", privateHandler)\n'],
+    ['http.Handle("/private", privateHandler)\n'],
+  ])('keeps Go HandleFunc and Handle registrations: %s', async content => {
+    const findings = await api('server.go', content);
+    expect(at(findings, 'Missing Authentication').length).toBe(1);
+    expect(at(findings, 'Missing Rate Limiting').length).toBe(1);
+  });
+
+  it('restores a concatenated timer source', () => {
+    const content = "const prefix = '';\nsetTimeout(prefix + 'eval(input)', 10);\n";
+    expect(at(owasp('timer.js', content), 'dangerous-function')).toContainEqual([2, 'critical']);
+  });
+
+  it.each([
+    ["setTimeout(function () { console.log('Avoid eval() here'); }, 0);"],
+    ["setTimeout(async (x) => console.log('Avoid eval() here'), 0);"],
+    ["setTimeout(done, 10, 'eval(input) is only a message');"],
+  ])('keeps timer callback strings and later arguments masked: %s', line => {
+    expect(at(owasp('timer.js', `${line}\n`), 'dangerous-function')).toEqual([]);
+  });
+
+  it('keeps eval inside a timer callback', () => {
+    expect(at(owasp('timer.js', "setTimeout(() => eval('2 + 2'), 0);\n"), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('reports logging a plural card collection', async () => {
+    const content = 'const cards = [{card_number: "4111111111111111"}];\nconsole.log(cards);\n';
+    expect((await compliance('pay.js', content)).map(v => v.type)).toContain('Card Data in Logs');
+  });
+
+  it('keeps an optional shell call', () => {
+    const content = "import {exec} from 'node:child_process';\nexec?.(`cat ${req.query.path}`);\n";
+    expect(at(owasp('run.ts', content), 'command-injection')).toContainEqual([2, 'critical']);
+  });
+
+  it('restores timer sources in linear time on hostile lines', () => {
+    for (const line of ['setTimeout(() => '.repeat(200_000), 'setTimeout(x, '.repeat(200_000), 'setTimeout((('.repeat(200_000)]) {
+      const start = process.hrtime.bigint();
+      owasp('big.js', line);
+      expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(5);
+    }
+  });
+});

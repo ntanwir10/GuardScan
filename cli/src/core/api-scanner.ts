@@ -10,12 +10,13 @@ const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // `app.get('env')`, `map.delete(key)` and `@patch('mod.fn')` do not count. The dotted form also covers Flask/FastAPI
 // `@app.route('/x')` and `@router.get('/x')`.
 // The receiver may sit on an object (`this.app`, `api.router`); the last name is the receiver.
-// Generic registrations count too: FastAPI `api_route`/`add_api_route`, Flask `add_url_rule`. Any case, for Go and
-// others (Gin `router.DELETE(…)`, chi `r.Get(…)`).
+// Generic registrations count too: FastAPI `api_route`/`add_api_route`, Flask `add_url_rule`, Go `HandleFunc`/`Handle`.
+// Any case, for Go and others (Gin `router.DELETE(…)`, chi `r.Get(…)`).
 const DOTTED_CALL =
-  /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|head|options|all|route|api_route|add_api_route|add_url_rule)\s*\(\s*/gi;
-// Named like an app or router: `app`, `usersRouter`, `flask_app`, not `app_config` or `mapper`.
-const FRAMEWORK_RECEIVER = /(?:app|router)$/i;
+  /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|head|options|all|route|api_route|add_api_route|add_url_rule|handlefunc|handle)\s*\(\s*/gi;
+// Named like an app or router: `app`, `usersRouter`, `flask_app`, Go `mux`, not `app_config` or `mapper`. Go's `http`
+// package registers on its default mux with `Handle`/`HandleFunc`.
+const FRAMEWORK_RECEIVER = /(?:app|router|mux)$/i;
 // First argument then a handler: a path string, a static template, an identifier (`paths[i]` too), an array of paths or
 // a regex path.
 const ROUTE_ARGUMENT = /^(?:(['"])\s*\1|`[^`]{0,200}`|[\w$.]+(?:\[[^\]\n]{0,200}\][\w$.]*)?|\[[^\]]{0,2000}\]|\/[^/\n]{0,200}\/[a-z]{0,8})\s*,/;
@@ -52,7 +53,7 @@ function routesOn(code: string, line: string, following: () => [string, string] 
       const [nextCode, nextLine] = following();
       [argCode, argLine] = [`${code} ${nextCode}`, `${line} ${nextLine}`];
     }
-    const framework = FRAMEWORK_RECEIVER.test(call[1]);
+    const framework = FRAMEWORK_RECEIVER.test(call[1]) || (call[1] === 'http' && /^handle/i.test(call[2]));
     // A path literal, also passed by keyword (FastAPI `path="/x"`, Flask `rule="/x"`).
     const keyword = /^(?:path|rule)\s*=\s*/.exec(argCode.slice(end, end + 32));
     const pathStart = end + (keyword ? keyword[0].length : 0);
