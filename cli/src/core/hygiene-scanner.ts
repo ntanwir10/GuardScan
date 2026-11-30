@@ -19,7 +19,7 @@ import { MAX_SECRET_FILE_BYTES, secretsDetector } from './secrets-detector';
  */
 
 export type HygieneKind = 'code' | 'config' | 'agent-config' | 'instructions' | 'package-json';
-export const HYGIENE_RULE_SET_VERSION = '2';
+export const HYGIENE_RULE_SET_VERSION = '3';
 
 export interface HygieneContext {
   /** A payment SDK is a declared dependency of this repository. */
@@ -96,6 +96,8 @@ interface Matcher {
 
 interface TextRule extends Meta {
   matchers: readonly Matcher[];
+  /** In shell files, match against text where plain quoted strings are blanked out. */
+  skipShellData?: boolean;
 }
 
 /** Built from fragments so this source never contains the literal markers it looks for. */
@@ -143,12 +145,15 @@ function runMatcher(text: string, matcher: Matcher): number[] {
   return hits;
 }
 
-function runTextRules(rules: readonly TextRule[], file: string, text: string, starts: readonly number[]): Finding[] {
+function runTextRules(
+  rules: readonly TextRule[], file: string, text: string, starts: readonly number[], shellMasked?: string
+): Finding[] {
   const findings: Finding[] = [];
   for (const rule of rules) {
     const lines = new Set<number>();
+    const source = rule.skipShellData && shellMasked !== undefined ? shellMasked : text;
     for (const matcher of rule.matchers) {
-      for (const index of runMatcher(text, matcher)) {lines.add(lineAt(starts, index));}
+      for (const index of runMatcher(source, matcher)) {lines.add(lineAt(starts, index));}
     }
     for (const line of [...lines].sort((a, b) => a - b).slice(0, MAX_HITS_PER_RULE)) {
       findings.push(emit(rule, file, line));
@@ -240,6 +245,7 @@ const MALWARE_RULES: readonly TextRule[] = [
     ruleId: 'guardscan.malware.download-execute',
     severity: 'medium',
     category: 'Malware Hygiene: Download and Execute',
+    skipShellData: true,
     description: 'A download is piped into a shell (or into PowerShell Invoke-Expression), or a downloaded file is made executable and run.',
     suggestion: 'Download to a file, verify a pinned checksum or signature, then run it.',
     matchers: [
@@ -570,6 +576,167 @@ function shellCode(script: string, powershell = false): string {
     }
   }
   return code.join('');
+}
+
+const SHELL_FILE_EXTENSIONS = new Set(['.sh', '.bash', '.zsh']);
+// A shell launcher after a pipe: `sh`, `bash`, `/bin/sh`, or a grouped one (`| (bash)`, `| { sh; }`). A wrapper that
+// runs the command after it (`env -i bash`, `sudo -u x sh`, `command bash`, `nohup sh`) counts as one too: its options
+// and assignments are not parsed.
+const SHELL_LAUNCHER = new RegExp(String.raw`^\s{0,4}(?:[({]\s{0,4})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?` +
+  String.raw`(?:sudo|doas|env|command|builtin|exec|nohup|time|nice|ionice|stdbuf|timeout|setsid|xargs|(?:ba|z|da|k)?sh)\b`);
+
+/**
+ * The text after a closing quote reaches a shell at some later stage of the same pipeline (`| bash`, `| cat | sh`,
+ * `| /bin/sh`), or is written to a file that may be run later (`> install.sh`, `| tee x.sh`). Quote-aware, so a
+ * `| bash` inside another quoted argument is data, and so is one in a `#` comment. Looks at most 400 chars ahead; text
+ * not resolved by then counts as reaching a shell (the string stays visible).
+ */
+function pipesToShell(text: string, from: number): boolean {
+  let quote = '';
+  let ansi = false; // `$'…'` (ANSI-C quoting) allows `\'` inside
+  let afterPipe = false; // a pipeline may continue on the next line after `|`
+  for (let i = from; i < Math.min(text.length, from + 400); i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) {quote = '';} else if (ch === '\\' && (quote === '"' || ansi)) {i++;}
+    } else if (ch === '\\') {
+      i++;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      ansi = ch === "'" && text[i - 1] === '$';
+      afterPipe = false;
+    } else if (ch === '#' && /[\s;|&(]/.test(text[i - 1])) {
+      // A comment runs to its newline and leaves a pending `|` open (`… | # note` then `bash` on the next line).
+      const eol = text.indexOf('\n', i);
+      if (eol < 0) {return false;}
+      i = eol - 1;
+    } else if (ch === '\n' && afterPipe) {
+      continue;
+    } else if (ch === '&' && (text[i - 1] === '>' || text[i - 1] === '<')) {
+      continue; // descriptor duplication (`2>&1`, `<&3`), not a command boundary
+    } else if (ch === '&' && text[i + 1] === '>') {
+      return true; // `&> file` writes stdout and stderr to a file
+    } else if (ch === '\n' || ch === ';' || ch === '&') {
+      return false;
+    } else if (ch === '>' && text[i + 1] !== '&' && text[i + 1] !== '(') {
+      return true; // written to a file (`> install.sh`), which a later line may run
+    } else if (ch === '|') {
+      if (text[i + 1] === '|') {return false;}
+      if (text[i + 1] === '&') {i++;} // `|&` pipes stderr too
+      // The next command may follow on a continued line: skip whitespace, newlines, `\\`-newline and comments (bounded).
+      let start = i + 1;
+      while (start < Math.min(text.length, i + 200)) {
+        if (/\s/.test(text[start])) {
+          start++;
+        } else if (text[start] === '\\' && text[start + 1] === '\n') {
+          start += 2;
+        } else if (text[start] === '#') {
+          const eol = text.indexOf('\n', start);
+          start = eol < 0 ? text.length : eol;
+        } else {
+          break;
+        }
+      }
+      const next = text.slice(start, start + 80);
+      if (SHELL_LAUNCHER.test(next) || /^\s{0,4}(?:sudo\s{1,3})?tee\b/.test(next)) {return true;}
+      afterPipe = true;
+    } else if (!/\s/.test(ch)) {
+      afterPipe = false;
+    }
+  }
+  return from + 400 < text.length;
+}
+
+// `printf -v var …` assigns to a variable instead of printing, so its text is not masked.
+// The command word itself, so `echo=1 sh -c '…'` (an assignment) and `echo.sh '…'` do not count.
+const GROUP_PIPE = /[})][ \t]*(?:\d?>&\d[ \t]*)?\|/g;
+
+/** Some `}` or `)` is followed by a pipe that reaches a shell (`} | bash`, `) 2>&1 | sh`). */
+function groupPipesToShell(text: string): boolean {
+  for (const match of text.matchAll(GROUP_PIPE)) {
+    if (pipesToShell(text, match.index + 1)) {return true;}
+  }
+  return false;
+}
+
+// `printf -v var`, `printf -vvar` and `printf '-v' var` assign instead of printing.
+const ECHO_COMMAND = /^\s{0,32}(?:echo(?=\s)|printf(?=\s)(?!\s*['"]?-v))/;
+
+/**
+ * The command before a quote prints it. `prefix` is at most the first 40 characters of the command; when the quote is
+ * further on and only whitespace follows `printf` in it, a `-v` may come later, so the text is not treated as printed.
+ */
+function printsQuotedText(prefix: string, truncated: boolean): boolean {
+  return ECHO_COMMAND.test(prefix) && !(truncated && /^\s{0,32}printf\s*$/.test(prefix));
+}
+const SEGMENT_BREAK = '\n;&|(';
+
+/**
+ * Same-length copy of a shell script with the quoted arguments of `echo`/`printf` blanked (newlines kept, so line
+ * numbers hold): text a script prints is not a command it runs. Every other string (`sh -c '…'`, `eval "…"`,
+ * `ssh host '…'`, `su -c "…"`), anything inside `$(...)` or backticks, and printed text piped into a shell
+ * (`echo '…' | bash`) stay visible. One linear pass.
+ */
+function maskShellData(text: string): string {
+  // A command group or subshell piped into a shell (`{ echo '…'; } | bash`, across lines too) runs what it prints, and
+  // the groups are not tracked here: scan such a file raw.
+  if (groupPipesToShell(text)) {return text;}
+  // One element per UTF-16 unit, so indexes match `text` (Array.from would merge surrogate pairs).
+  const out = text.split('');
+  const blank = (i: number): void => {if (i < out.length && out[i] !== '\n') {out[i] = ' ';}};
+  // `segment` is where the frame's current command starts, so the echo/printf test is constant-time per quote.
+  // `ansi` marks a `$'…'` quote (ANSI-C quoting), in which `\'` does not close the string.
+  const frames: {quote: string; ansi: boolean; end: string; depth: number; keep: boolean; start: number; segment: number}[] =
+    [{quote: '', ansi: false, end: '', depth: 0, keep: true, start: 0, segment: 0}];
+  const restores: Array<[number, number]> = [];
+  for (let i = 0; i < text.length; i++) {
+    const frame = frames[frames.length - 1];
+    const ch = text[i];
+    const masked = frame.quote !== '' && !frame.keep;
+    if (ch === '\\' && (frame.quote !== "'" || frame.ansi)) {
+      if (masked) {blank(i); blank(i + 1);}
+      i++;
+    } else if (frame.quote) {
+      if (ch === frame.quote) {
+        frame.quote = '';
+        // Printed text piped into a shell runs: put the string back (applied once at the end, see below).
+        if (!frame.keep && pipesToShell(text, i + 1)) {restores.push([frame.start, i]);}
+      } else if (frame.quote === '"' && (ch === '`' || (ch === '$' && text[i + 1] === '('))) {
+        frames.push({quote: '', ansi: false, end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '$' ? 2 : 1)});
+        if (ch === '$') {i++;}
+      } else if (masked) {blank(i);}
+    } else if (ch === frame.end && frames.length > 1 && (frame.end !== ')' || frame.depth === 0)) {
+      frames.pop();
+    } else if (ch === '"' || ch === "'") {
+      frame.quote = ch;
+      frame.ansi = ch === "'" && text[i - 1] === '$';
+      frame.start = i;
+      // Inside `$(…)`, `<(…)` or backticks the printed text feeds another command (`eval "$(echo '…')"`), so it stays visible.
+      frame.keep = frames.length > 1 ||
+        !printsQuotedText(text.slice(frame.segment, Math.min(i, frame.segment + 40)), i > frame.segment + 40);
+    } else if (ch === '`' || ((ch === '$' || ch === '<' || ch === '>') && text[i + 1] === '(')) {
+      // Command substitution `$(…)`, backticks, or process substitution `<(…)`/`>(…)` (`bash <(echo '…')`).
+      frames.push({quote: '', ansi: false, end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '`' ? 1 : 2)});
+      if (ch !== '`') {i++;}
+    } else if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) {
+      const eol = text.indexOf('\n', i);
+      i = eol < 0 ? text.length : eol - 1; // a comment may hold a lone apostrophe
+    } else if (frame.end === ')') {
+      if (ch === '(') {frame.depth++;} else if (ch === ')') {frame.depth--;}
+    }
+    const top = frames[frames.length - 1];
+    if (!top.quote && SEGMENT_BREAK.includes(text[i])) {top.segment = i + 1;}
+  }
+  // A quote still open at the end is not a string the shell would accept; scan the raw text rather than hide the tail.
+  if (frames.some(frame => frame.quote !== '')) {return text;}
+  // Nested spans (`echo "$(echo "…" | sh)" | sh`) overlap: copy each unit back at most once.
+  restores.sort((a, b) => a[0] - b[0]);
+  let restored = 0;
+  for (const [start, end] of restores) {
+    for (let k = Math.max(start, restored); k <= end; k++) {out[k] = text[k];}
+    restored = Math.max(restored, end + 1);
+  }
+  return out.join('');
 }
 
 // Splits a command line into words, honouring single and double quotes (no expansion); hook commands are short.
@@ -976,7 +1143,8 @@ export function scanHygieneText(file: string, relativePath: string, text: string
   if (kind === 'package-json') {return packageJsonFindings(file, text);}
   const starts = lineStarts(text);
   if (kind === 'instructions') {return instructionFindings(file, text, starts);}
-  const findings = runTextRules(MALWARE_RULES, file, text, starts);
+  const shellMasked = SHELL_FILE_EXTENSIONS.has(path.posix.extname(relativePath.toLowerCase())) ? maskShellData(text) : undefined;
+  const findings = runTextRules(MALWARE_RULES, file, text, starts, shellMasked);
   if (kind === 'code') {
     findings.push(...runTextRules([BIDI_RULE, ...CODE_RULES], file, text, starts));
     const credential = CREDENTIAL_FILE.exec(text);
