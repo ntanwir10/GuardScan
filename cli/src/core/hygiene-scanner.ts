@@ -649,6 +649,16 @@ function pipesToShell(text: string, from: number): boolean {
 
 // `printf -v var …` assigns to a variable instead of printing, so its text is not masked.
 // The command word itself, so `echo=1 sh -c '…'` (an assignment) and `echo.sh '…'` do not count.
+const GROUP_PIPE = /[})][ \t]*(?:\d?>&\d[ \t]*)?\|/g;
+
+/** Some `}` or `)` is followed by a pipe that reaches a shell (`} | bash`, `) 2>&1 | sh`). */
+function groupPipesToShell(text: string): boolean {
+  for (const match of text.matchAll(GROUP_PIPE)) {
+    if (pipesToShell(text, match.index + 1)) {return true;}
+  }
+  return false;
+}
+
 // `printf -v var`, `printf -vvar` and `printf '-v' var` assign instead of printing.
 const ECHO_COMMAND = /^\s{0,32}(?:echo(?=\s)|printf(?=\s)(?!\s*['"]?-v))/;
 
@@ -668,6 +678,9 @@ const SEGMENT_BREAK = '\n;&|(';
  * (`echo '…' | bash`) stay visible. One linear pass.
  */
 function maskShellData(text: string): string {
+  // A command group or subshell piped into a shell (`{ echo '…'; } | bash`, across lines too) runs what it prints, and
+  // the groups are not tracked here: scan such a file raw.
+  if (groupPipesToShell(text)) {return text;}
   // One element per UTF-16 unit, so indexes match `text` (Array.from would merge surrogate pairs).
   const out = text.split('');
   const blank = (i: number): void => {if (i < out.length && out[i] !== '\n') {out[i] = ' ';}};

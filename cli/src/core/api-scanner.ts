@@ -31,7 +31,8 @@ interface Route {
   server: boolean;
 }
 
-const SERVER_RECEIVER = /app|router|server|fastify|koa|hapi|restify|express/i;
+// Named like a server or framework object (`app`, `apiRouter`, `httpServer`, `fastify`), not `appCache` or `mapper`.
+const SERVER_RECEIVER = /(?:app|router|mux|server|fastify|koa|hapi|restify|express)$/i;
 
 /**
  * Every route this line defines (`app.get('/a', f); app.delete('/b', g);` holds two). `code` is the line's code view;

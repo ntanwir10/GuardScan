@@ -504,8 +504,9 @@ export class OwaspScanner {
       });
     }
 
-    // XSS (Cross-Site Scripting), in code only: the words in a description string or regex are not a sink.
-    if (/\.innerHTML\s*=/.test(code) || /dangerouslySetInnerHTML/.test(code)) {
+    // XSS (Cross-Site Scripting), in code only: the words in a description string or regex are not a sink, but a
+    // quoted key or subscript that names one is (`{"dangerouslySetInnerHTML": …}`, `el['innerHTML'] = …`).
+    if (/\.innerHTML\s*=/.test(code) || /dangerouslySetInnerHTML/.test(code) || quotedSinkKey(line, code)) {
       findings.push({
         severity: 'high',
         category: 'xss',
@@ -840,6 +841,17 @@ function phpBacktickInterpolates(line: string): boolean {
     } else if (ch === '#' || (ch === '/' && (line[i + 1] === '/' || line[i + 1] === '*'))) {
       return false;
     }
+  }
+  return false;
+}
+
+const QUOTED_SINK_KEY = /(['"])dangerouslySetInnerHTML\1\s*:|\[\s*(['"])innerHTML\2\s*\]\s*=(?!=)/g;
+
+/** A quoted HTML-sink key or subscript in `line` whose quote is a string delimiter in the aligned code view. */
+function quotedSinkKey(line: string, code: string): boolean {
+  for (const match of line.matchAll(QUOTED_SINK_KEY)) {
+    const quote = match.index + match[0].search(/['"]/);
+    if (code[quote] === line[quote]) {return true;}
   }
   return false;
 }

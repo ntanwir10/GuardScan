@@ -1138,3 +1138,26 @@ describe('thirtieth-review cases', () => {
     expect(at(owasp('timer.js', "setTimeout((a, b) => log('Avoid eval() here'), 0);\n"), 'dangerous-function')).toEqual([]);
   });
 });
+
+describe('thirty-first-review cases', () => {
+  it('does not treat a path-keyed cache as a server', async () => {
+    const findings = await api('cache.js', "const appCache = new Map();\nappCache.delete('/users');\n");
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([]);
+  });
+
+  it('keeps a destructive route on an express app', async () => {
+    const findings = await api('server.js', "expressApp.delete('/users/:id', remove);\n");
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it.each([
+    ['React.createElement(\'div\', {"dangerouslySetInnerHTML": {__html: req.query.html}});'],
+    ["el['innerHTML'] = req.query.html;"],
+  ])('keeps a quoted HTML-sink key: %s', line => {
+    expect(at(owasp('view.js', `${line}\n`), 'xss')).toEqual([[1, 'high']]);
+  });
+
+  it('does not read a quoted sink name inside a message as a key', () => {
+    expect(at(owasp('view.js', 'const msg = \'never set "dangerouslySetInnerHTML": directly\';\n'), 'xss')).toEqual([]);
+  });
+});
