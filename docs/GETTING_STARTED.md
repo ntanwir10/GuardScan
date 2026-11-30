@@ -208,7 +208,7 @@ Actionable suggestions for improving your codebase.
 git checkout feature/my-feature
 guardscan run
 
-# Write a Markdown report (formats: markdown, json, sarif; there is no HTML format)
+# Write a Markdown report (formats: markdown, html, json, sarif)
 guardscan scan --format markdown --output review.md
 ```
 

@@ -1,11 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { marked } from 'marked';
+import { Marked } from 'marked';
 import { LOCResult } from '../core/loc-counter';
 import type { SuppressionAnnotation } from '../core/reviewed-suppressions';
 import { RepositoryInfo } from '../core/repository';
 import type { SeveritySummary } from './chart-generator';
-import { atomicReplaceBuffer, atomicReplaceText, prepareAtomicOutputTarget } from './private-state';
+import { atomicReplaceText, prepareAtomicOutputTarget } from './private-state';
 
 export interface ReviewResult {
   summary: string;
@@ -60,6 +60,15 @@ export function verificationStep(finding: Pick<Finding, 'category'>): string | u
     return 'Upgrade the package, then rerun `guardscan vuln` and confirm this advisory is no longer listed.';
   }
   return undefined;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export class Reporter {
@@ -178,60 +187,35 @@ export class Reporter {
   /**
    * Generate HTML report from markdown with charts
    */
-  async generateHTML(result: ReviewResult, outputDir?: string, untrustedRoot?: string): Promise<string> {
+  async generateHTML(result: ReviewResult): Promise<string> {
     const markdown = this.generateMarkdown(result);
-    const htmlContent = await marked(markdown);
+    // Findings carry repository-controlled text: escape raw HTML and never emit
+    // link or image targets, so a hostile path or snippet cannot inject markup.
+    const safeMarked = new Marked({
+      renderer: {
+        html: (text: string) => escapeHtml(text),
+        link: (_href: string, _title: string | null | undefined, text: string) => text,
+        image: (_href: string, _title: string | null | undefined, text: string) => escapeHtml(text),
+      },
+    });
+    const htmlContent = await safeMarked.parse(markdown);
 
-    // Create images directory if generating charts
-    const reportsDir = outputDir || path.join(process.cwd(), '.guardscan', 'reports');
-    const imagesDir = path.join(reportsDir, 'images');
-
-    if (!untrustedRoot && !fs.existsSync(imagesDir)) {
-      fs.mkdirSync(imagesDir, { recursive: true });
-    }
-
-    // Validate before chart generation's optional-dependency fallback so unsafe
-    // output directories cannot be silently accepted or written through.
-    const severityChartPath = path.join(imagesDir, 'severity-distribution.png');
-    const categoryChartPath = path.join(imagesDir, 'category-distribution.png');
-    if (untrustedRoot && result.findings.length > 0) {
-      prepareAtomicOutputTarget(severityChartPath, untrustedRoot);
-      prepareAtomicOutputTarget(categoryChartPath, untrustedRoot);
-    }
-    const writeChart = (file: string, content: Buffer): void => {
-      if (untrustedRoot) {
-        atomicReplaceBuffer(prepareAtomicOutputTarget(file, untrustedRoot), content, {privateParent: false});
-      } else {
-        fs.writeFileSync(file, content);
-      }
-    };
-
-    // Generate charts
+    // Charts are embedded as data: URIs so the report stays one offline file.
     const chartImages: { [key: string]: string } = {};
+    const toDataUri = (png: Buffer): string => `data:image/png;base64,${png.toString('base64')}`;
 
     try {
-      // Calculate severity summary
-      const severitySummary = this.calculateSeveritySummary(result.findings);
-
-      // Only generate chart if there are findings
       if (result.findings.length > 0) {
         // chartjs-node-canvas has a native binding. Keep it off the CLI startup
         // path so help/version/static reports work even when optional native
         // chart support is unavailable or install scripts are disabled.
         const { chartGenerator } = await import('./chart-generator');
-        const severityChart = await chartGenerator.generateSeverityChart(severitySummary);
-        writeChart(severityChartPath, severityChart);
-        chartImages.severity = 'images/severity-distribution.png';
-      }
-
-      // Generate category distribution chart if there are findings
-      if (result.findings.length > 0) {
-        const { chartGenerator } = await import('./chart-generator');
+        chartImages.severity = toDataUri(
+          await chartGenerator.generateSeverityChart(this.calculateSeveritySummary(result.findings))
+        );
         const categoryData = this.calculateCategoryDistribution(result.findings);
         if (Object.keys(categoryData).length > 0) {
-          const categoryChart = await chartGenerator.generateCategoryChart(categoryData);
-          writeChart(categoryChartPath, categoryChart);
-          chartImages.category = 'images/category-distribution.png';
+          chartImages.category = toDataUri(await chartGenerator.generateCategoryChart(categoryData));
         }
       }
     } catch (error) {
@@ -268,6 +252,7 @@ export class Reporter {
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Code Review Report</title>
   <style>
@@ -372,7 +357,7 @@ export class Reporter {
     if (format === 'markdown') {
       content = this.generateMarkdown(result);
     } else {
-      content = await this.generateHTML(result, path.dirname(target), untrustedRoot);
+      content = await this.generateHTML(result);
     }
 
     if (untrustedRoot) {

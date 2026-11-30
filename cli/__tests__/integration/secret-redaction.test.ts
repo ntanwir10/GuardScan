@@ -51,11 +51,11 @@ function runReport(args: string[], format: string, expectedExit: number): string
 }
 
 describe('planted-secret redaction', () => {
-  it.each(['json', 'sarif', 'markdown'])('redacts security %s and console output after detecting the credential', format => {
+  it.each(['json', 'sarif', 'markdown', 'html'])('redacts security %s and console output after detecting the credential', format => {
     const report = runReport(['security', '--offline', '--no-cve', '--ci', '--format', format], format, 1);
     expect(report).toContain('Potential secret detected');
     expect(report).toContain('example.js');
-    if (format !== 'markdown') {expect(report).toContain('guardscan.secret.aws-access-key');}
+    if (format === 'json' || format === 'sarif') {expect(report).toContain('guardscan.secret.aws-access-key');}
   });
 
   it('redacts comprehensive scan output with a positive finding', () => {
@@ -66,7 +66,7 @@ describe('planted-secret redaction', () => {
     expect(report).toContain('guardscan.secret.aws-access-key');
   });
 
-  it.each(['json', 'sarif', 'markdown'])('redacts the credential in agent JSONC findings in %s', format => {
+  it.each(['json', 'sarif', 'markdown', 'html'])('redacts the credential in agent JSONC findings in %s', format => {
     const config = path.join(repository, '.vscode');
     fs.mkdirSync(config);
     fs.writeFileSync(path.join(config, 'mcp.json'), [
@@ -77,7 +77,7 @@ describe('planted-secret redaction', () => {
     const report = runReport(['security', '--offline', '--no-cve', '--ci', '--format', format], format, 1);
     expect(report).toContain('.vscode/mcp.json');
     expect(report).toContain('A secret-looking value is written literally');
-    if (format !== 'markdown') {expect(report).toContain('guardscan.agent-config.inline-secret');}
+    if (format === 'json' || format === 'sarif') {expect(report).toContain('guardscan.agent-config.inline-secret');}
   });
 
   it('runs built-in agent hygiene alongside custom rules and reports malformed input', () => {
