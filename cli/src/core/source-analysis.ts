@@ -162,26 +162,39 @@ export function withFieldNames(content: string, code: string): string {
   }
   const parts: string[] = [];
   let kept = 0;
+  // Brace depth in each open interpolated template, innermost last: at depth 0 a backtick closes it (not an opener).
+  const templates: number[] = [];
   for (let i = 0; i < code.length; i++) {
     const quote = code[i];
+    const open = templates.length - 1;
+    if (open >= 0 && (quote === '{' || quote === '}')) {
+      templates[open] += quote === '{' ? 1 : -1;
+      continue;
+    }
     if ((quote !== '"' && quote !== "'" && quote !== '`') || content[i] !== quote) {
+      continue;
+    }
+    if (quote === '`' && open >= 0 && templates[open] === 0) {
+      templates.pop();
       continue;
     }
     const end = code.indexOf(quote, i + 1);
     if (end < 0) {
-      break;
+      continue;
     }
     const body = content.slice(i + 1, end);
     const sql = SQL_STATEMENT.test(body) || (SQL_STATEMENT_ANY_CASE.test(body) &&
       (SQL_PUNCTUATION.test(body) || DB_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i))));
     if (code.slice(i + 1, end).trim() !== '') {
       // A template with `${…}` kept. An SQL one is put back whole (its interpolations are code either way); otherwise
-      // move on without consuming the closing delimiter.
+      // read on through its interpolations, whose strings are code, until its own closing backtick.
       if (quote === '`' && sql) {
         parts.push(code.slice(kept, i + 1), body);
         kept = end;
         i = end;
-      } else if (quote !== '`') {
+      } else if (quote === '`') {
+        templates.push(0);
+      } else {
         i = end;
       }
       continue;

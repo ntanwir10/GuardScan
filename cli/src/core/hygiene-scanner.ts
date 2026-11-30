@@ -586,8 +586,8 @@ const SHELL_LAUNCHER = /^\s{0,4}(?:[({]\s{0,4})?(?:(?:\/[\w.-]{1,40}){0,4}\/)?(?
 /**
  * The text after a closing quote reaches a shell at some later stage of the same pipeline (`| bash`, `| cat | sh`,
  * `| /bin/sh`), or is written to a file that may be run later (`> install.sh`, `| tee x.sh`). Quote-aware, so a
- * `| bash` inside another quoted argument is data. Looks at most 400 chars ahead; text not resolved by then counts as
- * reaching a shell (the string stays visible).
+ * `| bash` inside another quoted argument is data, and so is one in a `#` comment. Looks at most 400 chars ahead; text
+ * not resolved by then counts as reaching a shell (the string stays visible).
  */
 function pipesToShell(text: string, from: number): boolean {
   let quote = '';
@@ -601,6 +601,11 @@ function pipesToShell(text: string, from: number): boolean {
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       afterPipe = false;
+    } else if (ch === '#' && /[\s;|&(]/.test(text[i - 1])) {
+      // A comment runs to its newline and leaves a pending `|` open (`… | # note` then `bash` on the next line).
+      const eol = text.indexOf('\n', i);
+      if (eol < 0) {return false;}
+      i = eol - 1;
     } else if (ch === '\n' && afterPipe) {
       continue;
     } else if (ch === '&' && (text[i - 1] === '>' || text[i - 1] === '<')) {
@@ -614,11 +619,19 @@ function pipesToShell(text: string, from: number): boolean {
     } else if (ch === '|') {
       if (text[i + 1] === '|') {return false;}
       if (text[i + 1] === '&') {i++;} // `|&` pipes stderr too
-      // The next command may follow on a continued line: skip whitespace, newlines and `\\`-newline (bounded).
+      // The next command may follow on a continued line: skip whitespace, newlines, `\\`-newline and comments (bounded).
       let start = i + 1;
-      while (start < Math.min(text.length, i + 200) &&
-        (/\s/.test(text[start]) || (text[start] === '\\' && text[start + 1] === '\n'))) {
-        start += text[start] === '\\' ? 2 : 1;
+      while (start < Math.min(text.length, i + 200)) {
+        if (/\s/.test(text[start])) {
+          start++;
+        } else if (text[start] === '\\' && text[start + 1] === '\n') {
+          start += 2;
+        } else if (text[start] === '#') {
+          const eol = text.indexOf('\n', start);
+          start = eol < 0 ? text.length : eol;
+        } else {
+          break;
+        }
       }
       const next = text.slice(start, start + 80);
       if (SHELL_LAUNCHER.test(next) || /^\s{0,4}(?:sudo\s{1,3})?tee\b/.test(next)) {return true;}

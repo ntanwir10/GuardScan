@@ -890,3 +890,14 @@ describe('nineteenth-review cases', () => {
     expect(at(owasp('query.php', content), 'command-injection')).toEqual([]);
   });
 });
+
+describe('twenty-first-review cases', () => {
+  it.each([
+    ['const m = `id ${x}`; charge(form["card_number"]);'],
+    ['const m = `a ${f(`b ${y}`)} c`; charge(form["card_number"]);'],
+    ['const m = `a ${ {k: 1}.k }`; charge(form["card_number"]);'],
+    ['log(`paid ${form["card_number"]}`);'],
+  ])('reads field names after and inside an interpolated template: %s', async line => {
+    expect((await compliance('pay.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+});
