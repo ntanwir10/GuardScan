@@ -50,7 +50,8 @@ export const NOSQL_OPERATOR = chain([/(find|findOne|update|remove)\s*\(/, /\$/])
 // A shell call is exec/spawn/system/popen and `(`. In JS/TS a call on another receiver is not one (`regex.exec(…)`,
 // `db.exec(…)`), so there only bare calls and child_process or shelljs receivers count. Java `rt.exec(…)`,
 // PHP `shell_exec(…)` and Python `os.system(…)` still match the general form. An optional call (`exec?.(…)`) counts.
-const JS_SHELL_RECEIVER = String.raw`(?:(?<![\w$.])|\b(?:child_process|childProcess|cp|shell)\.)`;
+// `Bun.spawn(…)` needs no import.
+const JS_SHELL_RECEIVER = String.raw`(?:(?<![\w$.])|\b(?:child_process|childProcess|cp|shell|Bun)\.)`;
 const shellCall = (verbs: string, js: boolean): RegExp =>
   new RegExp(`${js ? JS_SHELL_RECEIVER : ''}(?:${verbs})\\s*(?:\\?\\.\\s*)?\\(`);
 const SHELL_VERBS = 'exec|execSync|spawn|spawnSync|system|popen';

@@ -24,7 +24,8 @@ const FRAMEWORK_RECEIVER = /(?:app|router|mux)$/i;
 const ROUTE_TERM = String.raw`(?:'\s*'|"\s*"|\x60[^\x60]{0,200}\x60|[\w$.]+(?:\[[^\]\n]{0,200}\][\w$.]*)?(?:\([^()\n]{0,200}\))?)`;
 const ROUTE_ARGUMENT = new RegExp(
   String.raw`^(?:${ROUTE_TERM}(?:\s*\+\s*${ROUTE_TERM}){0,8}|\[[^\]]{0,2000}\]|\/[^/\n]{0,200}\/[a-z]{0,8})\s*,`);
-const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete|head|options)\s*\(\s*['"]/;
+// The path may be passed by keyword (Litestar `@get(path='/x')`).
+const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete|head|options)\s*\(\s*(?:path\s*=\s*)?['"]/;
 const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete|Head|Options)(?:Mapping)?\s*\(/;
 
 interface Route {

@@ -1347,3 +1347,26 @@ describe('fortieth-review cases', () => {
     expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(3);
   });
 });
+
+describe('forty-first-review cases', () => {
+  it('keeps a lowercase decorator with a keyword path', async () => {
+    const findings = await api('server.py', "@get(path='/private')\nasync def private() -> str:\n    return 'ok'\n");
+    expect(at(findings, 'Missing Authentication')).toContainEqual([1, 'critical']);
+    expect(at(findings, 'Missing Rate Limiting')).toContainEqual([1, 'high']);
+  });
+
+  it('scans a Java file raw when a Unicode escape can end a comment', () => {
+    const content = 'class Run { void run(String input) throws Exception {\n' +
+      '// \\u000a Runtime.getRuntime().exec(new String[]{"sh", "-c", "cat " + input});\n} }\n';
+    expect(at(owasp('Run.java', content), 'command-injection')).toContainEqual([2, 'critical']);
+  });
+
+  it('keeps a Java comment masked beside an ordinary Unicode escape', () => {
+    const content = 'class Run { String s = "caf\\u00e9"; // Runtime.getRuntime().exec("ls " + x)\n}\n';
+    expect(at(owasp('Run.java', content), 'command-injection')).toEqual([]);
+  });
+
+  it('keeps a Bun subprocess call', () => {
+    expect(at(owasp('run.ts', 'Bun.spawn(["sh", "-c", `cat ${req.query.path}`]);\n'), 'command-injection').length).toBeGreaterThan(0);
+  });
+});

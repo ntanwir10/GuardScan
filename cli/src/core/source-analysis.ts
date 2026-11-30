@@ -151,6 +151,11 @@ function maskedView(content: string, file: string): string {
     if (language === 'php' || language === 'ruby' || language === 'python') {
       return content;
     }
+    // Java decodes `\uXXXX` before it finds comments and strings, so an escaped line break, quote, `*`, `/` or `\`
+    // (`// \u000a exec(…)`) can turn a comment into code: scan such a file raw.
+    if (language === 'java' && JAVA_TOKEN_ESCAPE.test(content)) {
+      return content;
+    }
     return lexSource(content, language).code;
   } catch {
     return content;
@@ -193,6 +198,7 @@ function withoutLeadingSqlComments(body: string): string {
     }
   }
 }
+const JAVA_TOKEN_ESCAPE = /\\u+00(?:0[aAdD]|2[27aAfF]|5[cC])/;
 // A Go struct tag names the serialized fields (`json:"cvv" db:"cvv"`).
 const STRUCT_TAG = /^(?:\s*[A-Za-z_]\w*:"[^"]*")+\s*$/;
 // A key or subscript may hold spaces or dots (`form["card number"]`, `{'payment.card_number': n}`); elsewhere such a
