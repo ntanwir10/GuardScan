@@ -233,7 +233,9 @@ const CODE_SINKS = 'Function|eval|execScript|runInNewContext|runInContext|runInT
 // when it is a callback, whose strings are data.
 const TIMER_SINKS = 'setTimeout|setInterval|setImmediate';
 const STRING_SINKS = `${CODE_SINKS}|${TIMER_SINKS}`;
-const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?\(|\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*\(`);
+// `eval.call(null, '…')` and `eval.apply(null, ['…'])` run their string arguments too.
+const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?\(|\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*\(|` +
+  String.raw`\b(?:${CODE_SINKS})\s*\.\s*(?:call|apply)\s*\(`);
 const TIMER_NAME = new RegExp(String.raw`^(?:${TIMER_SINKS})$`);
 // The text before `=>` when the argument is itself an arrow: a parameter list or name, maybe `async`.
 const ARROW_START = /^\s*(?:async\s*)?(?:[\w$]+|\([^()]*\))\s*$/;

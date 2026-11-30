@@ -1279,3 +1279,30 @@ describe('thirty-seventh-review cases', () => {
     expect((await compliance('settings.py', "secret_key = ''''''\n")).map(v => v.type)).not.toContain('Hardcoded Credentials');
   });
 });
+
+describe('thirty-eighth-review cases', () => {
+  it.each([
+    ["app.delete(BASE_PATH + '/users/:id', removeUser);"],
+    ["app.delete(makePath('/users/:id'), removeUser);"],
+  ])('keeps a route whose path is an expression: %s', async line => {
+    const findings = await api('server.js', `${line}\n`);
+    expect(at(findings, 'Missing Authentication')).toEqual([[1, 'critical']]);
+    expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[1, 'critical']]);
+  });
+
+  it('does not read a one-argument app getter as a route', async () => {
+    expect(at(await api('server.js', "const mode = app.get(prefix + 'env');\n"), 'Missing Authentication')).toEqual([]);
+  });
+
+  it.each([
+    ["eval.call(null, 'eval(\"6 * 7\")');"],
+    ["eval.apply(null, ['eval(\"6 * 7\")']);"],
+  ])('restores strings passed through call and apply: %s', line => {
+    expect(at(owasp('run.js', `${line}\n`), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('reports card data logged with Go slog', async () => {
+    const content = 'package pay\n\nfunc charge(cardNumber string) {\n\tslog.Info("checkout", "number", cardNumber)\n}\n';
+    expect((await compliance('pay.go', content)).map(v => v.type)).toContain('Card Data in Logs');
+  });
+});

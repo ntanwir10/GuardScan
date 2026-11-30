@@ -19,9 +19,11 @@ const DOTTED_CALL =
 // Named like an app or router: `app`, `usersRouter`, `flask_app`, Go `mux`, not `app_config` or `mapper`. Go's `http`
 // package registers on its default mux with `Handle`/`HandleFunc`.
 const FRAMEWORK_RECEIVER = /(?:app|router|mux)$/i;
-// First argument then a handler: a path string, a static template, an identifier (`paths[i]` too), an array of paths or
-// a regex path.
-const ROUTE_ARGUMENT = /^(?:(['"])\s*\1|`[^`]{0,200}`|[\w$.]+(?:\[[^\]\n]{0,200}\][\w$.]*)?|\[[^\]]{0,2000}\]|\/[^/\n]{0,200}\/[a-z]{0,8})\s*,/;
+// First argument then a handler: a path string, a static template, an identifier (`paths[i]` too), a call
+// (`makePath('/x')`) or a concatenation of these (`BASE_PATH + '/users/:id'`), an array of paths or a regex path.
+const ROUTE_TERM = String.raw`(?:'\s*'|"\s*"|\x60[^\x60]{0,200}\x60|[\w$.]+(?:\[[^\]\n]{0,200}\][\w$.]*)?(?:\([^()\n]{0,200}\))?)`;
+const ROUTE_ARGUMENT = new RegExp(
+  String.raw`^(?:${ROUTE_TERM}(?:\s*\+\s*${ROUTE_TERM}){0,8}|\[[^\]]{0,2000}\]|\/[^/\n]{0,200}\/[a-z]{0,8})\s*,`);
 const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete|head|options)\s*\(\s*['"]/;
 const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete|Head|Options)(?:Mapping)?\s*\(/;
 
