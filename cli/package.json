@@ -67,9 +67,10 @@
     "LICENSE"
   ],
   "dependencies": {
-    "@isaacs/brace-expansion": "^5.0.1",
     "@anthropic-ai/sdk": "^0.68.0",
     "@google/generative-ai": "^0.1.3",
+    "@isaacs/brace-expansion": "^5.0.1",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@renovatebot/pep440": "3.0.20",
     "ae-cvss-calculator": "1.0.13",
     "axios": "^1.6.2",
@@ -95,11 +96,14 @@
     "tiktoken": "^1.0.0"
   },
   "devDependencies": {
+    "@eslint/js": "8.57.1",
     "@jest/test-sequencer": "^30.5.2",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@stryker-mutator/core": "^9.3.0",
     "@types/cli-progress": "^3.11.6",
-    "@types/inquirer": "^8.2.10",
     "@types/glob-parent": "^5.1.3",
+    "@types/inquirer": "^8.2.10",
     "@types/jest": "^30.0.0",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^20.0.0",
@@ -111,11 +115,10 @@
     "ajv-formats": "3.0.1",
     "esbuild": "0.28.1",
     "eslint": "^10.14.0",
+    "globals": "13.24.0",
     "jest": "^30.5.2",
     "postject": "1.0.0-alpha.6",
-    "ts-jest": "^29.4.5",
-    "@eslint/js": "8.57.1",
-    "globals": "13.24.0"
+    "ts-jest": "^29.4.5"
   },
   "engines": {
     "node": ">=22.0.0"
