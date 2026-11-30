@@ -1124,3 +1124,17 @@ describe('twenty-ninth-review cases', () => {
     expect((await compliance('store.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
   });
 });
+
+describe('thirtieth-review cases', () => {
+  it('reads nested timers ending in a callback in linear time', () => {
+    const n = 20_000;
+    const content = 'const label = "timer";\n' + 'setTimeout('.repeat(n) + '() => 1' + ')'.repeat(n) + '\n';
+    const start = process.hrtime.bigint();
+    owasp('nested.js', content);
+    expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(3);
+  });
+
+  it('still treats an arrow first argument as a callback', () => {
+    expect(at(owasp('timer.js', "setTimeout((a, b) => log('Avoid eval() here'), 0);\n"), 'dangerous-function')).toEqual([]);
+  });
+});

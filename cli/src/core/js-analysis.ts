@@ -278,7 +278,9 @@ export function templateEnd(code: string, start: number): number {
  * `content` (`Function('a', 'return eval(a)')`, `new vm.Script(prefix + '…')`): that text runs as code. A timer
  * (`setTimeout`) counts only through its first argument, and not when that is a callback (`() => …`, `function`).
  * Undefined when such a call or literal is not closed, so the caller can scan the raw text. One pass: a call inside
- * one already read is skipped, and a timer callback is read only up to its `=>`.
+ * one already read is skipped, and a timer callback is read only up to its `=>`, which must sit at the timer's own
+ * argument level (an arrow nested deeper is part of a source expression read to its end, so nested timers are not
+ * rescanned).
  */
 export function restoreSinkStrings(content: string, code: string): string | undefined {
   const parts: string[] = [];
@@ -310,7 +312,9 @@ export function restoreSinkStrings(content: string, code: string): string | unde
       } else if (timer && ch === ',' && depth === 1) {
         ended = true; // a timer's later arguments go to its callback
         break;
-      } else if (timer && ch === '=' && code[j + 1] === '>') {
+      } else if (timer && depth === 1 && ch === '=' && code[j + 1] === '>') {
+        // shortcut: an arrow nested in the first argument (`setTimeout(wrap(() => …))`) does not make it a callback, so
+        // its strings are restored too; read the first argument's own shape if that over-reports.
         callback = true;
         break;
       }
