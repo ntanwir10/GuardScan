@@ -4,6 +4,7 @@ import { ASTParser, ParsedFunction } from '../core/ast-parser';
 import { ContextBuilder } from '../core/context-builder';
 import { CodebaseIndexer } from '../core/codebase-indexer';
 import { AICache } from '../core/ai-cache';
+import { checkCitations } from '../core/citation-check';
 
 /**
  * Security issue interface
@@ -29,6 +30,8 @@ export interface FixSuggestion {
   bestPractices?: string[];
   confidence: number; // 0-1
   testable: boolean;
+  /** Citations in the AI text that matched / did not match the repository. */
+  evidence?: { verified: number; unverified: number };
 }
 
 /**
@@ -79,7 +82,7 @@ export class FixSuggestionsGenerator {
 
     if (cached) {
       try {
-        return JSON.parse(cached);
+        return this.checkEvidence(JSON.parse(cached));
       } catch {
         // Invalid cache, continue
       }
@@ -97,7 +100,25 @@ export class FixSuggestionsGenerator {
     // Cache result
     await this.cache.set(cacheKey, this.provider.getName(), JSON.stringify(validated), [issue.file]);
 
-    return validated;
+    return this.checkEvidence(validated);
+  }
+
+  /** Mark AI citations that do not exist in the repository; the issue itself is untouched. */
+  private checkEvidence(fix: FixSuggestion): FixSuggestion {
+    const counts = { verified: 0, unverified: 0 };
+    const check = (text: string, noteIfNone = false): string => {
+      const result = checkCitations(text, this.repoRoot, noteIfNone);
+      counts.verified += result.verified;
+      counts.unverified += result.unverified;
+      return result.text;
+    };
+    return {
+      ...fix,
+      explanation: check(fix.explanation, true),
+      alternatives: fix.alternatives?.map(text => check(text)),
+      bestPractices: fix.bestPractices?.map(text => check(text)),
+      evidence: counts,
+    };
   }
 
   /**
