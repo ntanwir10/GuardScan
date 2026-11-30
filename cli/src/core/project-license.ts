@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { parse as parseToml } from 'smol-toml';
 import { readInventoryText } from './package-inventory';
@@ -8,7 +9,7 @@ export interface ProjectLicense {
   /** SPDX identifier or expression as declared, or `proprietary` when none is. */
   license: string;
   projectType: ProjectType;
-  source: 'config' | 'package.json' | 'pyproject.toml' | 'Cargo.toml' | 'composer.json' | 'assumed';
+  source: 'config' | 'package.json' | 'pyproject.toml' | 'Cargo.toml' | 'composer.json' | 'pom.xml' | 'gemspec' | 'assumed';
   /** True when no license was declared and `proprietary` is only a default. */
   assumed: boolean;
 }
@@ -68,6 +69,37 @@ function fromComposer(data: Record<string, unknown>): string | undefined {
   return text(license);
 }
 
+/** pom.xml: `<licenses><license><name>`; SPDX-looking names win, else the first name. Bounded text scan, no XML parser. */
+function fromPom(raw: string): string | undefined {
+  const start = raw.indexOf('<licenses>');
+  const end = start < 0 ? -1 : raw.indexOf('</licenses>', start);
+  if (end < 0) {return undefined;}
+  const names: string[] = [];
+  for (const match of raw.slice(start, end).matchAll(/<name>\s*(?:<!\[CDATA\[)?([^<\]]{1,200}?)(?:\]\]>)?\s*<\/name>/g)) {
+    names.push(match[1].trim());
+    if (names.length >= 10) {break;}
+  }
+  const spdx = names.filter(name => /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(name));
+  return spdx.length ? (spdx.length === 1 ? spdx[0] : `(${spdx.join(' OR ')})`) : names[0];
+}
+
+/** *.gemspec: `spec.license = 'MIT'` or `spec.licenses = ['MIT', 'Apache-2.0']`. */
+function fromGemspec(raw: string): string | undefined {
+  const list = /\.licenses\s*=\s*\[([^\]\n]{0,500})\]/.exec(raw)?.[1];
+  const ids = list
+    ? [...list.matchAll(/(['"])([^'"\n]{1,100})\1/g)].map(match => match[2].trim()).filter(Boolean)
+    : [/\.license\s*=\s*(['"])([^'"\n]{1,100})\1/.exec(raw)?.[2]?.trim() ?? ''].filter(Boolean);
+  return ids.length ? (ids.length === 1 ? ids[0] : `(${ids.join(' OR ')})`) : undefined;
+}
+
+function gemspecName(repoPath: string): string | undefined {
+  try {
+    return fs.readdirSync(repoPath).filter(name => name.endsWith('.gemspec')).sort()[0];
+  } catch {
+    return undefined;
+  }
+}
+
 // Only a GPL-family project license can absorb strong-copyleft dependencies; permissive and other licenses
 // keep the proprietary risk rules, so a GPL dependency in an MIT project is still reported.
 const ABSORBS_COPYLEFT = /(?:^|[^A-Za-z0-9])(?:AGPL|GPL)(?=$|[^A-Za-z0-9])/i;
@@ -89,6 +121,12 @@ export function resolveProjectLicense(repoPath: string, override?: string): Proj
     ['pyproject.toml', () => { const data = toml(repoPath, 'pyproject.toml'); return data && fromPyproject(data); }],
     ['Cargo.toml', () => text(record(toml(repoPath, 'Cargo.toml')?.package)?.license)],
     ['composer.json', () => { const data = json(repoPath, 'composer.json'); return data && fromComposer(data); }],
+    ['pom.xml', () => { const raw = readManifest(repoPath, 'pom.xml'); return raw === undefined ? undefined : fromPom(raw); }],
+    ['gemspec', () => {
+      const name = gemspecName(repoPath);
+      const raw = name && readManifest(repoPath, name);
+      return raw ? fromGemspec(raw) : undefined;
+    }],
   ];
   for (const [source, read] of candidates) {
     const license = read();
@@ -100,6 +138,6 @@ export function resolveProjectLicense(repoPath: string, override?: string): Proj
 /** One-line notice for a defaulted license; undefined when the license was declared. */
 export function projectLicenseNotice(resolved: ProjectLicense): string | undefined {
   return resolved.assumed
-    ? 'No project license declared (package.json, pyproject.toml, Cargo.toml, composer.json or the projectLicense setting); assuming proprietary for license checks.'
+    ? 'No project license declared (package.json, pyproject.toml, Cargo.toml, composer.json, pom.xml, *.gemspec or the projectLicense setting); assuming proprietary for license checks.'
     : undefined;
 }

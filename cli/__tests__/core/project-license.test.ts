@@ -28,6 +28,28 @@ describe('project license resolver', () => {
     expect(resolveProjectLicense(repo)).toEqual({license: expected, projectType, source: file, assumed: false});
   });
 
+  it.each([
+    ['pom.xml', '<project><licenses><license><name>Apache-2.0</name><url>x</url></license></licenses></project>', 'Apache-2.0', 'proprietary'],
+    ['pom.xml', '<project><licenses><license><name>GNU General Public License</name></license><license><name>GPL-3.0-only</name></license></licenses></project>', 'GPL-3.0-only', 'open-source'],
+    ['pom.xml', '<project><licenses><license><name><![CDATA[The MIT License]]></name></license></licenses></project>', 'The MIT License', 'proprietary'],
+    ['app.gemspec', "Gem::Specification.new do |spec|\n  spec.license = 'GPL-3.0'\nend\n", 'GPL-3.0', 'open-source'],
+    ['app.gemspec', 'Gem::Specification.new do |s|\n  s.licenses = ["MIT", \'Apache-2.0\']\nend\n', '(MIT OR Apache-2.0)', 'proprietary'],
+  ])('reads %s', (file, content, expected, projectType) => {
+    write(file, content);
+    expect(resolveProjectLicense(repo)).toMatchObject({license: expected, projectType, assumed: false});
+  });
+
+  it('ignores a pom.xml without licenses and ranks pom.xml and gemspec after composer.json', () => {
+    write('pom.xml', '<project><name>x</name></project>');
+    expect(resolveProjectLicense(repo).assumed).toBe(true);
+    write('x.gemspec', "s.license = 'ISC'");
+    expect(resolveProjectLicense(repo)).toMatchObject({license: 'ISC', source: 'gemspec'});
+    write('pom.xml', '<licenses><license><name>MIT</name></license></licenses>');
+    expect(resolveProjectLicense(repo)).toMatchObject({license: 'MIT', source: 'pom.xml'});
+    write('composer.json', JSON.stringify({license: 'BSD-3-Clause'}));
+    expect(resolveProjectLicense(repo)).toMatchObject({license: 'BSD-3-Clause', source: 'composer.json'});
+  });
+
   it('treats UNLICENSED and "SEE LICENSE IN" as proprietary but declared', () => {
     for (const license of ['UNLICENSED', 'SEE LICENSE IN LICENSE.txt']) {
       write('package.json', JSON.stringify({license}));
