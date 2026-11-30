@@ -236,7 +236,8 @@ export class CodeReviewEngine {
     const cached = await this.cache.get(cacheKey, this.aiProvider.getName());
     if (cached) {
       try {
-        return JSON.parse(cached);
+        // Cached comments are unannotated; check them against the repository as it is now.
+        return (JSON.parse(cached) as ReviewComment[]).map(comment => this.checkEvidence(comment, diff));
       } catch {
         // Invalid cache
       }
@@ -260,7 +261,7 @@ export class CodeReviewEngine {
     const comments = this.parseReviewResponse(response.content, diff);
     await this.cache.set(cacheKey, this.aiProvider.getName(), JSON.stringify(comments));
 
-    return comments;
+    return comments.map(comment => this.checkEvidence(comment, diff));
   }
 
   /**
@@ -475,7 +476,7 @@ Return JSON format:
       if (jsonMatch) {
         const parsed = JSON.parse(jsonMatch[0]);
         for (const item of parsed) {
-          comments.push(this.checkEvidence({
+          comments.push({
             id: this.generateId(),
             file: diff.file,
             line: item.line || 1,
@@ -487,7 +488,7 @@ Return JSON format:
             reasoning: item.reasoning || '',
             autoFixable: item.autoFixable || false,
             references: item.references
-          }, diff));
+          });
         }
       }
     } catch {

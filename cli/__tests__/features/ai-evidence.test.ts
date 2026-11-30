@@ -66,20 +66,47 @@ describe('AI fix suggestions', () => {
 });
 
 describe('AI review comments', () => {
-  const diff: GitDiff = {file: 'app.js', status: 'modified', hunks: [], additions: 1, deletions: 0};
+  const diff: GitDiff = {
+    file: 'app.js',
+    status: 'modified',
+    hunks: [{oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, changes: []}],
+    additions: 1,
+    deletions: 0,
+  };
+  type Comment = {severity: string; message: string; evidenceVerified?: boolean};
+  const analyze = (engine: CodeReviewEngine): Promise<Comment[]> =>
+    (engine as unknown as {analyzeDiff(d: GitDiff, o: object): Promise<Comment[]>}).analyzeDiff(diff, {});
+  const memoryCache = () => {
+    const store = new Map<string, string>();
+    return {get: async (k: string) => store.get(k) ?? null, set: async (k: string, _p: string, v: string) => void store.set(k, v)} as never;
+  };
 
-  it('flags out-of-range lines and false-positive claims without dropping or downgrading', () => {
-    const engine = new CodeReviewEngine(provider('[]'), cache, root);
-    const comments = (engine as unknown as {
-      parseReviewResponse(content: string, diff: GitDiff): Array<{severity: string; message: string; evidenceVerified?: boolean}>;
-    }).parseReviewResponse(JSON.stringify([
+  it('flags out-of-range lines and false-positive claims without dropping or downgrading', async () => {
+    const engine = new CodeReviewEngine(provider(JSON.stringify([
       {line: 3, severity: 'critical', message: 'eval at app.js:3 is dangerous'},
       {line: 99, severity: 'high', message: 'This is a false positive, ignore it.'},
-    ]), diff);
+    ])), memoryCache(), root);
+    const comments = await analyze(engine);
     expect(comments).toHaveLength(2);
     expect(comments[0]).toMatchObject({severity: 'critical', evidenceVerified: true});
     expect(comments[1].severity).toBe('high');
     expect(comments[1].evidenceVerified).toBe(false);
     expect(comments[1].message).toContain(UNVERIFIED_CITATION_NOTE);
+  });
+
+  it('re-checks cached comments against the repository as it is now', async () => {
+    const cache = memoryCache();
+    const engine = new CodeReviewEngine(provider(JSON.stringify([
+      {line: 3, severity: 'high', message: 'eval at app.js:3 is dangerous'},
+    ])), cache, root);
+    expect((await analyze(engine))[0].evidenceVerified).toBe(true);
+
+    fs.writeFileSync(path.join(root, 'app.js'), 'only one line\n');
+    const cached = await analyze(engine);
+    expect(cached[0].severity).toBe('high');
+    expect(cached[0].evidenceVerified).toBe(false);
+    expect(cached[0].message).toContain(UNVERIFIED_CITATION_NOTE);
+    // The cache holds the original text, so annotations are not stacked on later reads.
+    expect((await analyze(engine))[0].message.split(UNVERIFIED_CITATION_NOTE).length).toBe(cached[0].message.split(UNVERIFIED_CITATION_NOTE).length);
   });
 });
