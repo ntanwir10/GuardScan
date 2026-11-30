@@ -1242,3 +1242,17 @@ describe('thirty-fifth-review cases', () => {
     expect((await compliance('users.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
   });
 });
+
+describe('thirty-sixth-review cases', () => {
+  it.each([
+    ["db.query('SELECT card_number, cvv ' + 'FROM cards');"],
+    ["db.query('SELECT ' + 'card_number, cvv FROM cards');"],
+  ])('reads SQL built from concatenated pieces: %s', async line => {
+    expect((await compliance('store.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it('keeps concatenated prose outside a database call masked', async () => {
+    const line = "log('select a theme ' + 'card_number is required');";
+    expect((await compliance('store.js', `${line}\n`)).map(v => v.type)).not.toContain('Unencrypted Cardholder Data');
+  });
+});

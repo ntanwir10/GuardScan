@@ -168,6 +168,8 @@ const SQL_STATEMENT_ANY_CASE =
 const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
 // The string is the first argument of a database call (`cursor.execute("select card_number from cards")`).
 const DB_CALL_BEFORE = /\b(?:execute|executemany|query|run|prepare|raw|exec)\s*\(\s*$/;
+// The start of a statement built from pieces (`'SELECT card_number, cvv ' + 'FROM cards'`).
+const SQL_FRAGMENT = /^\s*(?:select|insert\s+into|update|delete\s+from|with|create\s+table)\s/i;
 // A serialized record passed to a parser (`JSON.parse('{"cvv":"123"}')`): its keys are fields.
 const PARSE_CALL_BEFORE = /\b(?:JSON\.parse|json\.loads|YAML\.parse|yaml\.(?:safe_)?load)\s*\(\s*$/;
 
@@ -211,6 +213,8 @@ export function withFieldNames(content: string, code: string): string {
   let kept = 0;
   // Brace depth in each open interpolated template, innermost last: at depth 0 a backtick closes it (not an opener).
   const templates: number[] = [];
+  // End of the last SQL string put back: a string joined to it with `+` continues the query.
+  let sqlEnd = -1;
   for (let i = 0; i < code.length; i++) {
     const quote = code[i];
     const open = templates.length - 1;
@@ -231,8 +235,11 @@ export function withFieldNames(content: string, code: string): string {
     }
     const body = content.slice(i + 1, end);
     const statement = withoutLeadingSqlComments(body);
+    const dbCall = DB_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i));
     const sql = SQL_STATEMENT.test(statement) || (SQL_STATEMENT_ANY_CASE.test(statement) &&
-      (SQL_PUNCTUATION.test(body) || DB_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i))));
+      (SQL_PUNCTUATION.test(body) || dbCall)) ||
+      // A query built from pieces: its first piece in a database call, or a piece joined to an SQL string with `+`.
+      (dbCall && SQL_FRAGMENT.test(statement)) || (sqlEnd >= 0 && i - sqlEnd <= 16 && /^\s*\+\s*$/.test(code.slice(sqlEnd + 1, i)));
     if (code.slice(i + 1, end).trim() !== '') {
       // A template with `${…}` kept. An SQL one is put back whole (its interpolations are code either way); otherwise
       // read on through its interpolations, whose strings are code, until its own closing backtick.
@@ -241,6 +248,7 @@ export function withFieldNames(content: string, code: string): string {
       if (whole >= 0) {
         parts.push(code.slice(kept, i + 1), content.slice(i + 1, whole));
         kept = whole;
+        sqlEnd = whole;
         i = whole;
       } else if (quote === '`') {
         templates.push(0);
@@ -258,6 +266,7 @@ export function withFieldNames(content: string, code: string): string {
     if ((end - i - 1 <= 64 && (FIELD_NAME.test(body) ? !logMessage : key && SPACED_FIELD_NAME.test(body))) || sql || record || tag) {
       parts.push(code.slice(kept, i + 1), body);
       kept = end;
+      if (sql) {sqlEnd = end;}
     }
     i = end;
   }
