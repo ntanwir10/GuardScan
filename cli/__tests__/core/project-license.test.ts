@@ -39,6 +39,20 @@ describe('project license resolver', () => {
     expect(resolveProjectLicense(repo)).toMatchObject({license: expected, projectType, assumed: false});
   });
 
+  it('ignores a commented-out pom.xml license block', () => {
+    write('pom.xml', '<project><!-- <licenses><license><name>GPL-3.0-only</name></license></licenses> --><licenses><license><name>MIT</name></license></licenses></project>');
+    expect(resolveProjectLicense(repo)).toMatchObject({license: 'MIT', projectType: 'proprietary'});
+    write('pom.xml', '<project><!-- <licenses><license><name>GPL-3.0-only</name></license></licenses>');
+    expect(resolveProjectLicense(repo).assumed).toBe(true);
+  });
+
+  it('extracts pom.xml license names in linear time on hostile input', () => {
+    write('pom.xml', `<licenses><license><name>${' '.repeat(16000)}${'X'.repeat(201)}</name></license>${'<name>'.repeat(5000)}</licenses>`);
+    const started = Date.now();
+    resolveProjectLicense(repo);
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
   it('ignores a pom.xml without licenses and ranks pom.xml and gemspec after composer.json', () => {
     write('pom.xml', '<project><name>x</name></project>');
     expect(resolveProjectLicense(repo).assumed).toBe(true);

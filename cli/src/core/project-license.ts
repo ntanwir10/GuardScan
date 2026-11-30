@@ -69,14 +69,31 @@ function fromComposer(data: Record<string, unknown>): string | undefined {
   return text(license);
 }
 
+/** Drops XML comments in one pass; an unterminated comment drops the rest. */
+function stripXmlComments(raw: string): string {
+  let out = '';
+  let from = 0;
+  for (;;) {
+    const open = raw.indexOf('<!--', from);
+    if (open < 0) {return out + raw.slice(from);}
+    out += raw.slice(from, open);
+    const close = raw.indexOf('-->', open + 4);
+    if (close < 0) {return out;}
+    from = close + 3;
+  }
+}
+
 /** pom.xml: `<licenses><license><name>`; SPDX-looking names win, else the first name. Bounded text scan, no XML parser. */
-function fromPom(raw: string): string | undefined {
+function fromPom(source: string): string | undefined {
+  const raw = stripXmlComments(source);
   const start = raw.indexOf('<licenses>');
   const end = start < 0 ? -1 : raw.indexOf('</licenses>', start);
   if (end < 0) {return undefined;}
   const names: string[] = [];
-  for (const match of raw.slice(start, end).matchAll(/<name>\s*(?:<!\[CDATA\[)?([^<\]]{1,200}?)(?:\]\]>)?\s*<\/name>/g)) {
-    names.push(match[1].trim());
+  // One bounded capture, trimmed in code: no overlapping quantifiers to backtrack on.
+  for (const match of raw.slice(start, end).replace(/<!\[CDATA\[([^\]]{0,300})\]\]>/g, '$1').matchAll(/<name>([^<]{0,300})<\/name>/g)) {
+    const name = match[1].trim();
+    if (name) {names.push(name);}
     if (names.length >= 10) {break;}
   }
   const spdx = names.filter(name => /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(name));
