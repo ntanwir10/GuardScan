@@ -235,6 +235,8 @@ const TIMER_SINKS = 'setTimeout|setInterval|setImmediate';
 const STRING_SINKS = `${CODE_SINKS}|${TIMER_SINKS}`;
 const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?\(|\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*\(`);
 const TIMER_NAME = new RegExp(String.raw`^(?:${TIMER_SINKS})$`);
+// The text before `=>` when the argument is itself an arrow: a parameter list or name, maybe `async`.
+const ARROW_START = /^\s*(?:async\s*)?(?:[\w$]+|\([^()]*\))\s*$/;
 
 /** The code view (`lexJs` code only), or undefined when the file must be scanned raw. */
 export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {
@@ -317,9 +319,10 @@ export function restoreSinkStrings(content: string, code: string): string | unde
       } else if (timer && ch === ',' && depth === 1 && nest === 0) {
         ended = true; // a timer's later arguments go to its callback
         break;
-      } else if (timer && depth === 1 && nest === 0 && ch === '=' && code[j + 1] === '>') {
-        // shortcut: an arrow nested in the first argument (`setTimeout(wrap(() => …))`) does not make it a callback, so
-        // its strings are restored too; read the first argument's own shape if that over-reports.
+      } else if (timer && depth === 1 && nest === 0 && ch === '=' && code[j + 1] === '>' &&
+          ARROW_START.test(code.slice(open + 1, j))) {
+        // The whole first argument is an arrow (`(a) => …`, `async x => …`). An arrow elsewhere (a conditional branch,
+        // `setTimeout(wrap(() => …))`) does not make it a callback, so its strings are restored too.
         callback = true;
         break;
       }

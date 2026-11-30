@@ -59,8 +59,9 @@ export const COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, false), /\+/]);
 export const COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, false), /`/, /\$\{/]);
 export const JS_COMMAND_CONCAT = chain([shellCall(SHELL_VERBS, true), /\+/]);
 export const JS_COMMAND_TEMPLATE = chain([shellCall(SHELL_VERBS, true), /`/, /\$\{/]);
-// A shell call that opens at the end of the line (`exec(` then the argument on the next line).
-const SHELL_CALL_AT_LINE_END = new RegExp(`\\b(?:${SHELL_VERBS})\\s*(?:\\?\\.\\s*)?\\(\\s*$`);
+// A shell call's opening parenthesis, to read on when the call is not closed on its line.
+const SHELL_CALL_OPEN = new RegExp(`\\b(?:${SHELL_VERBS})\\s*(?:\\?\\.\\s*)?\\(`);
+const parenBalance = (text: string): number => (text.match(/\(/g)?.length ?? 0) - (text.match(/\)/g)?.length ?? 0);
 const SHELL_CALLS = [new RegExp(shellCall(SHELL_VERBS, false).source, 'g'), new RegExp(shellCall(SHELL_VERBS, true).source, 'g')];
 const SPAWN_OR_EXEC = [shellCall('spawn|exec', false), shellCall('spawn|exec', true)];
 const EXEC_CALL = [shellCall('exec', false), shellCall('exec', true)];
@@ -207,15 +208,16 @@ export class OwaspScanner {
       findings.push(...this.checkCryptography(line, filePath, lineNum, language, lines, i));
 
       // A03: Injection
-      // A call that opens at the end of the line is checked with its argument lines, up to the line that closes it
-      // (at most 8; blank and comment lines included).
+      // A shell call not closed on its line (`exec(` or `exec(prefix` then more argument lines) is checked with its
+      // argument lines, up to the line that closes it (at most 8; blank and comment lines included).
       let callCode = code;
-      if (SHELL_CALL_AT_LINE_END.test(code)) {
+      const call = SHELL_CALL_OPEN.exec(code);
+      let depth = call ? parenBalance(code.slice(call.index)) : 0;
+      if (depth > 0) {
         const joined = [code];
-        let depth = 1;
         for (let k = i + 1; k < codeLines.length && k <= i + 8 && depth > 0; k++) {
           joined.push(codeLines[k]);
-          depth += (codeLines[k].match(/\(/g)?.length ?? 0) - (codeLines[k].match(/\)/g)?.length ?? 0);
+          depth += parenBalance(codeLines[k]);
         }
         callCode = joined.join(' ');
       }

@@ -1256,3 +1256,26 @@ describe('thirty-sixth-review cases', () => {
     expect((await compliance('store.js', `${line}\n`)).map(v => v.type)).not.toContain('Unencrypted Cardholder Data');
   });
 });
+
+describe('thirty-seventh-review cases', () => {
+  it('reads a shell argument that starts on the call line and continues', () => {
+    const content = "import {exec} from 'child_process';\nexec(prefix\n  + `cat ${req.query.path}`\n);\n";
+    expect(at(owasp('run.ts', content), 'command-injection')).toContainEqual([2, 'critical']);
+  });
+
+  it('reads the string branch of a conditional timer argument', () => {
+    expect(at(owasp('timer.js', "setTimeout(enabled ? () => {} : 'eval(input)', 10);\n"), 'dangerous-function'))
+      .toContainEqual([1, 'critical']);
+  });
+
+  it.each([
+    ["secret_key = '''abc123'''"],
+    ['private_key = """-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----"""'],
+  ])('keeps a triple-quoted Python credential: %s', async content => {
+    expect((await compliance('settings.py', `${content}\n`)).map(v => v.type)).toContain('Hardcoded Credentials');
+  });
+
+  it('still skips an empty triple-quoted value', async () => {
+    expect((await compliance('settings.py', "secret_key = ''''''\n")).map(v => v.type)).not.toContain('Hardcoded Credentials');
+  });
+});
