@@ -225,16 +225,18 @@ export function cycleVerbatimMode(root: string): (file: string) => boolean {
  * undefined when the scanner hit an unterminated token and the view could be misaligned. Scanner only, no parse:
  * the parser's error recovery costs about 2 µs per character on hostile input, the scanner about 20 ns.
  */
-// Direct, optional (`eval?.(…)`), parenthesized (`(eval)(…)`) and indirect (`(0, eval)(…)`) calls, and a `Function`
-// body after its parameter names (`Function(name, 'return eval(x)')`).
+// Calls whose arguments are source code, in direct, optional (`eval?.(…)`), parenthesized (`(eval)(…)`) and indirect
+// (`(0, eval)(…)`) form, whatever the first argument is (`new vm.Script(prefix + '…')`, `Function(name, '…')`).
 // `Script`/`SourceTextModule`: `new vm.Script('…')` compiles its source to run later.
-const STRING_SINKS = 'setTimeout|setInterval|setImmediate|Function|eval|execScript|runInNewContext|runInContext|runInThisContext|' +
-  'compileFunction|Script|SourceTextModule';
+const CODE_SINKS = 'Function|eval|execScript|runInNewContext|runInContext|runInThisContext|compileFunction|Script|SourceTextModule';
+// Timers run a string argument as code but usually take a callback, whose strings are data: only a string counts.
+const TIMER_SINKS = 'setTimeout|setInterval|setImmediate';
+const STRING_SINKS = `${CODE_SINKS}|${TIMER_SINKS}`;
 // The string may sit in extra parentheses: `setTimeout(("eval(x)"), 10)`.
 const STRING_START = String.raw`\((?:\s*\(){0,8}\s*['"\x60]`;
-const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?${STRING_START}|` +
-  String.raw`\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*${STRING_START}|` +
-  String.raw`\bFunction\s*\([^;\n]{0,200}?,\s*['"\x60]`);
+const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${TIMER_SINKS})\s*(?:\?\.\s*)?${STRING_START}|` +
+  String.raw`\(\s*(?:0\s*,\s*)?(?:${TIMER_SINKS})\s*\)\s*${STRING_START}|` +
+  String.raw`\b(?:${CODE_SINKS})\s*(?:\?\.\s*)?\(|\(\s*(?:0\s*,\s*)?(?:${CODE_SINKS})\s*\)\s*\(`);
 
 /** The code view (`lexJs` code only), or undefined when the file must be scanned raw. */
 export function maskJs(content: string, filePath: string, language: 'javascript' | 'typescript'): string | undefined {

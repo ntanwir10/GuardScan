@@ -126,6 +126,8 @@ const PHI_INSURANCE = chain([/\b(?:insurance|policy|claim)\b/, /\bnumbers?\b/]);
 const PHI_DATA = chain([/\b(?:patients?|medical|health)\b/, /\bdata\b/]);
 const GDPR_ADDRESS = /\b(?:address|addresses|street|zip code|zipcode|postal|postcode)\b/;
 const GDPR_BIRTH_DATE = /\b(?:dob|birthday|birthdate|birth date|date of birth)\b/;
+// A string value that names a weak algorithm: `"DES/ECB/PKCS5Padding"`, `'md5'`, `"SHA-1"` (not `'description'`).
+const WEAK_ALGORITHM_STRING = /['"`](?:md5|sha-?1|des)\b/i;
 const SOC2_DATA_STORE = /\b(?:database|databases|db|datastore|storage)\b/;
 // Every `"key": scalar` on a JSON line, so compact objects (`{"name":"A","address":"1 Main St"}`) show all their fields.
 const JSON_SCALAR_KEY = /"((?:[^"\\\n]|\\.){1,128})"\s*:(?!\s*[{[])/g;
@@ -613,8 +615,9 @@ export class ComplianceChecker {
         });
       }
 
-      // Weak encryption
-      if (/(card|payment).*encrypt/i.test(code) && /(md5|sha1|des)\b/i.test(code)) {
+      // Weak encryption. The algorithm may be a string the field view blanks (`Cipher.getInstance("DES/ECB/…")`), so a
+      // string value starting with a weak algorithm counts too; the encryption name must still be code.
+      if (/(card|payment).*encrypt/i.test(code) && (/(md5|sha1|des)\b/i.test(code) || WEAK_ALGORITHM_STRING.test(line))) {
         violations.push({
           standard: 'PCI-DSS',
           type: 'Weak Encryption Algorithm',

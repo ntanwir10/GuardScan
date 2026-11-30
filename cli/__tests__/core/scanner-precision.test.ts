@@ -1016,3 +1016,34 @@ describe('twenty-fifth-review cases', () => {
     expect(at(findings, 'Unprotected Destructive Operation')).toEqual([[2, 'critical']]);
   });
 });
+
+describe('twenty-sixth-review cases', () => {
+  it.each([
+    ['server.js', "app.head('/private', handler);\n"],
+    ['server.js', "app.options('/private', handler);\n"],
+    ['server.py', "@app.head('/private')\ndef private():\n    return ''\n"],
+  ])('keeps HEAD and OPTIONS routes: %s %s', async (file, content) => {
+    const findings = await api(file, content);
+    expect(at(findings, 'Missing Authentication')).toContainEqual([1, 'critical']);
+    expect(at(findings, 'Missing Rate Limiting')).toContainEqual([1, 'high']);
+  });
+
+  it('restores sink strings after a nonliteral prefix', () => {
+    const content = "const prefix = '';\nnew vm.Script(prefix + 'eval(input)').runInNewContext({input});\n";
+    expect(at(owasp('vm.js', content), 'dangerous-function')).toContainEqual([2, 'critical']);
+  });
+
+  it('keeps the strings of a timer callback masked', () => {
+    expect(at(owasp('timer.js', "setTimeout(() => console.log('Avoid eval() here'), 0);\n"), 'dangerous-function')).toEqual([]);
+  });
+
+  it('keeps a weak cipher transformation string', async () => {
+    const content = 'Cipher cardEncrypt = Cipher.getInstance("DES/ECB/PKCS5Padding");\n';
+    expect((await compliance('Pay.java', content)).map(v => v.type)).toContain('Weak Encryption Algorithm');
+  });
+
+  it('does not read a description string as a weak algorithm', async () => {
+    const content = 'String cardEncryptNote = "description of the flow";\n';
+    expect((await compliance('Pay.java', content)).map(v => v.type)).not.toContain('Weak Encryption Algorithm');
+  });
+});

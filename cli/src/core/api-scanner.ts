@@ -13,14 +13,14 @@ const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // Generic registrations count too: FastAPI `api_route`/`add_api_route`, Flask `add_url_rule`. Any case, for Go and
 // others (Gin `router.DELETE(…)`, chi `r.Get(…)`).
 const DOTTED_CALL =
-  /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|all|route|api_route|add_api_route|add_url_rule)\s*\(\s*/gi;
+  /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|head|options|all|route|api_route|add_api_route|add_url_rule)\s*\(\s*/gi;
 // Named like an app or router: `app`, `usersRouter`, `flask_app`, not `app_config` or `mapper`.
 const FRAMEWORK_RECEIVER = /(?:app|router)$/i;
 // First argument then a handler: a path string, a static template, an identifier (`paths[i]` too), an array of paths or
 // a regex path.
 const ROUTE_ARGUMENT = /^(?:(['"])\s*\1|`[^`]{0,200}`|[\w$.]+(?:\[[^\]\n]{0,200}\][\w$.]*)?|\[[^\]]{0,2000}\]|\/[^/\n]{0,200}\/[a-z]{0,8})\s*,/;
-const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete)\s*\(\s*['"]/;
-const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete)(?:Mapping)?\s*\(/;
+const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete|head|options)\s*\(\s*['"]/;
+const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete|Head|Options)(?:Mapping)?\s*\(/;
 
 interface Route {
   verb: string;
