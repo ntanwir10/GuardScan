@@ -620,7 +620,8 @@ describe('ninth-review cases', () => {
   });
 
   it('keeps lowercase embedded SQL that has SQL punctuation', async () => {
-    const violations = await compliance('store.js', 'database.execute("insert into cards (cvv) values (?)", [value])\n');
+    // No database call before it, so only the SQL punctuation can restore it.
+    const violations = await compliance('store.js', 'const databaseSql = "insert into cards (cvv) values (?)";\n');
     expect(violations.map(v => v.type)).toEqual(expect.arrayContaining(['CVV/CVC Storage', 'Unencrypted Cardholder Data']));
   });
 

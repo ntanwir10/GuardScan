@@ -632,7 +632,15 @@ function pipesToShell(text: string, from: number): boolean {
 
 // `printf -v var …` assigns to a variable instead of printing, so its text is not masked.
 // The command word itself, so `echo=1 sh -c '…'` (an assignment) and `echo.sh '…'` do not count.
-const ECHO_COMMAND = /^\s{0,32}(?:echo(?=\s)|printf(?=\s)(?!\s{1,8}-v\b))/;
+const ECHO_COMMAND = /^\s{0,32}(?:echo(?=\s)|printf(?=\s)(?!\s*-v\b))/;
+
+/**
+ * The command before a quote prints it. `prefix` is at most the first 40 characters of the command; when the quote is
+ * further on and only whitespace follows `printf` in it, a `-v` may come later, so the text is not treated as printed.
+ */
+function printsQuotedText(prefix: string, truncated: boolean): boolean {
+  return ECHO_COMMAND.test(prefix) && !(truncated && /^\s{0,32}printf\s*$/.test(prefix));
+}
 const SEGMENT_BREAK = '\n;&|(';
 
 /**
@@ -671,7 +679,8 @@ function maskShellData(text: string): string {
       frame.quote = ch;
       frame.start = i;
       // Inside `$(…)`, `<(…)` or backticks the printed text feeds another command (`eval "$(echo '…')"`), so it stays visible.
-      frame.keep = frames.length > 1 || !ECHO_COMMAND.test(text.slice(frame.segment, Math.min(i, frame.segment + 40)));
+      frame.keep = frames.length > 1 ||
+        !printsQuotedText(text.slice(frame.segment, Math.min(i, frame.segment + 40)), i > frame.segment + 40);
     } else if (ch === '`' || ((ch === '$' || ch === '<' || ch === '>') && text[i + 1] === '(')) {
       // Command substitution `$(…)`, backticks, or process substitution `<(…)`/`>(…)` (`bash <(echo '…')`).
       frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '`' ? 1 : 2)});
