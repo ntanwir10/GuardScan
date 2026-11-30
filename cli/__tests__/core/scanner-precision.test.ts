@@ -1214,3 +1214,31 @@ describe('thirty-fourth-review cases', () => {
     expect(at(findings, 'Missing Rate Limiting')).toContainEqual([2, 'high']);
   });
 });
+
+describe('thirty-fifth-review cases', () => {
+  it('reads a shell argument expression that spans lines', () => {
+    const content = "import {exec} from 'child_process';\nexec(\n  prefix\n  + `cat ${req.query.path}`\n);\n";
+    expect(at(owasp('run.ts', content), 'command-injection')).toContainEqual([2, 'critical']);
+  });
+
+  it('ignores arithmetic in a shell call options object', () => {
+    const content = "import {execSync} from 'child_process';\nexecSync('git status', {maxBuffer: 1024 + 1024});\n";
+    expect(at(owasp('run.ts', content), 'command-injection')).toEqual([]);
+  });
+
+  it('keeps an interpolated spawn argument list', () => {
+    const content = "import {spawn} from 'child_process';\nspawn('sh', ['-c', `cat ${req.query.path}`]);\n";
+    const descriptions = owasp('run.ts', content).filter(f => f.category === 'command-injection').map(f => f.description);
+    expect(descriptions).toContain('Potential command injection');
+  });
+
+  it('reads a CTE with a column list', async () => {
+    const line = "db.query('WITH saved(card_number, cvv) AS (SELECT card_number, cvv FROM cards) SELECT * FROM saved');";
+    expect((await compliance('store.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+
+  it('restores a dotted MongoDB update key', async () => {
+    const line = "db.collection('users').updateOne({_id: id}, {$set: {'payment.card_number': value}});";
+    expect((await compliance('users.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+});

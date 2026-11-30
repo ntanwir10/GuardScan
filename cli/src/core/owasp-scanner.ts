@@ -207,12 +207,17 @@ export class OwaspScanner {
       findings.push(...this.checkCryptography(line, filePath, lineNum, language, lines, i));
 
       // A03: Injection
-      // A call that opens at the end of the line is checked with its next code line (past blank and comment lines).
+      // A call that opens at the end of the line is checked with its argument lines, up to the line that closes it
+      // (at most 8; blank and comment lines included).
       let callCode = code;
       if (SHELL_CALL_AT_LINE_END.test(code)) {
-        let k = i + 1;
-        while (k < codeLines.length && k <= i + 8 && /^\s*(?:(?:\/\/|#).*)?$/.test(codeLines[k])) {k++;}
-        callCode = `${code} ${codeLines[k] ?? ''}`;
+        const joined = [code];
+        let depth = 1;
+        for (let k = i + 1; k < codeLines.length && k <= i + 8 && depth > 0; k++) {
+          joined.push(codeLines[k]);
+          depth += (codeLines[k].match(/\(/g)?.length ?? 0) - (codeLines[k].match(/\)/g)?.length ?? 0);
+        }
+        callCode = joined.join(' ');
       }
       findings.push(...this.checkInjection(line, callCode, filePath, lineNum, receiverRule, language === 'php'));
 
@@ -788,16 +793,20 @@ export class OwaspScanner {
 }
 
 /**
- * Some shell call's own arguments build the command: a `+` or a `${…}` template before the call's closing `)`, so
- * `exec('status'); log(`${x}`)` does not count. Quote-aware, so a `)` inside a string (raw view) does not end the call;
- * an unclosed call runs to the end of `code`. Linear: a call nested in one already read is skipped.
+ * Some shell call's command arguments build the command: a `+` or a `${…}` template in them, so
+ * `exec('status'); log(`${x}`)` and `execSync('git status', {maxBuffer: 1024 + 1024})` do not count. The command is the
+ * first argument (`spawn` also takes its argument list). Quote-aware, so a `)` inside a string (raw view) does not end
+ * the call; an unclosed call runs to the end of `code`. Linear: a call nested in one already read is skipped.
  */
 function shellArgumentsBuildCommand(code: string, js: 0 | 1): boolean {
   let end = 0;
   for (const call of code.matchAll(SHELL_CALLS[js])) {
     let i = call.index + call[0].length;
     if (i <= end) {continue;}
+    const commandArguments = /spawn/.test(call[0]) ? 2 : 1;
+    let argument = 1;
     let depth = 1;
+    let nest = 0; // `[`/`{` depth, so a comma inside `['-c', cmd]` does not end an argument
     let quote = '';
     for (; i < code.length && depth > 0; i++) {
       const ch = code[i];
@@ -817,6 +826,12 @@ function shellArgumentsBuildCommand(code: string, js: 0 | 1): boolean {
         depth++;
       } else if (ch === ')') {
         depth--;
+      } else if (ch === '[' || ch === '{') {
+        nest++;
+      } else if (ch === ']' || ch === '}') {
+        nest--;
+      } else if (ch === ',' && depth === 1 && nest === 0 && ++argument > commandArguments) {
+        break; // options and callbacks after the command
       }
     }
     end = i;

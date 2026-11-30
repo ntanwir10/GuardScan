@@ -160,11 +160,11 @@ function maskedView(content: string, file: string): string {
 const FIELD_NAME = /^[A-Za-z_$][\w$-]{0,63}$/;
 // Uppercase SQL statement shapes are kept as written. Lowercase ones also need SQL punctuation (`(`, `=`, `*`, `?`,
 // `$1`, `:name`), so prose such as "Select a card from the list" stays blanked.
-// A common table expression (`WITH stored AS (SELECT …) …`) is a statement too.
+// A common table expression (`WITH stored AS (SELECT …) …`, `WITH saved(a, b) AS (…)`) is a statement too.
 const SQL_STATEMENT =
-  /^\s*(?:(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|SELECT\s[^]*?\sFROM|CREATE\s+TABLE)\s|WITH\s+(?:RECURSIVE\s+)?\w+\s+AS\s*\()/;
+  /^\s*(?:(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE\s+\S+\s+SET|SELECT\s[^]*?\sFROM|CREATE\s+TABLE)\s|WITH\s+(?:RECURSIVE\s+)?\w+(?:\s*\([^)]{0,500}\))?\s+AS\s*\()/;
 const SQL_STATEMENT_ANY_CASE =
-  /^\s*(?:(?:insert\s+into|delete\s+from|update\s+\S+\s+set|select\s[^]*?\sfrom|create\s+table)\s|with\s+(?:recursive\s+)?\w+\s+as\s*\()/i;
+  /^\s*(?:(?:insert\s+into|delete\s+from|update\s+\S+\s+set|select\s[^]*?\sfrom|create\s+table)\s|with\s+(?:recursive\s+)?\w+(?:\s*\([^)]{0,500}\))?\s+as\s*\()/i;
 const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
 // The string is the first argument of a database call (`cursor.execute("select card_number from cards")`).
 const DB_CALL_BEFORE = /\b(?:execute|executemany|query|run|prepare|raw|exec)\s*\(\s*$/;
@@ -191,8 +191,9 @@ function withoutLeadingSqlComments(body: string): string {
 }
 // A Go struct tag names the serialized fields (`json:"cvv" db:"cvv"`).
 const STRUCT_TAG = /^(?:\s*[A-Za-z_]\w*:"[^"]*")+\s*$/;
-// A key or subscript may hold spaces (`form["card number"]`, `{'card number': n}`); elsewhere such a string is prose.
-const SPACED_FIELD_NAME = /^[A-Za-z_$][\w$ -]{0,63}$/;
+// A key or subscript may hold spaces or dots (`form["card number"]`, `{'payment.card_number': n}`); elsewhere such a
+// string is prose.
+const SPACED_FIELD_NAME = /^[A-Za-z_$][\w$ .-]{0,63}$/;
 // A log or print call's sole argument is a message, not a field: `console.log('password')`.
 const LOG_CALL_BEFORE = /\b(?:console\.\w{1,10}|logger\.\w{1,10}|log\.\w{1,10}|print|println|fmt\.Print\w{0,3})\s*\(\s*$/;
 
