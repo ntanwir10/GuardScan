@@ -254,7 +254,7 @@ const STRING_CODE_SINK_ALL = new RegExp(STRING_CODE_SINK.source, 'g');
 const SINK_NAME = new RegExp(String.raw`\b(?:${STRING_SINKS})\b`);
 
 /** Index of the backtick that closes the template opened at `start` in the code view, or -1. Nested templates in `${…}` count. */
-function templateEnd(code: string, start: number): number {
+export function templateEnd(code: string, start: number): number {
   const depths = [0];
   for (let k = start + 1; k < code.length; k++) {
     const ch = code[k];

@@ -593,15 +593,17 @@ const SHELL_LAUNCHER = new RegExp(String.raw`^\s{0,4}(?:[({]\s{0,4})?(?:(?:\/[\w
  */
 function pipesToShell(text: string, from: number): boolean {
   let quote = '';
+  let ansi = false; // `$'…'` (ANSI-C quoting) allows `\'` inside
   let afterPipe = false; // a pipeline may continue on the next line after `|`
   for (let i = from; i < Math.min(text.length, from + 400); i++) {
     const ch = text[i];
     if (quote) {
-      if (ch === quote) {quote = '';} else if (ch === '\\' && quote === '"') {i++;}
+      if (ch === quote) {quote = '';} else if (ch === '\\' && (quote === '"' || ansi)) {i++;}
     } else if (ch === '\\') {
       i++;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
+      ansi = ch === "'" && text[i - 1] === '$';
       afterPipe = false;
     } else if (ch === '#' && /[\s;|&(]/.test(text[i - 1])) {
       // A comment runs to its newline and leaves a pending `|` open (`… | # note` then `bash` on the next line).
@@ -647,8 +649,8 @@ function pipesToShell(text: string, from: number): boolean {
 
 // `printf -v var …` assigns to a variable instead of printing, so its text is not masked.
 // The command word itself, so `echo=1 sh -c '…'` (an assignment) and `echo.sh '…'` do not count.
-// `printf -v var` and `printf -vvar` assign instead of printing.
-const ECHO_COMMAND = /^\s{0,32}(?:echo(?=\s)|printf(?=\s)(?!\s*-v))/;
+// `printf -v var`, `printf -vvar` and `printf '-v' var` assign instead of printing.
+const ECHO_COMMAND = /^\s{0,32}(?:echo(?=\s)|printf(?=\s)(?!\s*['"]?-v))/;
 
 /**
  * The command before a quote prints it. `prefix` is at most the first 40 characters of the command; when the quote is
@@ -670,14 +672,15 @@ function maskShellData(text: string): string {
   const out = text.split('');
   const blank = (i: number): void => {if (i < out.length && out[i] !== '\n') {out[i] = ' ';}};
   // `segment` is where the frame's current command starts, so the echo/printf test is constant-time per quote.
-  const frames: {quote: string; end: string; depth: number; keep: boolean; start: number; segment: number}[] =
-    [{quote: '', end: '', depth: 0, keep: true, start: 0, segment: 0}];
+  // `ansi` marks a `$'…'` quote (ANSI-C quoting), in which `\'` does not close the string.
+  const frames: {quote: string; ansi: boolean; end: string; depth: number; keep: boolean; start: number; segment: number}[] =
+    [{quote: '', ansi: false, end: '', depth: 0, keep: true, start: 0, segment: 0}];
   const restores: Array<[number, number]> = [];
   for (let i = 0; i < text.length; i++) {
     const frame = frames[frames.length - 1];
     const ch = text[i];
     const masked = frame.quote !== '' && !frame.keep;
-    if (ch === '\\' && frame.quote !== "'") {
+    if (ch === '\\' && (frame.quote !== "'" || frame.ansi)) {
       if (masked) {blank(i); blank(i + 1);}
       i++;
     } else if (frame.quote) {
@@ -686,20 +689,21 @@ function maskShellData(text: string): string {
         // Printed text piped into a shell runs: put the string back (applied once at the end, see below).
         if (!frame.keep && pipesToShell(text, i + 1)) {restores.push([frame.start, i]);}
       } else if (frame.quote === '"' && (ch === '`' || (ch === '$' && text[i + 1] === '('))) {
-        frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '$' ? 2 : 1)});
+        frames.push({quote: '', ansi: false, end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '$' ? 2 : 1)});
         if (ch === '$') {i++;}
       } else if (masked) {blank(i);}
     } else if (ch === frame.end && frames.length > 1 && (frame.end !== ')' || frame.depth === 0)) {
       frames.pop();
     } else if (ch === '"' || ch === "'") {
       frame.quote = ch;
+      frame.ansi = ch === "'" && text[i - 1] === '$';
       frame.start = i;
       // Inside `$(…)`, `<(…)` or backticks the printed text feeds another command (`eval "$(echo '…')"`), so it stays visible.
       frame.keep = frames.length > 1 ||
         !printsQuotedText(text.slice(frame.segment, Math.min(i, frame.segment + 40)), i > frame.segment + 40);
     } else if (ch === '`' || ((ch === '$' || ch === '<' || ch === '>') && text[i + 1] === '(')) {
       // Command substitution `$(…)`, backticks, or process substitution `<(…)`/`>(…)` (`bash <(echo '…')`).
-      frames.push({quote: '', end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '`' ? 1 : 2)});
+      frames.push({quote: '', ansi: false, end: ch === '`' ? '`' : ')', depth: 0, keep: true, start: i, segment: i + (ch === '`' ? 1 : 2)});
       if (ch !== '`') {i++;}
     } else if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]))) {
       const eol = text.indexOf('\n', i);

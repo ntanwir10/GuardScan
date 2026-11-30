@@ -1047,3 +1047,15 @@ describe('twenty-sixth-review cases', () => {
     expect((await compliance('Pay.java', content)).map(v => v.type)).not.toContain('Weak Encryption Algorithm');
   });
 });
+
+describe('twenty-seventh-review cases', () => {
+  it('restores the whole SQL template around a nested template', async () => {
+    const line = 'database.execute(`INSERT INTO cards (${column(`cvv`)}) VALUES (?)`, [value]);';
+    expect((await compliance('store.js', `${line}\n`)).map(v => v.type)).toContain('CVV/CVC Storage');
+  });
+
+  it('reads a multi-line Function call', () => {
+    const content = 'Function(\n  parameterName,\n  "return eval(input)"\n)(userInput);\n';
+    expect(at(owasp('run.js', content), 'dangerous-function')).toContainEqual([3, 'critical']);
+  });
+});
