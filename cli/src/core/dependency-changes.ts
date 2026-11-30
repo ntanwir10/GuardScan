@@ -97,11 +97,15 @@ function materialize(root: string, commit: string, dir: string, reasons: string[
   }
 }
 
-function baseInventory(root: string, commit: string, reasons: string[]): PackageInventory {
+type ScriptEvidence = ReturnType<typeof installScriptEvidence>;
+
+// Script evidence reads the lockfiles again, so it must run before the temp dir is removed.
+function baseInventory(root: string, commit: string, reasons: string[]): {inventory: PackageInventory; scripts: ScriptEvidence} {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-base-')));
   try {
     materialize(root, commit, dir, reasons);
-    return collectPackageInventory(dir);
+    const inventory = collectPackageInventory(dir);
+    return {inventory, scripts: installScriptEvidence(inventory)};
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
@@ -142,10 +146,11 @@ function inventoryGaps(side: 'base' | 'head', inventory: PackageInventory): stri
 }
 
 /** Pure comparison of two inventories; install-script claims are made only where both sides can tell. */
-export function compareInventories(base: PackageInventory, head: PackageInventory, reasons: string[] = []): DependencyChangesReport {
+export function compareInventories(
+  base: PackageInventory, head: PackageInventory, reasons: string[] = [], baseScripts: ScriptEvidence = installScriptEvidence(base)
+): DependencyChangesReport {
   const before = groupByPackage(base);
   const after = groupByPackage(head);
-  const baseScripts = installScriptEvidence(base);
   const headScripts = installScriptEvidence(head);
   const counts = emptyChangeCounts();
   const changes: DependencyChange[] = [];
@@ -211,7 +216,7 @@ export function compareDependenciesToRef(repoPath: string, ref: string, head: Pa
     baseCommit = resolveGitCommit(root, ref);
     const reasons: string[] = [];
     const base = baseInventory(root, baseCommit, reasons);
-    return {...compareInventories(base, head, reasons), baseCommit};
+    return {...compareInventories(base.inventory, head, reasons, base.scripts), baseCommit};
   } catch {
     return incomplete('Git could not read the base ref or its dependency files.', baseCommit);
   }

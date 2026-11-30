@@ -8,7 +8,7 @@ import { atomicReplaceText, prepareAtomicOutputTarget } from '../utils/private-s
 import { apiScanner } from './api-scanner';
 import { complianceChecker } from './compliance-checker';
 import { dependencyChangeFindings, DependencyChangesReport } from './dependency-changes';
-import { analyzeDependencyInsights, DependencyInsightsReport } from './dependency-insights';
+import { analyzeDependencyInsights, DependencyInsightsReport, HYGIENE_RULES } from './dependency-insights';
 import { dependencyScanner } from './dependency-scanner';
 import { dockerfileScanner } from './dockerfile-scanner';
 import { HYGIENE_RULE_SET_VERSION, hygieneScanner } from './hygiene-scanner';
@@ -605,10 +605,17 @@ export class ScanEngine {
           const report = options.dependencyInsights
             ? await options.dependencyInsights
             : await analyzeDependencyInsights(options.packageInventory || collectPackageInventory(repoPath));
+          // A newly scripted package gets one finding: the dependency-changes one carries the base-ref context.
+          const changes = options.dependencyChanges ? await options.dependencyChanges : undefined;
+          const renamed = new Set((changes?.changes ?? []).filter(change => change.installScript)
+            .map(change => `${change.ecosystem}\0${change.package}`));
+          const insightFindings = renamed.size === 0 ? report.findings : report.findings.filter(finding =>
+            finding.ruleId !== HYGIENE_RULES.installScript ||
+            !renamed.has(`${String(finding.metadata.ecosystem)}\0${String(finding.metadata.package)}`));
           const skipped = report.coverage.sourceFilesSkipped;
-          if (skipped === 0) {return report.findings;}
+          if (skipped === 0) {return insightFindings;}
           return {
-            findings: report.findings,
+            findings: insightFindings,
             error: {
               code: 'DEPENDENCY_INSIGHTS_PARTIAL',
               message: `Dependency insights skipped ${skipped} unreadable or malformed input(s).`,

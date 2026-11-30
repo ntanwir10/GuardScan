@@ -70,15 +70,17 @@ describe('dependency change review', () => {
   });
 
   it('flags a newly declared install script as review evidence', () => {
-    write('package.json', manifest(['old', 'plain']));
-    write('package-lock.json', npmLock({old: {version: '1.0.0'}, plain: {version: '1.0.0'}}));
+    write('package.json', manifest(['old', 'plain', 'kept']));
+    write('package-lock.json', npmLock({old: {version: '1.0.0'}, plain: {version: '1.0.0'}, kept: {version: '1.0.0', hasInstallScript: true}}));
     commit();
-    write('package.json', manifest(['old', 'plain', 'native']));
-    write('package-lock.json', npmLock({old: {version: '1.0.1', hasInstallScript: true}, plain: {version: '1.0.0'}, native: {version: '1.0.0', hasInstallScript: true}}));
+    write('package.json', manifest(['old', 'plain', 'native', 'kept']));
+    write('package-lock.json', npmLock({kept: {version: '1.0.0', hasInstallScript: true}, old: {version: '1.0.1', hasInstallScript: true}, plain: {version: '1.0.0'}, native: {version: '1.0.0', hasInstallScript: true}}));
     const report = compare();
     expect(find(report, 'native')?.installScript).toBe('added');
     expect(find(report, 'old')).toMatchObject({change: 'upgraded', installScript: 'gained'});
     expect(find(report, 'plain')).toBeUndefined();
+    // Already scripted at the base: not newly declared.
+    expect(find(report, 'kept')).toBeUndefined();
     const findings = dependencyChangeFindings(report);
     expect(findings.map(finding => finding.severity)).toEqual(['low', 'low']);
     expect(findings[0].description).toContain('review evidence');
