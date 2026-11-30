@@ -1105,3 +1105,22 @@ describe('twenty-eighth-review cases', () => {
     }
   });
 });
+
+describe('twenty-ninth-review cases', () => {
+  it('reads the keys of a JSON record passed to JSON.parse', async () => {
+    const types = (await compliance('store.js', 'store(JSON.parse(\'{"cvv":"123"}\'));\n')).map(v => v.type);
+    expect(types).toEqual(expect.arrayContaining(['CVV/CVC Storage']));
+  });
+
+  it('keeps a JSON-looking message outside a parser call masked', async () => {
+    const types = (await compliance('store.js', 'log(\'{"cvv": "redacted"} is never stored\');\n')).map(v => v.type);
+    expect(types).not.toContain('CVV/CVC Storage');
+  });
+
+  it.each([
+    ['db.query(`-- fetch saved payment data\nSELECT card_number, cvv FROM cards`);'],
+    ['db.query("/* saved cards */ SELECT card_number, cvv FROM cards");'],
+  ])('reads SQL that begins with a comment: %s', async line => {
+    expect((await compliance('store.js', `${line}\n`)).map(v => v.type)).toContain('Unencrypted Cardholder Data');
+  });
+});

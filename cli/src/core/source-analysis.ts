@@ -168,6 +168,27 @@ const SQL_STATEMENT_ANY_CASE =
 const SQL_PUNCTUATION = /[(=*?]|\$\d|:\w/;
 // The string is the first argument of a database call (`cursor.execute("select card_number from cards")`).
 const DB_CALL_BEFORE = /\b(?:execute|executemany|query|run|prepare|raw|exec)\s*\(\s*$/;
+// A serialized record passed to a parser (`JSON.parse('{"cvv":"123"}')`): its keys are fields.
+const PARSE_CALL_BEFORE = /\b(?:JSON\.parse|json\.loads|YAML\.parse|yaml\.(?:safe_)?load)\s*\(\s*$/;
+
+/** `body` after any leading SQL comments (`-- note`, `/* note *\/`), so a commented query is still read as one. */
+function withoutLeadingSqlComments(body: string): string {
+  let k = 0;
+  for (;;) {
+    while (k < body.length && /\s/.test(body[k])) {k++;}
+    if (body.startsWith('--', k)) {
+      const eol = body.indexOf('\n', k);
+      if (eol < 0) {return '';}
+      k = eol + 1;
+    } else if (body.startsWith('/*', k)) {
+      const close = body.indexOf('*/', k + 2);
+      if (close < 0) {return '';}
+      k = close + 2;
+    } else {
+      return body.slice(k);
+    }
+  }
+}
 // A key or subscript may hold spaces (`form["card number"]`, `{'card number': n}`); elsewhere such a string is prose.
 const SPACED_FIELD_NAME = /^[A-Za-z_$][\w$ -]{0,63}$/;
 // A log or print call's sole argument is a message, not a field: `console.log('password')`.
@@ -206,7 +227,8 @@ export function withFieldNames(content: string, code: string): string {
       continue;
     }
     const body = content.slice(i + 1, end);
-    const sql = SQL_STATEMENT.test(body) || (SQL_STATEMENT_ANY_CASE.test(body) &&
+    const statement = withoutLeadingSqlComments(body);
+    const sql = SQL_STATEMENT.test(statement) || (SQL_STATEMENT_ANY_CASE.test(statement) &&
       (SQL_PUNCTUATION.test(body) || DB_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i))));
     if (code.slice(i + 1, end).trim() !== '') {
       // A template with `${…}` kept. An SQL one is put back whole (its interpolations are code either way); otherwise
@@ -228,7 +250,8 @@ export function withFieldNames(content: string, code: string): string {
     const logMessage = /^\s*\)/.test(code.slice(end + 1, end + 9)) && LOG_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i));
     const [before, after] = [code.slice(Math.max(0, i - 8), i), code.slice(end + 1, end + 9)];
     const key = (/\[\s*$/.test(before) && /^\s*\]/.test(after)) || (/[{,]\s*$/.test(before) && /^\s*:(?!:)/.test(after));
-    if ((end - i - 1 <= 64 && (FIELD_NAME.test(body) ? !logMessage : key && SPACED_FIELD_NAME.test(body))) || sql) {
+    const record = /^\s*[{[]/.test(body) && PARSE_CALL_BEFORE.test(code.slice(Math.max(0, i - 40), i));
+    if ((end - i - 1 <= 64 && (FIELD_NAME.test(body) ? !logMessage : key && SPACED_FIELD_NAME.test(body))) || sql || record) {
       parts.push(code.slice(kept, i + 1), body);
       kept = end;
     }
