@@ -234,8 +234,12 @@ const CODE_SINKS = 'Function|eval|execScript|runInNewContext|runInContext|runInT
 const TIMER_SINKS = 'setTimeout|setInterval|setImmediate';
 const STRING_SINKS = `${CODE_SINKS}|${TIMER_SINKS}`;
 // `eval.call(null, '…')` and `eval.apply(null, ['…'])` run their string arguments too.
+// `Function` as a template tag (`Function`return …`()`) compiles the template too.
 const STRING_CODE_SINK = new RegExp(String.raw`\b(?:${STRING_SINKS})\s*(?:\?\.\s*)?\(|\(\s*(?:0\s*,\s*)?(?:${STRING_SINKS})\s*\)\s*\(|` +
-  String.raw`\b(?:${CODE_SINKS})\s*\.\s*(?:call|apply)\s*\(`);
+  String.raw`\b(?:${CODE_SINKS})\s*\.\s*(?:call|apply)\s*\(|\bFunction\s*\x60`);
+// A timer's first argument that starts as a function expression: optional `(`s, `async`, `function`, name and
+// parameters, then the body's `{`.
+const FUNCTION_START = /^([\s(]*)(?:async\s+)?function\b[^{]{0,200}\{/;
 const TIMER_NAME = new RegExp(String.raw`^(?:${TIMER_SINKS})$`);
 // The text before `=>` when the argument is itself an arrow: a parameter list or name, maybe `async`.
 const ARROW_START = /^\s*(?:async\s*)?(?:[\w$]+|\([^()]*\))\s*$/;
@@ -290,12 +294,42 @@ export function restoreSinkStrings(content: string, code: string): string | unde
   const parts: string[] = [];
   let kept = 0;
   let scanned = 0;
+  // Each `{` mapped to its `}` (code view), built on first use: a function callback's body is skipped in O(1).
+  let braces: Int32Array | undefined;
+  const closingBrace = (at: number): number => {
+    if (!braces) {
+      braces = new Int32Array(code.length).fill(-1);
+      const stack: number[] = [];
+      for (let k = 0; k < code.length; k++) {
+        if (code[k] === '{') {stack.push(k);} else if (code[k] === '}' && stack.length > 0) {braces[stack.pop()!] = k;}
+      }
+    }
+    return braces[at];
+  };
   for (const match of code.matchAll(STRING_CODE_SINK_ALL)) {
     if (match.index < scanned) {continue;}
+    if (match[0].endsWith('`')) {
+      // A `Function` tag: the template is the source.
+      const start = match.index + match[0].length - 1;
+      const end = templateEnd(code, start);
+      if (end < 0) {return undefined;}
+      parts.push(code.slice(kept, start + 1), content.slice(start + 1, end));
+      kept = end;
+      scanned = end;
+      continue;
+    }
     const name = SINK_NAME.exec(match[0]);
     const timer = name !== null && TIMER_NAME.test(name[0]);
     const open = match.index + match[0].indexOf('(', name ? name.index + name[0].length : 0);
-    if (timer && /^[\s(]*(?:async\s+)?function\b/.test(code.slice(open + 1, open + 64))) {continue;}
+    // A timer whose whole first argument is a function expression takes a callback; `(function () {}, '…')` does not.
+    const fn = timer ? FUNCTION_START.exec(code.slice(open + 1, open + 400)) : null;
+    if (fn) {
+      const body = closingBrace(open + fn[0].length);
+      const extra = fn[1].split('(').length - 1;
+      if (body >= 0 && new RegExp(String.raw`^\s*(?:\)\s*){${extra}}[,)]`).test(code.slice(body + 1, body + 1 + 8 * extra + 64))) {
+        continue;
+      }
+    }
     const spans: Array<[number, number]> = [];
     let depth = 1;
     let nest = 0; // `[`/`{` depth, so a comma in `[a, 'b'].join('')` is not an argument boundary

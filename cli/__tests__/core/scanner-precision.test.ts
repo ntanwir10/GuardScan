@@ -1321,3 +1321,29 @@ describe('thirty-ninth-review cases', () => {
     expect((await compliance('store.js', content)).map(v => v.type)).not.toContain('Unencrypted Cardholder Data');
   });
 });
+
+describe('fortieth-review cases', () => {
+  it('restores the template passed to Function as a tag', () => {
+    expect(at(owasp('run.js', 'Function`return eval("6 * 7")`();\n'), 'dangerous-function')).toContainEqual([1, 'critical']);
+  });
+
+  it('reads a comma expression that starts with a function', () => {
+    expect(at(owasp('timer.js', "setTimeout((function () {}, 'eval(input)'), 10);\n"), 'dangerous-function'))
+      .toContainEqual([1, 'critical']);
+  });
+
+  it.each([
+    ["setTimeout(function () { console.log('Avoid eval() here'); }, 0);"],
+    ["setTimeout((function named(a) { log('Avoid eval() here'); }), 0);"],
+  ])('keeps a function callback masked: %s', line => {
+    expect(at(owasp('timer.js', `${line}\n`), 'dangerous-function')).toEqual([]);
+  });
+
+  it('skips nested function callbacks in linear time', () => {
+    const n = 20_000;
+    const content = 'setTimeout(function () {'.repeat(n) + '}, 1);'.repeat(n) + '\n';
+    const start = process.hrtime.bigint();
+    owasp('nested.js', content);
+    expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(3);
+  });
+});
