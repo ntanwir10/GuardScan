@@ -27,7 +27,7 @@ To run them (from `cli/__tests__/docker/`):
 ./test-debian.sh         # Debian tests
 ```
 
-Set `GUARDSCAN_DEBUG=true` in the test scripts for debug output. These tests are run manually; they are not wired into CI.
+For debug output, the compose route already sets `GUARDSCAN_DEBUG=true` (see `docker-compose.test.yml`). The direct scripts pass only `GUARDSCAN_HOME` into the container, so add `-e GUARDSCAN_DEBUG=true` to the script's `docker run` command when debugging. These tests are run manually; they are not wired into CI.
 
 ## Prerequisites
 
