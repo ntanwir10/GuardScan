@@ -84,7 +84,7 @@ export async function sbomCommand(options: SBOMOptions): Promise<void> {
     const projectLicense = resolveProjectLicense(repoPath, config.projectLicense);
     const licenseNotice = projectLicenseNotice(projectLicense);
     if (licenseNotice) {console.warn(chalk.yellow(licenseNotice));}
-    const licenseReport = await licenseScanner.scan(repoPath, projectLicense.projectType, { offline: executionPolicy.offline });
+    const licenseReport = await licenseScanner.scan(repoPath, projectLicense.projectType, { offline: executionPolicy.offline, projectLicense: projectLicense.license });
 
     const inventoryErrors = classifySbomInventoryErrors(licenseReport.inventoryErrors);
     if (inventoryErrors.fatal.length > 0) {

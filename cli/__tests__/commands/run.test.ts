@@ -1,5 +1,8 @@
 import { Config } from '../../src/core/config';
-import { vulnerabilityScanRequestedForRun, vulnerabilitySettingsForRun } from '../../src/commands/run';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { runStaticAnalysis, vulnerabilityScanRequestedForRun, vulnerabilitySettingsForRun } from '../../src/commands/run';
 
 describe('guardscan run vulnerability settings', () => {
   const originalNoCache = process.env.GUARDSCAN_NO_CACHE;
@@ -66,4 +69,26 @@ describe('guardscan run vulnerability settings', () => {
     expect(vulnerabilityScanRequestedForRun({ vulnerabilities: { enabled: true } }, true)).toBe(true);
     expect(vulnerabilityScanRequestedForRun({ vulnerabilities: { enabled: false } }, false)).toBe(false);
   });
+});
+
+describe('guardscan run --allow-partial', () => {
+  const policy = (allowPartial: boolean) => ({
+    offline: true, runProjectCode: false, isolateProjectNetwork: false, includeCve: false, allowPartial,
+  });
+  const loc = { totalLines: 0, codeLines: 0, commentLines: 0, blankLines: 0, fileCount: 0, fileBreakdown: [], skippedFiles: [] };
+
+  it('accepts a lockfile-less npm repo only with --allow-partial', async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'run-partial-'));
+    try {
+      fs.writeFileSync(path.join(repo, 'package.json'), JSON.stringify({name: 'x', version: '1.0.0', license: 'MIT', dependencies: {dep: '1.0.0'}}));
+      const info = { path: repo, name: 'x', repoId: 'x', isGit: false };
+      const strict = await runStaticAnalysis(info, loc, undefined, policy(false));
+      const allowed = await runStaticAnalysis(info, loc, undefined, policy(true));
+      expect(strict.metadata.operationalFailure).toBe(true);
+      expect(allowed.metadata.operationalFailure).toBe(false);
+      expect(allowed.metadata.scannerCoverage?.status).toBe('partial');
+    } finally {
+      fs.rmSync(repo, {recursive: true, force: true});
+    }
+  }, 60_000);
 });

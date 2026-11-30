@@ -89,7 +89,7 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
     const licenseNotice = projectLicense ? projectLicenseNotice(projectLicense) : undefined;
     if (licenseNotice) {console.warn(chalk.yellow(licenseNotice));}
     const licenseReport = projectLicense
-      ? licenseScanner.scan(repoInfo.path, projectLicense.projectType, { offline, inventory })
+      ? licenseScanner.scan(repoInfo.path, projectLicense.projectType, { offline, inventory, projectLicense: projectLicense.license })
       : undefined;
 
     console.log(chalk.gray(`Repository: ${repoInfo.name}\n`));
