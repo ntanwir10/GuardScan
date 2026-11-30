@@ -288,6 +288,14 @@ async function main(): Promise<void> {
     });
 
   program
+    .command("mcp")
+    .description("Serve read-only offline scan, security, and rule tools over MCP (stdio)")
+    .action(async () => {
+      const { mcpCommand } = await import("./commands/mcp");
+      await mcpCommand();
+    });
+
+  program
     .command("config")
     .description("Configure AI provider, privacy controls, and local settings")
     .option(
