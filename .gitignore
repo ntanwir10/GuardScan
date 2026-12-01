@@ -81,3 +81,8 @@ cli/test_results.txt
 .agents/
 # graphify knowledge graph: regenerated locally by `graphify update .` and its git hooks
 graphify-out/
+
+# Internal agent notes and tooling state, kept local and never tracked
+tasks/
+.codex/
+.taskmaster/
