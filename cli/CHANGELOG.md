@@ -5,6 +5,19 @@ All notable changes to GuardScan will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0](https://github.com/ntanwir10/GuardScan/compare/v1.2.0...v1.3.0) (2026-12-01)
+
+
+### Features
+
+* **cli:** add --format html to scan and security ([#90](https://github.com/ntanwir10/GuardScan/issues/90)) ([c108373](https://github.com/ntanwir10/GuardScan/commit/c10837304e2b93c10e5f3664de84af9ccefc57cb))
+* **cli:** check AI explanations against the cited code ([#92](https://github.com/ntanwir10/GuardScan/issues/92)) ([78f541e](https://github.com/ntanwir10/GuardScan/commit/78f541e7b0cb8a1cd45694aeb120fef044c887a7))
+
+
+### Bug Fixes
+
+* **cli:** cut false high and critical findings from the heuristic scanners ([#85](https://github.com/ntanwir10/GuardScan/issues/85)) ([369f1c1](https://github.com/ntanwir10/GuardScan/commit/369f1c1a0078c376f8fcc44c5bf1731bd3edd8db))
+
 ## [1.2.0](https://github.com/ntanwir10/GuardScan/compare/v1.1.2...v1.2.0) (2026-11-29)
 
 
