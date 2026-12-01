@@ -203,7 +203,6 @@ export class LicenseScanner {
       this.findingFromCoordinate(repoPath, coordinate)
     );
     let findings = this.mergeFindings(localFindings);
-
     if (!options.offline && options.runProjectCode === true) {
       // Scan different ecosystems
       const enrichment = filterLicenseEnrichment([
@@ -222,7 +221,7 @@ export class LicenseScanner {
 
     // Calculate risk for each finding
     findings.forEach(finding => {
-      finding.risk = this.calculateRisk(finding.license, finding.category, projectType);
+      finding.risk = this.calculateRisk(finding.license, finding.category, projectType, options.offline === true);
     });
 
     // Check compatibility
@@ -740,7 +739,8 @@ export class LicenseScanner {
   private calculateRisk(
     license: string,
     category: string,
-    projectType: 'proprietary' | 'open-source'
+    projectType: 'proprietary' | 'open-source',
+    offline = false
   ): 'critical' | 'high' | 'medium' | 'low' | 'info' {
     const normalized = this.normalizeLicense(license);
 
@@ -753,12 +753,17 @@ export class LicenseScanner {
       }
     }
 
-    // High risks
-    if (normalized === 'UNLICENSED' || normalized === 'Unknown') {
-      return 'high'; // Unknown license is risky
+    // High risks. Offline, 'Unknown' usually means metadata GuardScan could not resolve without the network, which is
+    // a coverage gap rather than a risky license, so it is medium there.
+    if (normalized === 'UNLICENSED' || (normalized === 'Unknown' && !offline)) {
+      return 'high';
     }
 
     // Medium risks
+    if (normalized === 'Unknown') {
+      return 'medium';
+    }
+
     if (category === 'weak-copyleft' && projectType === 'proprietary') {
       return 'medium'; // LGPL requires compliance
     }
