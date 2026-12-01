@@ -167,7 +167,7 @@ Options:
   --no-cloud                 Deprecated alias for --offline
   --no-cache                 Disable response, semantic, and vulnerability
                              snapshot caches
-  --format <format>          Report format (markdown, json, sarif)
+  --format <format>          Report format (markdown, html, json, sarif)
   -o, --output <path>        Output file path
   --fail-on <severity>       Fail when findings meet severity (critical, high,
                              medium, low, info)
@@ -227,7 +227,7 @@ Options:
   --no-cloud                 Deprecated alias for --offline
   --no-cache                 Disable response, semantic, and vulnerability
                              snapshot caches
-  --format <format>          Report format (markdown, json, sarif)
+  --format <format>          Report format (markdown, html, json, sarif)
   -o, --output <path>        Output file path
   --fail-on <severity>       Fail when findings meet severity (critical, high,
                              medium, low, info)

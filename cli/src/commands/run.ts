@@ -20,6 +20,7 @@ const logger = createDebugLogger('run');
 const perfTracker = createPerformanceTracker('guardscan run');
 import { createProgressBar } from '../utils/progress';
 import * as fs from 'fs';
+import { checkCitations } from '../core/citation-check';
 
 interface RunOptions {
   files?: string[];
@@ -544,8 +545,14 @@ function parseAIResponse(
     }
   }
 
+  // AI text is shown only with its citations checked; deterministic findings are never altered.
+  const checked = checkCitations(content.trim(), repoInfo.path);
+  for (const finding of findings) {
+    finding.description = checkCitations(finding.description, repoInfo.path, false).text;
+  }
+
   return {
-    summary: content.trim(),
+    summary: checked.text,
     findings,
     recommendations,
     metadata: {
