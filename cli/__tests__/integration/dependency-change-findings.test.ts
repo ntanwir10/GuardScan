@@ -59,4 +59,15 @@ describe('install-script findings with --baseline-ref', () => {
     expect(scripted(plain, 'old').map(finding => finding.ruleId)).toEqual(['guardscan.dependency.install-script']);
     expect(plain.security.findings.some(finding => finding.ruleId === 'guardscan.dependency.install-script-added')).toBe(false);
   });
+
+  it('emits no install-script-added finding with --no-dependency-insights, but keeps the table', () => {
+    git('init', '-q', '-b', 'main');
+    lock({fresh: {version: '1.0.0'}});
+    git('add', '.');
+    git('commit', '-qm', 'base');
+    lock({fresh: {version: '1.1.0', hasInstallScript: true}});
+    const report = scan(['--baseline-ref', 'HEAD', '--no-dependency-insights']);
+    expect(report.security.findings.filter(finding => /install-script/.test(finding.ruleId))).toEqual([]);
+    expect((report as unknown as {dependencyChanges: {counts: {upgraded: number}}}).dependencyChanges.counts.upgraded).toBe(1);
+  });
 });

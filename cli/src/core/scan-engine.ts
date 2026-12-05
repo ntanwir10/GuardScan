@@ -7,7 +7,7 @@ import { Finding } from '../utils/reporter';
 import { atomicReplaceText, prepareAtomicOutputTarget } from '../utils/private-state';
 import { apiScanner } from './api-scanner';
 import { complianceChecker } from './compliance-checker';
-import { dependencyChangeFindings, DependencyChangesReport } from './dependency-changes';
+import { dependencyChangeFindings, DependencyChangesReport, installScriptChanges } from './dependency-changes';
 import { analyzeDependencyInsights, DependencyInsightsReport, HYGIENE_RULES } from './dependency-insights';
 import { dependencyScanner } from './dependency-scanner';
 import { dockerfileScanner } from './dockerfile-scanner';
@@ -608,7 +608,7 @@ export class ScanEngine {
             : await analyzeDependencyInsights(options.packageInventory || collectPackageInventory(repoPath));
           // A newly scripted package gets one finding: the dependency-changes one carries the base-ref context.
           const changes = options.dependencyChanges ? await options.dependencyChanges : undefined;
-          const renamed = new Set((changes?.changes ?? []).filter(change => change.installScript)
+          const renamed = new Set((changes ? installScriptChanges(changes) : [])
             .map(change => `${change.ecosystem}\0${change.package}`));
           const insightFindings = renamed.size === 0 ? report.findings : report.findings.filter(finding =>
             finding.ruleId !== HYGIENE_RULES.installScript ||
@@ -633,7 +633,8 @@ export class ScanEngine {
         required: false,
         run: async () => {
           const report = await options.dependencyChanges!;
-          const findings = dependencyChangeFindings(report);
+          // --no-dependency-insights also turns off install-script evidence; the change table stays.
+          const findings = options.includeDependencyInsights === false ? [] : dependencyChangeFindings(report);
           return report.status === 'complete' ? findings : {
             findings,
             error: {

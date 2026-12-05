@@ -172,4 +172,48 @@ describe('dependency change review', () => {
     expect(table).toContain('| npm | a b c | added |');
     expect(table).toContain('transitive');
   });
+
+  it('keeps install-script findings when the listing is truncated', () => {
+    const names = Array.from({length: 501}, (_, index) => `pkg-${String(index).padStart(3, '0')}`);
+    write('package.json', manifest([]));
+    write('package-lock.json', npmLock({}));
+    commit();
+    write('package.json', manifest(names));
+    write('package-lock.json', npmLock(Object.fromEntries(names.map(name => [name, name === 'pkg-500' ? {version: '1.0.0', hasInstallScript: true} : {version: '1.0.0'}]))));
+    const report = compare();
+    expect(report.truncated).toBe(true);
+    expect(report.counts.added).toBe(501);
+    expect(find(report, 'pkg-500')).toBeUndefined();
+    expect(dependencyChangeFindings(report).map(finding => finding.metadata.package)).toEqual(['pkg-500']);
+  });
+
+  it('follows requirement includes with any extension on the base side', () => {
+    write('requirements.txt', '-r pinned.in\n');
+    write('pinned.in', 'requests==2.30.0\n');
+    commit();
+    write('pinned.in', 'requests==2.31.0\n');
+    const report = compare();
+    expect(find(report, 'requests')).toMatchObject({change: 'upgraded', from: '2.30.0', to: '2.31.0'});
+    expect(report.counts.added).toBe(0);
+  });
+
+  it('treats submodule content the same on both sides', () => {
+    write('package.json', manifest(['a']));
+    write('package-lock.json', npmLock({a: {version: '1.0.0'}}));
+    commit();
+    const sub = path.join(repo, 'vendor-sub');
+    fs.mkdirSync(sub);
+    execFileSync('git', ['init', '-q', '-b', 'main'], {cwd: sub});
+    fs.writeFileSync(path.join(sub, 'package.json'), JSON.stringify(manifest(['inner'])));
+    fs.writeFileSync(path.join(sub, 'package-lock.json'), JSON.stringify(npmLock({inner: {version: '1.0.0'}})));
+    execFileSync('git', ['-c', 'user.email=t@e.test', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'add', '-A'], {cwd: sub});
+    execFileSync('git', ['-c', 'user.email=t@e.test', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 's'], {cwd: sub});
+    const oid = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: sub, encoding: 'utf8'}).trim();
+    git('update-index', '--add', '--cacheinfo', `160000,${oid},vendor-sub`);
+    git('-c', 'protocol.file.allow=always', 'commit', '-qm', 'link');
+    // `vendor-sub` has its own .git, so it is a submodule checkout inside the working tree.
+    const report = compare();
+    expect(find(report, 'inner')).toBeUndefined();
+    expect(report.incompleteReasons).toContain('head: submodule content is excluded from the comparison');
+  });
 });

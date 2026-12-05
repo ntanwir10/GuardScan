@@ -6,7 +6,7 @@ import { GuardScanError } from '../utils/error-handler';
 import { installScriptEvidence } from './dependency-insights';
 import type { DependencyInsightFinding } from './dependency-insights';
 import {
-  collectPackageInventory, DependencyCoordinate, DependencyScope, IGNORED_DIRS, isTargetInventoryFile,
+  collectPackageInventory, DependencyCoordinate, DependencyScope, IGNORED_DIRS, isRequirementsInventoryFile, isTargetInventoryFile,
   isWithinRoot, PackageEcosystem, PackageInventory,
 } from './package-inventory';
 import { blobSizes, readGitBlobs } from './staged-secrets';
@@ -43,6 +43,13 @@ export interface DependencyChangesReport {
   incompleteReasons: string[];
 }
 
+// The listing is capped, but review evidence is not: findings come from the full comparison.
+const scriptedChanges = new WeakMap<DependencyChangesReport, DependencyChange[]>();
+
+export function installScriptChanges(report: DependencyChangesReport): DependencyChange[] {
+  return scriptedChanges.get(report) ?? report.changes.filter(change => change.installScript);
+}
+
 export function emptyChangeCounts(): DependencyChangesReport['counts'] {
   return {added: 0, removed: 0, upgraded: 0, downgraded: 0, changed: 0, unchanged: 0};
 }
@@ -63,37 +70,64 @@ function ls(root: string, commit: string): Array<{mode: string; oid: string; fil
   });
 }
 
-/** Writes the commit's dependency files into `dir` (requirement includes may use any `.txt` name). */
-function materialize(root: string, commit: string, dir: string, reasons: string[]): void {
-  const wanted = ls(root, commit).filter(entry => {
-    const parts = entry.file.split('/');
-    if (parts.some(part => IGNORED_DIRS.has(part))) {return false;}
-    return isTargetInventoryFile(entry.file) || parts[parts.length - 1].endsWith('.txt');
-  });
-  const blobs: Array<{path: string; oid: string; size: number}> = [];
-  for (const entry of wanted) {
-    if (entry.mode === '160000') {continue;}
-    if (entry.mode === '120000') {
-      if (isTargetInventoryFile(entry.file)) {reasons.push(`base: symlinked inventory file skipped (${entry.file})`);}
-      continue;
-    }
-    const destination = path.join(dir, ...entry.file.split('/'));
-    if (entry.file.split('/').includes('..') || !isWithinRoot(dir, destination)) {
-      reasons.push(`base: unsafe path skipped (${entry.file})`);
-      continue;
-    }
-    blobs.push({path: destination, oid: entry.oid, size: 0});
+const MAX_INCLUDED_FILES = 200;
+
+/** In-repository `-r`/`-c` include targets of a requirements file, as repository-relative paths. */
+function requirementIncludes(file: string, text: string): string[] {
+  const targets: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const match = raw.trim().match(/^(?:-r|--requirement|-c|--constraint)(?:=|\s+)(.+)$/);
+    if (!match) {continue;}
+    const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), match[1].trim()));
+    if (target !== '..' && !target.startsWith('../') && !path.posix.isAbsolute(target)) {targets.push(target);}
   }
-  const sizes = blobSizes(root, blobs.map(blob => blob.oid), readLocalGit);
-  const kept = blobs.filter((blob, index) => {
-    blob.size = sizes[index];
-    if (blob.size <= MAX_BASE_FILE_BYTES) {return true;}
-    reasons.push(`base: file over the size limit skipped (${path.relative(dir, blob.path).split(path.sep).join('/')})`);
-    return false;
-  });
-  for (const {blob, content} of readGitBlobs(root, kept, readLocalGit)) {
-    fs.mkdirSync(path.dirname(blob.path), {recursive: true});
-    fs.writeFileSync(blob.path, content, {flag: 'wx'});
+  return targets;
+}
+
+/** Writes the commit's dependency files (and the requirement files they include) into `dir`. */
+function materialize(root: string, commit: string, dir: string, reasons: string[]): void {
+  const tree = ls(root, commit);
+  const byFile = new Map(tree.map(entry => [entry.file, entry]));
+  const selected = new Set(tree.filter(entry => !entry.file.split('/').some(part => IGNORED_DIRS.has(part)) &&
+    isTargetInventoryFile(entry.file)).map(entry => entry.file));
+  const included = new Set<string>();
+  let written = 0;
+  for (let pending = [...selected]; pending.length > 0;) {
+    const blobs: Array<{path: string; oid: string; size: number; file: string}> = [];
+    for (const file of pending) {
+      const entry = byFile.get(file)!;
+      if (entry.mode === '160000') {continue;}
+      if (entry.mode === '120000') {
+        reasons.push(`base: symlinked inventory file skipped (${file})`);
+        continue;
+      }
+      const destination = path.join(dir, ...file.split('/'));
+      if (file.split('/').includes('..') || !isWithinRoot(dir, destination)) {
+        reasons.push(`base: unsafe path skipped (${file})`);
+        continue;
+      }
+      blobs.push({path: destination, oid: entry.oid, size: 0, file});
+    }
+    const sizes = blobSizes(root, blobs.map(blob => blob.oid), readLocalGit);
+    const kept = blobs.filter((blob, index) => {
+      blob.size = sizes[index];
+      if (blob.size <= MAX_BASE_FILE_BYTES) {return true;}
+      reasons.push(`base: file over the size limit skipped (${blob.file})`);
+      return false;
+    });
+    pending = [];
+    for (const {blob, content} of readGitBlobs(root, kept, readLocalGit)) {
+      fs.mkdirSync(path.dirname(blob.path), {recursive: true});
+      fs.writeFileSync(blob.path, content, {flag: 'wx'});
+      if (!isRequirementsInventoryFile(blob.file) && !included.has(blob.file)) {continue;}
+      for (const target of requirementIncludes(blob.file, content.toString('utf8'))) {
+        if (selected.has(target) || !byFile.has(target)) {continue;}
+        if (++written > MAX_INCLUDED_FILES) {reasons.push('base: too many requirement includes'); return;}
+        selected.add(target);
+        included.add(target);
+        pending.push(target);
+      }
+    }
   }
 }
 
@@ -196,13 +230,30 @@ export function compareInventories(
   }
   changes.sort((a, b) => a.ecosystem.localeCompare(b.ecosystem) || a.package.localeCompare(b.package));
   const gaps = [...reasons, ...inventoryGaps('base', base), ...inventoryGaps('head', head)];
-  return {
+  const report: DependencyChangesReport = {
     status: gaps.length === 0 ? 'complete' : 'incomplete',
     counts,
     changes: changes.slice(0, MAX_LISTED_CHANGES),
     ...(changes.length > MAX_LISTED_CHANGES ? {truncated: true} : {}),
     incompleteReasons: gaps.slice(0, MAX_REASONS).concat(gaps.length > MAX_REASONS ? [`${gaps.length - MAX_REASONS} more`] : []),
   };
+  scriptedChanges.set(report, changes.filter(change => change.installScript));
+  return report;
+}
+
+/** The base skips gitlinks, so the head side must not read inventory files inside submodules either. */
+function excludeSubmodules(root: string, baseCommit: string, head: PackageInventory, reasons: string[]): PackageInventory {
+  const paths = new Set([baseCommit, resolveGitCommit(root, 'HEAD')].flatMap(commit =>
+    ls(root, commit).filter(entry => entry.mode === '160000').map(entry => entry.file)));
+  if (paths.size === 0) {return head;}
+  const inside = (file: string): boolean => [...paths].some(prefix => file === prefix || file.startsWith(`${prefix}/`));
+  const coordinates = head.coordinates.filter(c => !inside(c.manifestPath) && !inside(c.lockfilePath));
+  const errors = head.errors.filter(error => !inside(error.file));
+  const manifests = head.manifests.filter(file => !inside(file));
+  if (coordinates.length !== head.coordinates.length || errors.length !== head.errors.length || manifests.length !== head.manifests.length) {
+    reasons.push('head: submodule content is excluded from the comparison');
+  }
+  return {...head, coordinates, errors, manifests};
 }
 
 /** Compares the dependencies committed at `ref` with the working tree's inventory. Never throws. */
@@ -216,14 +267,17 @@ export function compareDependenciesToRef(repoPath: string, ref: string, head: Pa
     baseCommit = resolveGitCommit(root, ref);
     const reasons: string[] = [];
     const base = baseInventory(root, baseCommit, reasons);
-    return {...compareInventories(base.inventory, head, reasons, base.scripts), baseCommit};
+    const compared = compareInventories(base.inventory, excludeSubmodules(root, baseCommit, head, reasons), reasons, base.scripts);
+    const report = {...compared, baseCommit};
+    scriptedChanges.set(report, installScriptChanges(compared));
+    return report;
   } catch {
     return incomplete('Git could not read the base ref or its dependency files.', baseCommit);
   }
 }
 
 export function dependencyChangeFindings(report: DependencyChangesReport): DependencyInsightFinding[] {
-  return report.changes.filter(change => change.installScript).map(change => ({
+  return installScriptChanges(report).map(change => ({
     severity: 'low',
     category: 'Dependency change',
     file: change.manifestPath,
