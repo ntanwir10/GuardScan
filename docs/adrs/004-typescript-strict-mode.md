@@ -30,11 +30,7 @@ We enable **TypeScript strict mode** (`strict: true`) across the entire codebase
 - `noImplicitThis`
 - `alwaysStrict`
 
-Additionally, we enable extra strictness:
-- `noUnusedLocals: true`
-- `noUnusedParameters: true`
-- `noImplicitReturns: true`
-- `noFallthroughCasesInSwitch: true`
+`cli/tsconfig.json` sets only `"strict": true`, which enables the flags above. The extra flags `noUnusedLocals`, `noUnusedParameters`, `noImplicitReturns` and `noFallthroughCasesInSwitch` are not enabled.
 
 ## Rationale
 
@@ -202,12 +198,6 @@ function sanitizeInput(input: string): string {
     "strictPropertyInitialization": true,// Class properties must be initialized
     "noImplicitThis": true,              // Error on 'this' with implied 'any'
     "alwaysStrict": true,                // Parse in strict mode
-    
-    // Additional Checks
-    "noUnusedLocals": true,              // Error on unused local variables
-    "noUnusedParameters": true,          // Error on unused parameters
-    "noImplicitReturns": true,           // Error if not all code paths return
-    "noFallthroughCasesInSwitch": true,  // Error on switch fallthrough
     
     // Module Resolution
     "esModuleInterop": true,

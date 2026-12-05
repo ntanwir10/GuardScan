@@ -16,6 +16,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { AIProvider } from '../providers/base';
 import { AICache } from '../core/ai-cache';
+import { checkCitations, citationExists, UNVERIFIED_CITATION_NOTE } from '../core/citation-check';
 
 const execFileAsync = promisify(execFile);
 
@@ -86,6 +87,8 @@ export interface ReviewComment {
   reasoning: string;
   autoFixable: boolean;
   references?: string[];
+  /** False when the cited line range or a cited path:line is not in the repository. */
+  evidenceVerified?: boolean;
 }
 
 /**
@@ -233,7 +236,8 @@ export class CodeReviewEngine {
     const cached = await this.cache.get(cacheKey, this.aiProvider.getName());
     if (cached) {
       try {
-        return JSON.parse(cached);
+        // Cached comments are unannotated; check them against the repository as it is now.
+        return (JSON.parse(cached) as ReviewComment[]).map(comment => this.checkEvidence(comment, diff));
       } catch {
         // Invalid cache
       }
@@ -257,7 +261,7 @@ export class CodeReviewEngine {
     const comments = this.parseReviewResponse(response.content, diff);
     await this.cache.set(cacheKey, this.aiProvider.getName(), JSON.stringify(comments));
 
-    return comments;
+    return comments.map(comment => this.checkEvidence(comment, diff));
   }
 
   /**
@@ -492,6 +496,26 @@ Return JSON format:
     }
 
     return comments;
+  }
+
+  /**
+   * Mark AI comments whose cited lines do not exist. The comment and its severity are kept.
+   */
+  private checkEvidence(comment: ReviewComment, diff: GitDiff): ReviewComment {
+    const end = comment.endLine ?? comment.line;
+    // A deleted file has no working-tree lines to check against.
+    const lineOk = diff.status === 'deleted' || citationExists(this.repoPath, diff.file, Number(comment.line), Number(end));
+    const message = checkCitations(comment.message, this.repoPath, false);
+    const reasoning = checkCitations(comment.reasoning, this.repoPath, false);
+    const suggestion = comment.suggestion === undefined ? undefined : checkCitations(String(comment.suggestion), this.repoPath, false);
+    const ok = lineOk && message.unverified + reasoning.unverified + (suggestion?.unverified ?? 0) === 0;
+    return {
+      ...comment,
+      message: lineOk ? message.text : `${message.text} ${UNVERIFIED_CITATION_NOTE}`,
+      reasoning: reasoning.text,
+      suggestion: suggestion?.text,
+      evidenceVerified: ok,
+    };
   }
 
   /**

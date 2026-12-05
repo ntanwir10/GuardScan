@@ -131,10 +131,10 @@ Scan specific files instead of entire repository:
 
 ```bash
 # Scan only specific files
-guardscan security --files src/**/*.ts
+guardscan security --files 'src/**/*.ts'
 
-# Scan specific directory
-guardscan scan --files src/
+# Security-scan a directory (--files takes glob patterns, not directory names; quote them)
+guardscan security --files 'src/**/*'
 ```
 
 ### 4. Skip Optional Checks
