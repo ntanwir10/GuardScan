@@ -13,6 +13,7 @@ const perfTracker = createPerformanceTracker('guardscan explain');
 import { CodeExplainer, ExplanationLevel, ExplanationTarget } from '../features/code-explainer';
 import { CodebaseIndexer } from '../core/codebase-indexer';
 import { AICache } from '../core/ai-cache';
+import { checkCitations } from '../core/citation-check';
 
 interface ExplainOptions {
   level?: string;
@@ -88,7 +89,7 @@ export async function explainCommand(target: string, options: ExplainOptions): P
     }
 
     // Format and display explanation
-    const formattedExplanation = explainer.formatExplanation(explanation);
+    const formattedExplanation = checkCitations(explainer.formatExplanation(explanation), repoRoot).text;
 
     console.log(chalk.white.bold('\n📖 Code Explanation:\n'));
     console.log(chalk.cyan('─'.repeat(60)));
