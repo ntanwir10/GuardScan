@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -60,6 +60,66 @@ async function exerciseTools(client: Caller & { listTools(): Promise<{ tools: { 
 }
 
 describe('guardscan mcp', () => {
+  it('keeps the server process off the network even when config enables telemetry and online mode', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-mcp-home-'));
+    const log = path.join(home, 'network.log');
+    const hook = path.join(home, 'hook.js');
+    // Records every socket connect and fetch attempt in the process.
+    fs.writeFileSync(hook, `const fs=require('fs'),net=require('net');
+const note=what=>fs.appendFileSync(${JSON.stringify(log)},what+'\\n');
+const connect=net.Socket.prototype.connect;
+net.Socket.prototype.connect=function(...a){note('connect');return connect.apply(this,a);};
+const f=globalThis.fetch;globalThis.fetch=(...a)=>{note('fetch');return f(...a);};`);
+    const homeEnv = { ...env, GUARDSCAN_HOME: home, NODE_OPTIONS: `--require ${hook}` } as Record<string, string>;
+    delete homeEnv.GUARDSCAN_OFFLINE;
+    delete homeEnv.GUARDSCAN_NO_TELEMETRY;
+    const run = (args: string[], input?: string) => spawnSync(process.execPath, [cli, ...args], {
+      cwd: repository, env: homeEnv, input, encoding: 'utf8', timeout: 30000 });
+    run(['config', '--telemetry', 'true', '--offline', 'false']);
+    // Positive control: the hook sees a connection attempt.
+    spawnSync(process.execPath, ['-e', "fetch('http://127.0.0.1:9').catch(()=>{})"], { env: homeEnv });
+    expect(fs.readFileSync(log, 'utf8')).toContain('fetch');
+    fs.rmSync(log);
+    const meta = { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} } };
+    const result = run(['mcp'], `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: meta })}\n`);
+    expect(result.stdout).toContain('"list_rules"');
+    expect(fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '').toBe('');
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+
+  it('caps findings, applies minSeverity, and omits per-scanner findings', async () => {
+    const big = fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-mcp-big-'));
+    fs.writeFileSync(path.join(big, 'package.json'), '{"name":"big","version":"1.0.0"}\n');
+    for (let i = 0; i < 230; i++) {fs.writeFileSync(path.join(big, `f${i}.js`), `eval(input${i});\n`);}
+    const client = new ClientV2({ name: 'conformance-v2', version: '1.0.0' });
+    await client.connect(new StdioV2({ command: process.execPath, args: [cli, 'mcp'], cwd: big, env, stderr: 'ignore' }));
+    try {
+      const all = JSON.parse(textOf(await (client as never as Caller).callTool({ name: 'security', arguments: {} })).text).security;
+      expect(all.findings).toHaveLength(200);
+      expect(all.findingsMatching).toBeGreaterThan(200);
+      expect(all.scanners.length).toBeGreaterThan(0);
+      for (const scanner of all.scanners) {expect(scanner.findings).toBeUndefined();}
+      const critical = JSON.parse(textOf(await (client as never as Caller).callTool({ name: 'security', arguments: { minSeverity: 'critical' } })).text).security;
+      expect(critical.findings.every((finding: { severity: string }) => finding.severity === 'critical')).toBe(true);
+      expect(critical.findingsMatching).toBeLessThan(all.findingsMatching);
+    } finally { await client.close(); fs.rmSync(big, { recursive: true, force: true }); }
+  });
+
+  it('drops a deleted repository rule on the next list_rules call', async () => {
+    const rules = path.join(repository, '.guardscan', 'rules');
+    fs.mkdirSync(rules, { recursive: true });
+    const file = path.join(rules, 'tmp.yml');
+    fs.writeFileSync(file, 'id: tmp-gone-rule\nname: Temp\ndescription: Temp rule\nseverity: low\ncategory: test\npatterns:\n  - type: regex\n    pattern: "zzzz"\n    message: zz\n');
+    const client = new ClientV2({ name: 'conformance-v2', version: '1.0.0' });
+    await client.connect(new StdioV2({ command: process.execPath, args: [cli, 'mcp'], cwd: repository, env, stderr: 'ignore' }));
+    try {
+      const ids = async () => (JSON.parse(textOf(await (client as never as Caller).callTool({ name: 'list_rules', arguments: {} })).text).rules as { id: string }[]).map(r => r.id);
+      expect(await ids()).toContain('tmp-gone-rule');
+      fs.rmSync(file);
+      expect(await ids()).not.toContain('tmp-gone-rule');
+    } finally { await client.close(); fs.rmSync(path.join(repository, '.guardscan'), { recursive: true, force: true }); }
+  });
+
   it('rejects absolute paths and parent escapes', () => {
     expect(validateRelativePaths(['src/**/*.ts', 'a.js'])).toEqual(['src/**/*.ts', 'a.js']);
     for (const bad of ['/abs', 'C:\\x', '..', 'a/../b', 'a\\..\\b', '-x', '']) {

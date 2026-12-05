@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { isSea } from 'node:sea';
-import { ruleEngine, Rule } from '../core/rule-engine';
+import { RuleEngine, Rule } from '../core/rule-engine';
 
 const packageJson = require('../../package.json') as { version: string }; // eslint-disable-line @typescript-eslint/no-require-imports
 
@@ -72,12 +72,14 @@ async function runScanner(command: 'scan' | 'security', extra: string[], minSeve
     if (!fs.existsSync(report) || fs.statSync(report).size > MAX_REPORT_BYTES) {
       return failure(`GuardScan ${command} did not produce a report.\n${stderr.trim()}`.trim());
     }
-    const envelope = JSON.parse(fs.readFileSync(report, 'utf8')) as { security?: { findings?: { severity: string }[] } };
+    const envelope = JSON.parse(fs.readFileSync(report, 'utf8')) as { security?: { findings?: { severity: string }[]; scanners?: Record<string, unknown>[] } };
     const findings = envelope.security?.findings;
     if (Array.isArray(findings) && envelope.security) {
       const floor = minSeverity ? SEVERITIES.indexOf(minSeverity as typeof SEVERITIES[number]) : SEVERITIES.length - 1;
       const kept = findings.filter(finding => SEVERITIES.indexOf(finding.severity as typeof SEVERITIES[number]) <= floor);
       envelope.security.findings = kept.slice(0, MAX_FINDINGS);
+      // Per-scanner findings duplicate security.findings, so only status and counts stay.
+      envelope.security.scanners = envelope.security.scanners?.map(({ findings: _findings, ...scanner }) => scanner);
       Object.assign(envelope.security, { findingsReturned: envelope.security.findings.length, findingsMatching: kept.length });
     }
     return ok(envelope);
@@ -91,8 +93,10 @@ const ruleSummary = (rule: Rule) => ({
 });
 
 function loadRules(): Rule[] {
-  ruleEngine.loadRepositoryRules(process.cwd());
-  return ruleEngine.getRules().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  // A fresh engine per call, so deleted or renamed repository rules do not linger in a long-running server.
+  const engine = new RuleEngine();
+  engine.loadRepositoryRules(process.cwd());
+  return engine.getRules().sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
 const minSeverityProperty = { type: 'string', enum: [...SEVERITIES], description: 'Only return findings at or above this severity.' };
@@ -113,6 +117,9 @@ function guarded(handler: (input: Record<string, unknown>) => Promise<ToolResult
 export async function mcpCommand(): Promise<void> {
   // The protocol owns stdout: any stray console output would corrupt it.
   console.log = console.info = console.warn = console.error;
+  // The server process itself stays off the network, whatever the user's config says.
+  process.env.GUARDSCAN_OFFLINE = 'true';
+  process.env.GUARDSCAN_NO_TELEMETRY = 'true';
   // Lazy: other commands never load the SDK.
   const { McpServer, fromJsonSchema } = await import('@modelcontextprotocol/server');
   const { serveStdio } = await import('@modelcontextprotocol/server/stdio');

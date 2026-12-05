@@ -508,7 +508,7 @@ async function main(): Promise<void> {
     if (!['update', 'uninstall'].includes(topLevelName(action))) {await warnIfInstalledTwice();}
   });
   program.hook('postAction', async (_program, action) => {
-    if (process.exitCode || ['update', 'uninstall', 'config', 'init', 'reset'].includes(topLevelName(action))) {return;}
+    if (process.exitCode || ['update', 'uninstall', 'config', 'init', 'reset', 'mcp'].includes(topLevelName(action))) {return;}
     await checkForUpdates({allowAutoUpdate: program.opts().autoUpdate !== false});
   });
 
