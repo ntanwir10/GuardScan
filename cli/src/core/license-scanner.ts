@@ -1089,7 +1089,7 @@ function versionedDependencyIdentity(value: string): DependencyIdentity {
   return {name: value};
 }
 
-function dependencyIdentities(dependencyPath: string): DependencyIdentity[] {
+export function dependencyIdentities(dependencyPath: string): DependencyIdentity[] {
   if (dependencyPath.includes(' > ')) {
     return dependencyPath.split(' > ')
       .map(value => value.trim())

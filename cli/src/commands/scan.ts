@@ -13,6 +13,7 @@ import { linterIntegration } from '../core/linter-integration';
 import { locCounter } from '../core/loc-counter';
 import { collectPackageInventory, PackageInventory, PackageInventoryError } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
+import { loadLicensePolicy, LicensePolicyOptions } from '../core/license-policy';
 import { loadReviewedSuppressions, ReviewedSuppressionOptions, reviewScanSuppressions, suppressionReportLines } from '../core/reviewed-suppressions';
 import { resolveCustomRuleMode } from '../core/rule-engine';
 import { compareDependenciesToRef, dependencyChangesMarkdown, describeDependencyChanges, DependencyChangesReport } from '../core/dependency-changes';
@@ -37,7 +38,7 @@ import { reporter, ReviewResult } from '../utils/reporter';
 import { EffectiveExecutionPolicy, environmentDisablesCache, resolveExecutionPolicy } from '../utils/execution-policy';
 import { classifySbomInventoryErrors } from './sbom';
 
-interface ScanOptions extends ReviewedSuppressionOptions {
+interface ScanOptions extends ReviewedSuppressionOptions, LicensePolicyOptions {
   skipTests?: boolean;
   skipPerf?: boolean;
   skipMutation?: boolean;
@@ -107,6 +108,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
     validateBaselineOptions(options);
     const repoInfo = repositoryManager.getRepoInfo();
     const reviewedPolicy = loadReviewedSuppressions(repoInfo.path, options);
+    const licensePolicy = loadLicensePolicy(repoInfo.path, options);
     const config = new ConfigManager().loadOrInit();
     warnDeprecatedNoCloud(options.cloud);
     const executionPolicy = resolveExecutionPolicy({
@@ -172,6 +174,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       skippedFiles: locResult.skippedFiles,
       offline,
       includeLicenses: options.licenses === true,
+      licensePolicy,
       includeVulnerabilities,
       allowPartial,
       cache: useCache,
