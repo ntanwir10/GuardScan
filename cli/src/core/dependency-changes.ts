@@ -14,6 +14,8 @@ import { GIT_OBJECT_ID, isGitCheckoutRoot, readLocalGit, resolveGitCommit } from
 
 export const DEPENDENCY_CHANGE_RULE = 'guardscan.dependency.install-script-added';
 const MAX_BASE_FILE_BYTES = 32 * 1024 * 1024;
+// A base coordinate from a lockless manifest says nothing about scripts, so it cannot support a "gained" claim.
+const SCRIPT_LOCKFILES = new Set(['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml']);
 const MAX_LISTED_CHANGES = 500;
 const MAX_REASONS = 10;
 
@@ -199,7 +201,8 @@ export function compareInventories(
     const removedVersions = from.filter(version => !to.includes(version));
     const addedVersions = to.filter(version => !from.includes(version));
     const script: DependencyChange['installScript'] = headScripts.packages.has(key) && (!baseGroup || (!baseScripts.packages.has(key) &&
-      baseGroup.every(coordinate => !baseScripts.notDeterminable.has(coordinate.lockfilePath))))
+      baseGroup.every(coordinate => SCRIPT_LOCKFILES.has(path.posix.basename(coordinate.lockfilePath)) &&
+        !baseScripts.notDeterminable.has(coordinate.lockfilePath))))
       ? (baseGroup ? 'gained' : 'added') : undefined;
     if (removedVersions.length === 0 && addedVersions.length === 0 && !script) {counts.unchanged++; continue;}
     let kind: DependencyChangeKind | undefined;
@@ -242,9 +245,9 @@ export function compareInventories(
 }
 
 /** The base skips gitlinks, so the head side must not read inventory files inside submodules either. */
-function excludeSubmodules(root: string, baseCommit: string, head: PackageInventory, reasons: string[]): PackageInventory {
-  const paths = new Set([baseCommit, resolveGitCommit(root, 'HEAD')].flatMap(commit =>
-    ls(root, commit).filter(entry => entry.mode === '160000').map(entry => entry.file)));
+function excludeSubmodules(root: string, head: PackageInventory, reasons: string[]): PackageInventory {
+  // Only current gitlinks: a path that was a submodule at the base but holds tracked files now is real content.
+  const paths = new Set(ls(root, resolveGitCommit(root, 'HEAD')).filter(entry => entry.mode === '160000').map(entry => entry.file));
   if (paths.size === 0) {return head;}
   const inside = (file: string): boolean => [...paths].some(prefix => file === prefix || file.startsWith(`${prefix}/`));
   const coordinates = head.coordinates.filter(c => !inside(c.manifestPath) && !inside(c.lockfilePath));
@@ -267,7 +270,7 @@ export function compareDependenciesToRef(repoPath: string, ref: string, head: Pa
     baseCommit = resolveGitCommit(root, ref);
     const reasons: string[] = [];
     const base = baseInventory(root, baseCommit, reasons);
-    const compared = compareInventories(base.inventory, excludeSubmodules(root, baseCommit, head, reasons), reasons, base.scripts);
+    const compared = compareInventories(base.inventory, excludeSubmodules(root, head, reasons), reasons, base.scripts);
     const report = {...compared, baseCommit};
     scriptedChanges.set(report, installScriptChanges(compared));
     return report;

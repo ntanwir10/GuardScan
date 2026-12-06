@@ -216,4 +216,25 @@ describe('dependency change review', () => {
     expect(find(report, 'inner')).toBeUndefined();
     expect(report.incompleteReasons).toContain('head: submodule content is excluded from the comparison');
   });
+
+  it('makes no gained-script claim from a lockless base manifest', () => {
+    write('package.json', {name: 'app', version: '1.0.0', dependencies: {pkg: '1.0.0'}});
+    commit();
+    write('package-lock.json', npmLock({pkg: {version: '1.0.0', hasInstallScript: true}}));
+    expect(dependencyChangeFindings(compare())).toEqual([]);
+  });
+
+  it('keeps head dependencies where a base submodule became tracked files', () => {
+    write('package.json', manifest([]));
+    git('add', '-A');
+    git('update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},packages/lib`);
+    git('commit', '-q', '-m', 'base');
+    git('rm', '-q', '--cached', 'packages/lib');
+    write('packages/lib/package.json', manifest(['inner']));
+    write('packages/lib/package-lock.json', npmLock({inner: {version: '1.0.0', hasInstallScript: true}}));
+    commit();
+    const report = compare('HEAD~1');
+    expect(find(report, 'inner')).toMatchObject({change: 'added', installScript: 'added'});
+    expect(report.incompleteReasons.join()).not.toContain('submodule');
+  });
 });
