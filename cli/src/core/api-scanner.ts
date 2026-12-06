@@ -376,25 +376,36 @@ export class APIScanner {
           continue;
         }
         // The body is the first `{` right after `)` or `>` (`) {`, `=> {`, `): Promise<T> {`, on the same line or the
-        // next), so type-literal braces in a parameter list are not mistaken for it; the handler ends where that body
-        // closes. With no body found (a brace-less arrow, an unmasked file) it ends at the next top-level declaration.
+        // next) that sits outside every type-literal brace and, for a `function`, outside its parameter list; so
+        // `{ params }: {...}` and `helper?: () => {...}` in a signature are not mistaken for it. The handler ends where
+        // that body closes. With no body found (a brace-less arrow, an unmasked file) it ends at the next top-level
+        // declaration.
+        // shortcut: an arrow handler with a block-bodied default parameter (`cb = () => {}`) is cut at that block.
+        const functionDeclaration = /^(?:export\s+)?(?:async\s+)?function\b/.test(lines[start]);
         let braces = 0;
-        let bodyDepth = -1;
+        let parens = 0;
+        let opened = false;
         let previous = '';
         let end = lines.length;
         for (let i = start; i < lines.length; i++) {
-          if (bodyDepth < 0 && i > start && TOP_LEVEL_DECLARATION.test(lines[i])) {end = i; break;}
+          if (!opened && i > start && TOP_LEVEL_DECLARATION.test(lines[i])) {end = i; break;}
           if (!countBraces) {continue;}
           for (const ch of codeLines[i] ?? '') {
-            if (ch === '{') {
-              if (bodyDepth < 0 && (previous === ')' || previous === '>')) {bodyDepth = braces;}
+            if (ch === '(') {
+              parens++;
+            } else if (ch === ')') {
+              parens--;
+            } else if (ch === '{') {
+              if (!opened && braces === 0 && (!functionDeclaration || parens === 0) && (previous === ')' || previous === '>')) {
+                opened = true;
+              }
               braces++;
             } else if (ch === '}') {
               braces--;
             }
             if (ch.trim()) {previous = ch;}
           }
-          if (bodyDepth >= 0 && braces <= bodyDepth) {end = i + 1; break;}
+          if (opened && braces <= 0) {end = i + 1; break;}
         }
         handlers.push({method: exported, index: start, context: lines.slice(start, end).join('\n')});
       }

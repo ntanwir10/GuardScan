@@ -132,6 +132,25 @@ describe('Next.js App Router route handlers', () => {
     expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
   });
 
+  it.each([
+    ['function', ['async function handler(', '  req: Request,', '  ctx: {', '    params: Promise<{ id: string }>;',
+      '    helper?: () => { id: string };', '  },', ') {']],
+    ['wrapped arrow', ['const handler = withAuth(async (', '  req: Request,', '  ctx: { helper?: () => { id: string } },',
+      ') => {']],
+  ])('skips a function-typed member in a %s signature when finding the body', async (_kind, signature) => {
+    write('app/api/typed-member/route.ts', [
+      ...(signature as string[]),
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '  return new Response(null);',
+      (_kind === 'function' ? '}' : '});'),
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
   it('finds a handler body that opens after an object return type', async () => {
     write('app/api/return-type/route.ts', [
       'async function handler(req: Request): Promise<{ ok: boolean }>',
