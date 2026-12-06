@@ -132,6 +132,41 @@ describe('Next.js App Router route handlers', () => {
     expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
   });
 
+  it('finds a handler body that opens on the line after the parameter list', async () => {
+    write('app/api/next-line/route.ts', [
+      'async function handler(',
+      '  req: Request,',
+      '  { params }: { params: Promise<{ id: string }> }',
+      ')',
+      '{',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
+  it('keeps the declaration boundary when a route is too large to mask', async () => {
+    write('app/api/huge/route.ts', [
+      'async function remove(req: Request) {',
+      "  const marker = '{';",
+      '  return new Response(marker);',
+      '}',
+      'async function other(req: Request) {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      'export { remove as DELETE };',
+      `// ${'x'.repeat(5 * 1024 * 1024)}`,
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([1]);
+  });
+
   it.each(['mjs', 'tsx'])('does not let a brace in a string stretch a .%s handler over its protected neighbour', async ext => {
     write(`app/api/marker-${ext}/route.${ext}`, [
       'async function remove(req) {',
