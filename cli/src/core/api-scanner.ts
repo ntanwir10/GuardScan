@@ -16,8 +16,13 @@ const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // Go `HandleFunc`/`Handle`.
 // Any case, for Go and others (Gin `router.DELETE(…)`, chi `r.Get(…)`). Ruby may drop the parentheses before a path
 // literal (`app.get '/private' do`).
+// Every loop in these per-line patterns is bounded: once a process has compiled enough regex code, V8 compiles new
+// patterns without optimizations (as `--no-regexp-optimization` does), and an unbounded loop over a multi-megabyte
+// line then overflows the backtrack stack and throws, which dropped the whole file.
+// shortcut: a receiver name over 256 characters or over 64 spaces before `(` is not read as a route; raise the bounds
+// if real code needs them.
 const DOTTED_CALL =
-  /(?<![\w$.])(?:[\w$]+\.){0,4}([\w$]+)\.(get|post|put|patch|delete|head|options|all|route|api_route|add_api_route|add_url_rule|websocket|websocket_route|ws|handlefunc|handle)(?:\s*\(\s*|[ \t]+(?=['"]\/))/gi;
+  /(?<![\w$.])(?:[\w$]{1,256}\.){0,4}([\w$]{1,256})\.(get|post|put|patch|delete|head|options|all|route|api_route|add_api_route|add_url_rule|websocket|websocket_route|ws|handlefunc|handle)(?:\s{0,64}\(|[ \t]{1,64}(?=['"]\/))/gi;
 // Named like an app or router: `app`, `usersRouter`, `flask_app`, Go `mux`, not `app_config` or `mapper`. Go's `http`
 // package registers on its default mux with `Handle`/`HandleFunc`.
 const FRAMEWORK_RECEIVER = /(?:app|router|mux)$/i;
@@ -27,8 +32,8 @@ const ROUTE_TERM = String.raw`(?:'\s*'|"\s*"|\x60[^\x60]{0,200}\x60|[\w$.]+(?:\[
 const ROUTE_ARGUMENT = new RegExp(
   String.raw`^(?:${ROUTE_TERM}(?:\s*\+\s*${ROUTE_TERM}){0,8}|\[[^\]]{0,2000}\]|\/[^/\n]{0,200}\/[a-z]{0,8})\s*,`);
 // The path may be passed by keyword (Litestar `@get(path='/x')`).
-const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete|head|options)\s*\(\s*(?:path\s*=\s*)?['"]/;
-const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete|Head|Options)(?:Mapping)?\s*\(/;
+const LOWER_DECORATOR_ROUTE = /@(get|post|put|patch|delete|head|options)\s{0,64}\(\s{0,64}(?:path\s{0,64}=\s{0,64})?['"]/;
+const VERB_DECORATOR_ROUTE = /@(Get|Post|Put|Patch|Delete|Head|Options)(?:Mapping)?\s{0,64}\(/;
 
 interface Route {
   verb: string;
@@ -50,13 +55,14 @@ function routesOn(code: string, line: string, following: () => [string, string] 
   const routes: Route[] = [];
   for (const call of code.matchAll(DOTTED_CALL)) {
     let end = call.index + call[0].length;
+    while (/\s/.test(code[end] ?? '')) {end++;}
     let [argCode, argLine] = [code, line];
     if (end >= code.length) {
       // The first argument starts on a following line (`app.delete(\n  '/x',`).
       const [nextCode, nextLine] = following();
       end = Math.max(0, nextCode.search(/\S/));
       [argCode, argLine] = [nextCode, nextLine];
-    } else if (/^\[[^\]]*$/.test(code.slice(end))) {
+    } else if (code[end] === '[' && !code.includes(']', end)) {
       // An array of paths continues on the following lines (`app.delete([\n  '/a',\n], h)`).
       const [nextCode, nextLine] = following();
       [argCode, argLine] = [`${code} ${nextCode}`, `${line} ${nextLine}`];
@@ -128,7 +134,7 @@ export class APIScanner {
   /**
    * Scan for API security vulnerabilities
    */
-  async scan(repoPath: string = process.cwd(), onSkippedInput: () => void = () => {}): Promise<APIFinding[]> {
+  async scan(repoPath: string = process.cwd(), onSkippedInput: (reason?: string) => void = () => {}): Promise<APIFinding[]> {
     const findings: APIFinding[] = [];
     const files = this.findAPIFiles(repoPath, onSkippedInput);
 
@@ -146,8 +152,10 @@ export class APIScanner {
         if (route && !hasNextMiddleware(repoPath, relativePath)) {findings.push(...this.scanNextRoute(file, content, route));}
         findings.push(...this.scanGraphQL(file, content, language));
         findings.push(...this.scanGeneralAPI(file, content, withFieldNames(content, code), language));
-      } catch {
-        onSkippedInput();
+      } catch (error) {
+        // Name the file and the cause (an error code, not a message that may hold an absolute path).
+        const cause = error instanceof Error ? (error as NodeJS.ErrnoException).code ?? error.message : String(error);
+        onSkippedInput(`${path.relative(repoPath, file)}: ${cause}`);
       }
     }
 
@@ -484,7 +492,8 @@ export class APIScanner {
       }
 
       // Missing field-level authorization
-      if (/@resolver|type\s+\w+\s*{/i.test(line)) {
+      // Bounded loops, like DOTTED_CALL: a multi-megabyte `type xxx…` line must not throw.
+      if (/@resolver|type\s{1,64}\w{1,256}\s{0,64}{/i.test(line)) {
         const hasFieldAuth = content.includes('@auth') ||
                             content.includes('@authenticated') ||
                             content.includes('checkAuth');
@@ -533,7 +542,9 @@ export class APIScanner {
       const lineNum = i + 1;
 
       // Hardcoded API keys in headers
-      if (/(Authorization|X-API-Key|Bearer)\s*[:=]\s*['"][^'"]{20,}['"]/i.test(line)) {
+      // Bounded loops, like DOTTED_CALL. shortcut: a quoted key over 4096 characters is not reported; raise the bound
+      // if such keys turn up.
+      if (/(Authorization|X-API-Key|Bearer)\s{0,64}[:=]\s{0,64}['"][^'"]{20,4096}['"]/i.test(line)) {
         findings.push({
           type: 'Hardcoded API Key',
           file,

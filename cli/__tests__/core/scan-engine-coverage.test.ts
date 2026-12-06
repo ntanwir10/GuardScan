@@ -569,6 +569,19 @@ describe('ScanEngine built-in coverage adapters', () => {
     expect(output).toMatchObject({findings: [], error: {code, retryable: true}});
   });
 
+  it('names the first input the API scanner skipped and why', async () => {
+    jest.spyOn(apiScanner, 'scan').mockImplementation(async (_repo, onSkippedInput) => {
+      onSkippedInput?.('app/api/huge/route.ts: Maximum call stack size exceeded');
+      onSkippedInput?.('app/api/other/route.ts: EACCES');
+      return [];
+    });
+
+    const output = await tasks().find(task => task.scanner === 'api')!.run() as ScannerTaskOutput;
+
+    expect(output.error?.message).toBe('API coverage skipped 2 unreadable or malformed input(s). ' +
+      'First: app/api/huge/route.ts: Maximum call stack size exceeded.');
+  });
+
   it.each([
     ['api', apiScanner, 'scan', 'route.ts', 'console.log("password", password);'],
     ['owasp', owaspScanner, 'scan', 'code.ts', 'eval(userInput);'],

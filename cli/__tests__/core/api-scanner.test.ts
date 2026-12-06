@@ -1,3 +1,4 @@
+import {execFileSync} from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -307,5 +308,53 @@ describe('Next.js App Router route handlers', () => {
     const start = Date.now();
     await new APIScanner().scan(root);
     expect(Date.now() - start).toBeLessThan(3000);
+  });
+
+  it('scans 5 MiB one-line routes when V8 compiles regexes without optimizations', () => {
+    // After enough regex code (the full in-band suite on CI), V8 compiles new patterns unoptimized, as this flag does;
+    // an unbounded loop over such a line then threw and the whole file was skipped.
+    const huge = 'x'.repeat(5 * 1024 * 1024);
+    const routes = {comment: `// ${huge}`, graphqlType: `type ${huge}`, header: `const h = {Authorization: '${huge}`};
+    for (const [name, longLine] of Object.entries(routes)) {
+      write(`app/api/${name}/route.ts`, [
+        'async function remove(req: Request) {',
+        "  const marker = '{';",
+        '  return new Response(marker);',
+        '}',
+        'async function other(req: Request) {',
+        '  await authenticate(req);',
+        '  await rateLimit(req);',
+        '}',
+        'export { remove as DELETE };',
+        longLine,
+        '',
+      ].join('\n'));
+    }
+    const script = [
+      'const { APIScanner } = require(process.argv[1]);',
+      'const skipped = [];',
+      'new APIScanner().scan(process.argv[2], reason => skipped.push(reason)).then(found => process.stdout.write(',
+      "  JSON.stringify({skipped, auth: found.filter(f => f.type === 'Missing Authentication').map(f => f.line)})));",
+    ].join('\n');
+    const scanner = path.resolve(__dirname, '../../dist/core/api-scanner.js');
+    const output = execFileSync(process.execPath, ['--no-regexp-optimization', '-e', script, scanner, root], {encoding: 'utf8'});
+    expect(JSON.parse(output)).toEqual({skipped: [], auth: [1, 1, 1]});
+  });
+
+  it('reports a file it cannot scan with its path and cause', async () => {
+    write('app/api/x/route.ts', 'export async function GET() {}\n');
+    const nativeFs = require('fs') as typeof fs;
+    const originalReadFileSync = nativeFs.readFileSync;
+    jest.spyOn(nativeFs, 'readFileSync').mockImplementation((function (file: fs.PathOrFileDescriptor, options?: unknown) {
+      if (String(file).endsWith('route.ts')) {throw new RangeError('Maximum call stack size exceeded');}
+      return Reflect.apply(originalReadFileSync, nativeFs, [file, options]);
+    }) as typeof nativeFs.readFileSync);
+    const skipped: (string | undefined)[] = [];
+    try {
+      await new APIScanner().scan(root, reason => skipped.push(reason));
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect(skipped).toEqual([`${path.join('app', 'api', 'x', 'route.ts')}: Maximum call stack size exceeded`]);
   });
 });
