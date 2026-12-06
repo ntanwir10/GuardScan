@@ -48,7 +48,7 @@ interface SecurityOptions extends ReviewedSuppressionOptions, LicensePolicyOptio
   cloud?: boolean;
   cache?: boolean;
   offline?: boolean;
-  format?: 'markdown' | ScanOutputFormat;
+  format?: 'markdown' | 'html' | ScanOutputFormat;
   output?: string;
   failOn?: 'critical' | 'high' | 'medium' | 'low' | 'info';
   maxFindings?: string;
@@ -142,10 +142,10 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
     const policyResult = evaluateScanPolicy(scanResult, policy);
     const outputFormat = resolveOutputFormat(options.format, options.ci);
     let reportPath: string;
-    if (outputFormat === 'markdown') {
+    if (outputFormat === 'markdown' || outputFormat === 'html') {
       reportPath = await reporter.saveReport(
         securityReview(scanResult, policyResult, repoInfo, locResult, Date.now() - startedAt),
-        'markdown',
+        outputFormat,
         options.output,
         'security',
         repoInfo.path
@@ -383,10 +383,10 @@ function warnDeprecatedNoCloud(cloud?: boolean): void {
   }
 }
 
-function resolveOutputFormat(format: SecurityOptions['format'], ci?: boolean): 'markdown' | ScanOutputFormat {
+function resolveOutputFormat(format: SecurityOptions['format'], ci?: boolean): 'markdown' | 'html' | ScanOutputFormat {
   const resolved = format || (ci ? 'json' : 'markdown');
-  if (resolved !== 'markdown' && resolved !== 'json' && resolved !== 'sarif') {
-    throw new Error(`Invalid report format: ${resolved}. Use markdown, json, or sarif.`);
+  if (resolved !== 'markdown' && resolved !== 'html' && resolved !== 'json' && resolved !== 'sarif') {
+    throw new Error(`Invalid report format: ${resolved}. Use markdown, html, json, or sarif.`);
   }
   return resolved;
 }

@@ -48,7 +48,7 @@ function fromPackageJson(data: Record<string, unknown>): string | undefined {
   const license = data.license;
   if (Array.isArray(data.licenses) && license === undefined) {
     const types = data.licenses.map(item => text(record(item)?.type)).filter((item): item is string => !!item);
-    return types.length ? `(${types.join(' OR ')})` : undefined;
+    return types.length ? (types.length === 1 ? types[0] : `(${types.join(' OR ')})`) : undefined;
   }
   return text(license) ?? text(record(license)?.type);
 }
@@ -69,14 +69,31 @@ function fromComposer(data: Record<string, unknown>): string | undefined {
   return text(license);
 }
 
+/** Drops XML comments in one pass; an unterminated comment drops the rest. */
+function stripXmlComments(raw: string): string {
+  let out = '';
+  let from = 0;
+  for (;;) {
+    const open = raw.indexOf('<!--', from);
+    if (open < 0) {return out + raw.slice(from);}
+    out += raw.slice(from, open);
+    const close = raw.indexOf('-->', open + 4);
+    if (close < 0) {return out;}
+    from = close + 3;
+  }
+}
+
 /** pom.xml: `<licenses><license><name>`; SPDX-looking names win, else the first name. Bounded text scan, no XML parser. */
-function fromPom(raw: string): string | undefined {
+function fromPom(source: string): string | undefined {
+  const raw = stripXmlComments(source);
   const start = raw.indexOf('<licenses>');
   const end = start < 0 ? -1 : raw.indexOf('</licenses>', start);
   if (end < 0) {return undefined;}
   const names: string[] = [];
-  for (const match of raw.slice(start, end).matchAll(/<name>\s*(?:<!\[CDATA\[)?([^<\]]{1,200}?)(?:\]\]>)?\s*<\/name>/g)) {
-    names.push(match[1].trim());
+  // One bounded capture, trimmed in code: no overlapping quantifiers to backtrack on.
+  for (const match of raw.slice(start, end).replace(/<!\[CDATA\[([^\]]{0,300})\]\]>/g, '$1').matchAll(/<name>([^<]{0,300})<\/name>/g)) {
+    const name = match[1].trim();
+    if (name) {names.push(name);}
     if (names.length >= 10) {break;}
   }
   const spdx = names.filter(name => /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(name));
@@ -84,8 +101,10 @@ function fromPom(raw: string): string | undefined {
 }
 
 /** *.gemspec: `spec.license = 'MIT'` or `spec.licenses = ['MIT', 'Apache-2.0']`. */
-function fromGemspec(raw: string): string | undefined {
-  const list = /\.licenses\s*=\s*\[([^\]\n]{0,500})\]/.exec(raw)?.[1];
+function fromGemspec(source: string): string | undefined {
+  // Ruby comments run to end of line; a `#` inside a license string is not a real case.
+  const raw = source.replace(/^[ \t]*#.*$/gm, '').replace(/[ \t]#[^\n'"]*$/gm, '');
+  const list = /\.licenses\s*=\s*\[([^\]]{0,500})\]/.exec(raw)?.[1];
   const ids = list
     ? [...list.matchAll(/(['"])([^'"\n]{1,100})\1/g)].map(match => match[2].trim()).filter(Boolean)
     : [/\.license\s*=\s*(['"])([^'"\n]{1,100})\1/.exec(raw)?.[2]?.trim() ?? ''].filter(Boolean);

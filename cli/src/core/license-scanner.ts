@@ -69,7 +69,7 @@ export interface LicenseScanOptions {
 
 /** GPL/AGPL license as the set of versions it permits (`-only` is one version, `-or-later` runs up to 3). */
 function gplVersions(license: string): number[] | undefined {
-  const match = /^A?GPL-([123])(?:\.0)?(-only|-or-later|\+)?$/i.exec(license.trim());
+  const match = /^A?GPL-([123])(?:\.0)?(-only|-or-later|\+)?$/i.exec(license.trim().replace(/^\(([^()]*)\)$/, '$1').trim());
   if (!match) {return undefined;}
   const from = Number(match[1]);
   return match[2] && match[2].toLowerCase() !== '-only' ? [1, 2, 3].filter(v => v >= from) : [from];
@@ -213,7 +213,6 @@ export class LicenseScanner {
       this.findingFromCoordinate(repoPath, coordinate)
     );
     let findings = this.mergeFindings(localFindings);
-
     if (!options.offline && options.runProjectCode === true) {
       // Scan different ecosystems
       const enrichment = filterLicenseEnrichment([
@@ -231,11 +230,9 @@ export class LicenseScanner {
     }
 
     // Calculate risk for each finding
-    // Without enrichment an Unknown license only means the metadata was not available here.
-    const unresolvedOffline = options.offline === true || options.runProjectCode !== true;
     findings.forEach(finding => {
-      finding.risk = this.calculateRisk(finding.license, finding.category, projectType, unresolvedOffline);
-      if (unresolvedOffline && finding.risk === 'medium' && finding.license === 'Unknown') {
+      finding.risk = this.calculateRisk(finding.license, finding.category, projectType, options.offline === true);
+      if (options.offline === true && finding.risk === 'medium' && finding.license === 'Unknown') {
         finding.description += ' (license could not be resolved offline)';
       }
     });
@@ -759,7 +756,7 @@ export class LicenseScanner {
     license: string,
     category: string,
     projectType: 'proprietary' | 'open-source',
-    unresolvedOffline = false
+    offline = false
   ): 'critical' | 'high' | 'medium' | 'low' | 'info' {
     const normalized = this.normalizeLicense(license);
 
@@ -772,15 +769,17 @@ export class LicenseScanner {
       }
     }
 
-    // High risks
-    if (normalized === 'Unknown' && unresolvedOffline) {
-      return 'medium'; // Not declared unlicensed, just unreadable here: surface it without failing --ci.
-    }
-    if (normalized === 'UNLICENSED' || normalized === 'Unknown') {
-      return 'high'; // Unknown license is risky
+    // High risks. Offline, 'Unknown' usually means metadata GuardScan could not resolve without the network, which is
+    // a coverage gap rather than a risky license, so it is medium there.
+    if (normalized === 'UNLICENSED' || (normalized === 'Unknown' && !offline)) {
+      return 'high';
     }
 
     // Medium risks
+    if (normalized === 'Unknown') {
+      return 'medium';
+    }
+
     if (category === 'weak-copyleft' && projectType === 'proprietary') {
       return 'medium'; // LGPL requires compliance
     }
@@ -837,10 +836,21 @@ export class LicenseScanner {
 
   /** GPL-family dependencies whose version cannot be combined with the project's own GPL-family license. */
   private checkProjectCompatibility(findings: LicenseFinding[], projectLicense?: string): CompatibilityIssue[] {
-    if (!projectLicense || !gplVersions(this.normalizeLicense(projectLicense))) {return [];}
+    const projectVersions = projectLicense ? gplVersions(this.normalizeLicense(projectLicense)) : undefined;
+    if (!projectLicense || !projectVersions) {return [];}
     const issues = new Map<string, {issue: CompatibilityIssue; extra: number}>();
     for (const finding of findings) {
-      const conflict = this.checkLicenseConflict(projectLicense, finding.license);
+      const dependency = this.normalizeLicense(finding.license);
+      // Apache-2.0 only clashes with GPL-2.0, so a project that may be distributed under GPL-3 is fine.
+      const conflict = gplVersions(dependency)
+        ? this.checkLicenseConflict(projectLicense, finding.license)
+        : dependency === 'Apache-2.0' && !projectVersions.includes(3)
+          ? {
+            reason: `${projectLicense} (GPL-2.0 only) and Apache-2.0 are incompatible`,
+            severity: 'critical' as const,
+            recommendation: 'Upgrade the project to GPL-3.0 (or GPL-2.0-or-later) or remove the Apache-2.0 dependency',
+          }
+          : null;
       if (!conflict) {continue;}
       const existing = issues.get(finding.license);
       if (existing) {
@@ -853,7 +863,9 @@ export class LicenseScanner {
       }
     }
     return [...issues.values()].map(({issue, extra}) =>
-      extra ? {...issue, package2: `${issue.package2} (+${extra} more)`} : issue);
+      extra
+        ? {...issue, package2: `${issue.package2} (+${extra} more)`, conflict: `${issue.conflict} (and ${extra} more package(s) with ${issue.license2})`}
+        : issue);
   }
 
   /**

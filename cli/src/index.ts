@@ -176,7 +176,7 @@ async function main(): Promise<void> {
     .option("--offline", "Skip network-backed checks for this run")
     .option("--no-cloud", "Deprecated alias for --offline")
     .option("--no-cache", "Disable response, semantic, and vulnerability snapshot caches")
-    .option("--format <format>", "Report format (markdown, json, sarif)")
+    .option("--format <format>", "Report format (markdown, html, json, sarif)")
     .option("-o, --output <path>", "Output file path")
     .option("--fail-on <severity>", "Fail when findings meet severity (critical, high, medium, low, info)")
     .option("--baseline-ref <ref>", "Compare committed secrets at a trusted Git ref and HEAD")
@@ -213,7 +213,7 @@ async function main(): Promise<void> {
     .option("--offline", "Skip network-backed checks for this run")
     .option("--no-cloud", "Deprecated alias for --offline")
     .option("--no-cache", "Disable response, semantic, and vulnerability snapshot caches")
-    .option("--format <format>", "Report format (markdown, json, sarif)")
+    .option("--format <format>", "Report format (markdown, html, json, sarif)")
     .option("-o, --output <path>", "Output file path")
     .option("--fail-on <severity>", "Fail when findings meet severity (critical, high, medium, low, info)")
     .option("--max-findings <number>", "Fail when finding count exceeds this number")
@@ -289,6 +289,14 @@ async function main(): Promise<void> {
     .action(async (dir: string, _options: unknown, command: Command) => {
       const { rulesTestCommand } = await import("./commands/rules-test");
       await rulesTestCommand(dir, command.optsWithGlobals<{customRules?: string}>());
+    });
+
+  program
+    .command("mcp")
+    .description("Serve read-only offline scan, security, and rule tools over MCP (stdio)")
+    .action(async () => {
+      const { mcpCommand } = await import("./commands/mcp");
+      await mcpCommand();
     });
 
   program
@@ -504,7 +512,7 @@ async function main(): Promise<void> {
     if (!['update', 'uninstall'].includes(topLevelName(action))) {await warnIfInstalledTwice();}
   });
   program.hook('postAction', async (_program, action) => {
-    if (process.exitCode || ['update', 'uninstall', 'config', 'init', 'reset'].includes(topLevelName(action))) {return;}
+    if (process.exitCode || ['update', 'uninstall', 'config', 'init', 'reset', 'mcp'].includes(topLevelName(action))) {return;}
     await checkForUpdates({allowAutoUpdate: program.opts().autoUpdate !== false});
   });
 
