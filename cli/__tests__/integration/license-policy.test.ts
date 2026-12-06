@@ -7,6 +7,7 @@ import type { LicenseFinding } from '../../src/core/license-scanner';
 
 const cli = path.resolve(__dirname, '../../dist/index.js');
 let scratch: string;
+const originalCi = process.env.CI;
 let repo: string;
 
 const policy = (allow?: string[], deny: string[] = []) =>
@@ -27,6 +28,7 @@ function pkg(name: string, license: string, parent?: string): void {
 }
 
 beforeEach(() => {
+  delete process.env.CI;
   scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-license-policy-')));
   repo = path.join(scratch, 'repo');
   fs.mkdirSync(repo);
@@ -47,7 +49,10 @@ beforeEach(() => {
   pkg('plain', 'BSD-3-Clause');
 });
 
-afterEach(() => fs.rmSync(scratch, {recursive: true, force: true}));
+afterEach(() => {
+  if (originalCi === undefined) {delete process.env.CI;} else {process.env.CI = originalCi;}
+  fs.rmSync(scratch, {recursive: true, force: true});
+});
 
 function run(args: string[], ci = false): {status: number | null; text: string; findings: {severity: string; category: string; description: string; suggestion: string}[]} {
   const output = path.join(scratch, 'report.json');
@@ -89,6 +94,9 @@ describe('license expression verdicts', () => {
   it('judges WITH exceptions by the base license and malformed expressions as one identifier', () => {
     expect(licenseVerdict('GPL-2.0-only WITH Classpath-exception-2.0', policy(undefined, ['GPL-2.0-only']))).toBe('denied');
     expect(licenseVerdict('MIT AND', policy(['MIT']))).toBe('not-allowed');
+    for (const bad of ['MIT WITH OR', 'MIT WITH AND', 'MIT WITH', 'MIT WITH (']) {
+      expect(licenseVerdict(bad, policy(['Apache-2.0']))).toBe('not-allowed');
+    }
     expect(licenseVerdict('SEE LICENSE IN LICENSE.txt', policy(['MIT']))).toBe('not-allowed');
   });
 });

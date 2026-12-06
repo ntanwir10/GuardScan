@@ -145,7 +145,11 @@ export function licenseVerdict(license: string, policy: Pick<LicensePolicy, 'all
       return inner;
     }
     if (token === undefined || token === ')' || /^(?:AND|OR|WITH)$/i.test(token)) {throw new SyntaxError('operand');}
-    if (/^WITH$/i.test(tokens[index] ?? '')) {index += 2;}
+    if (/^WITH$/i.test(tokens[index] ?? '')) {
+      const exception = tokens[index + 1];
+      if (exception === undefined || /^(?:[()]|AND|OR|WITH)$/i.test(exception)) {throw new SyntaxError('exception');}
+      index += 2;
+    }
     return atom(token);
   };
   const and = (depth: number): Verdict => {

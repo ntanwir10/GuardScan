@@ -143,14 +143,16 @@ deny: [GPL-3.0-only, AGPL-3.0-only]
 
 A deny entry wins over an allow entry. A dependency with no detected license (`Unknown`) is not on any allow list. An `OR` expression passes when any alternative is acceptable, so `MIT OR GPL-3.0-only` passes a policy that denies GPL. An `AND` expression needs every part to pass. `WITH` exceptions are judged by their base license, and a value that is not a valid expression is judged as one identifier. Each finding names the package, and a transitive dependency lists the dependency paths that pull it in (up to three), for example `direct-mit@1.0.0 > deep-gpl@1.0.0`.
 
-A pull request can change a policy file in its own checkout, so CI takes the policy from a trusted ref and ignores the working tree:
+A pull request can change a policy file in its own checkout, so CI takes the policy from a trusted ref and ignores the working tree. The default `--ci` threshold is high, so only denied licenses fail the job; add `--fail-on medium` to fail on licenses that are not on the allow list too.
 
 ```bash
-guardscan scan --offline --ci --licenses --license-policy-ref "$TRUSTED_BASE_SHA"
+# CI
+guardscan scan --offline --ci --fail-on medium --licenses --license-policy-ref "$TRUSTED_BASE_SHA"
+# Local run
 guardscan security --offline --licenses --license-policy
 ```
 
-`--license-policy` reads the working-tree file for local runs only. It is rejected with `--ci`, `--staged` or `CI=true`, and it cannot be combined with `--license-policy-ref`. The ref is resolved to a commit at the Git checkout root and the file is read from that commit with the same trusted Git helper as reviewed suppressions. A ref that starts with `-` is rejected. Both options require `--licenses`, and a requested policy that is missing is an error rather than a silent pass. Every invalid input exits `2` with a one-line message. `sbom` does not evaluate license findings, so it does not apply the policy.
+`--license-policy` reads the working-tree file for local runs only. It is rejected with `--ci`, `--staged` or `CI=true`, and it cannot be combined with `--license-policy-ref`. The ref is resolved to a commit at the Git checkout root and the file is read from that commit with the same trusted Git helper as reviewed suppressions. A ref that starts with `-` is rejected. Both options require `--licenses`, and a requested policy that is missing is an error rather than a silent pass. Every invalid input exits `2` with a one-line message. `sbom` runs the license scanner and reports license risk counts, but it does not apply the allow and deny lists.
 
 ## GitHub Actions
 
