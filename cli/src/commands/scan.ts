@@ -16,6 +16,7 @@ import { repositoryManager } from '../core/repository';
 import { loadLicensePolicy, LicensePolicyOptions } from '../core/license-policy';
 import { loadReviewedSuppressions, ReviewedSuppressionOptions, reviewScanSuppressions, suppressionReportLines } from '../core/reviewed-suppressions';
 import { resolveCustomRuleMode } from '../core/rule-engine';
+import { compareDependenciesToRef, dependencyChangesMarkdown, describeDependencyChanges, DependencyChangesReport } from '../core/dependency-changes';
 import { describeBaseline, runScanBaseline, ScanBaseline, validateBaselineOptions } from '../core/scan-baseline';
 import { detectServices, ServiceDetection } from '../core/service-catalog';
 import {
@@ -162,6 +163,8 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       projectLicense: projectLicense.license,
     });
     const includeDependencyInsights = options.dependencyInsights !== false;
+    const dependencyChanges = options.baselineRef !== undefined
+      ? compareDependenciesToRef(repoInfo.path, options.baselineRef, inventory) : undefined;
     const insightsPromise = includeDependencyInsights ? analyzeDependencyInsights(inventory) : undefined;
 
     const securityPromise = scanEngine.runSecurityScan({
@@ -188,6 +191,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       includeDependencyInsights,
       dependencyInsights: insightsPromise,
       customRules: resolveCustomRuleMode(options, config.customRules),
+      dependencyChanges,
     });
     const qualityPromise = runQualityAnalysis(repoInfo.path, options, executionPolicy);
     const sbomPromise = createSbomSection(licenseReportPromise, inventory, repoInfo.name, insightsPromise);
@@ -226,7 +230,8 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
         locResult,
         Date.now() - startedAt,
         executionPolicy.runProjectCode,
-        baseline
+        baseline,
+        dependencyChanges
       );
       reportPath = await reporter.saveReport(
         review,
@@ -253,6 +258,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
           executionStatus,
           executionErrors: errors,
           baseline,
+          dependencyChanges,
           executionMode: executionPolicy.runProjectCode
             ? 'project-code-executed'
             : 'static-analysis',
@@ -261,7 +267,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
     }
 
     console.log(chalk.green(`\n✓ Report saved: ${reportPath}`));
-    displaySummary(securityResult, quality, sbom, policyResult, Date.now() - startedAt, baseline);
+    displaySummary(securityResult, quality, sbom, policyResult, Date.now() - startedAt, baseline, dependencyChanges);
     applyExitCode(policyResult.exitCode);
 
     await createTelemetryRecorder(config).record({
@@ -545,7 +551,8 @@ function comprehensiveReview(
   locStats: Awaited<ReturnType<typeof locCounter.count>>,
   durationMs: number,
   ranProjectCode: boolean,
-  baseline?: ScanBaseline
+  baseline?: ScanBaseline,
+  dependencyChanges?: DependencyChangesReport
 ): ReviewResult {
   const tests = checkDataArray(quality.checks.tests);
   const failedTests = tests.reduce((sum, result: any) => sum + finiteCount(result?.failed), 0);
@@ -560,7 +567,8 @@ function comprehensiveReview(
     `Policy: ${policy.outcome}`,
     ...(baseline ? [describeBaseline(baseline.summary)] : []),
     ...suppressionReportLines(security.suppressions),
-  ].join('\n') + dependencyInsightsMarkdown(sbom);
+  ].join('\n') + dependencyInsightsMarkdown(sbom) +
+    (dependencyChanges ? dependencyChangesMarkdown(dependencyChanges) : '');
   return {
     summary,
     findings: annotateBaselineFindings(security.findings, baseline),
@@ -615,7 +623,8 @@ function displaySummary(
   sbom: SbomSection,
   policy: ScanPolicyResult,
   durationMs: number,
-  baseline?: ScanBaseline
+  baseline?: ScanBaseline,
+  dependencyChanges?: DependencyChangesReport
 ): void {
   console.log(chalk.white.bold('\n📊 Scan Summary'));
   console.log(`  Security: ${security.findings.length} finding(s), coverage ${security.status}`);
@@ -627,6 +636,7 @@ function displaySummary(
   }
   console.log([
     ...(baseline ? [`  ${describeBaseline(baseline.summary)}`] : []),
+    ...(dependencyChanges ? [`  ${describeDependencyChanges(dependencyChanges)}`] : []),
     ...suppressionReportLines(security.suppressions).map(line => `  ${line}`),
     chalk.gray(`  Duration: ${(durationMs / 1000).toFixed(1)}s`),
   ].join('\n'));

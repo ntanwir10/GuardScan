@@ -142,7 +142,7 @@ const TARGET_FILES = new Set([
   'pom.xml',
 ]);
 
-const IGNORED_DIRS = new Set([
+export const IGNORED_DIRS = new Set([
   '.git', '.guardscan', 'node_modules', 'vendor', 'dist', 'build', 'coverage',
   '.venv', 'venv', 'target',
 ]);
@@ -156,7 +156,7 @@ export function isRequirementsInventoryFile(file: string): boolean {
     (path.basename(path.dirname(file)).toLowerCase() === 'requirements' && basename.endsWith('.txt'));
 }
 
-function isTargetInventoryFile(file: string): boolean {
+export function isTargetInventoryFile(file: string): boolean {
   return TARGET_FILES.has(path.basename(file)) || isRequirementsInventoryFile(file);
 }
 
