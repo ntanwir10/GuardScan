@@ -7,7 +7,8 @@ import { Finding } from '../utils/reporter';
 import { atomicReplaceText, prepareAtomicOutputTarget } from '../utils/private-state';
 import { apiScanner } from './api-scanner';
 import { complianceChecker } from './compliance-checker';
-import { analyzeDependencyInsights, DependencyInsightsReport } from './dependency-insights';
+import { dependencyChangeFindings, DependencyChangesReport, installScriptChanges } from './dependency-changes';
+import { analyzeDependencyInsights, DependencyInsightsReport, HYGIENE_RULES } from './dependency-insights';
 import { dependencyScanner } from './dependency-scanner';
 import { dockerfileScanner } from './dockerfile-scanner';
 import { HYGIENE_RULE_SET_VERSION, hygieneScanner } from './hygiene-scanner';
@@ -133,6 +134,8 @@ export interface ScanEngineOptions {
    */
   includeDependencyInsights?: boolean;
   customRules?: CustomRuleMode;
+  /** Adds the advisory `dependency-changes` scanner (install scripts new since the base ref). */
+  dependencyChanges?: DependencyChangesReport | Promise<DependencyChangesReport>;
   /** Caller-owned (or in-flight) insights report shared with the SBOM section. */
   dependencyInsights?: DependencyInsightsReport | Promise<DependencyInsightsReport>;
   concurrency?: number;
@@ -204,6 +207,7 @@ export interface ScanSerializationContext {
   executionErrors?: ScanExecutionError[];
   executionMode?: 'static-analysis' | 'project-code-executed';
   baseline?: import('./scan-baseline').ScanBaseline;
+  dependencyChanges?: DependencyChangesReport;
 }
 
 export interface GuardScanResultEnvelope {
@@ -223,6 +227,7 @@ export interface GuardScanResultEnvelope {
   };
   summary: Record<ScanSeverity, number> & { total: number };
   baseline?: import('./scan-baseline').BaselineSummary;
+  dependencyChanges?: DependencyChangesReport;
   suppressions?: ScanEngineResult['suppressions'];
   security: {
     status: ScanExecutionStatus;
@@ -601,14 +606,41 @@ export class ScanEngine {
           const report = options.dependencyInsights
             ? await options.dependencyInsights
             : await analyzeDependencyInsights(options.packageInventory || collectPackageInventory(repoPath));
+          // A newly scripted package gets one finding: the dependency-changes one carries the base-ref context.
+          const changes = options.dependencyChanges ? await options.dependencyChanges : undefined;
+          const renamed = new Set((changes ? installScriptChanges(changes) : [])
+            .map(change => `${change.ecosystem}\0${change.package}`));
+          const insightFindings = renamed.size === 0 ? report.findings : report.findings.filter(finding =>
+            finding.ruleId !== HYGIENE_RULES.installScript ||
+            !renamed.has(`${String(finding.metadata.ecosystem)}\0${String(finding.metadata.package)}`));
           const skipped = report.coverage.sourceFilesSkipped;
-          if (skipped === 0) {return report.findings;}
+          if (skipped === 0) {return insightFindings;}
           return {
-            findings: report.findings,
+            findings: insightFindings,
             error: {
               code: 'DEPENDENCY_INSIGHTS_PARTIAL',
               message: `Dependency insights skipped ${skipped} unreadable or malformed input(s).`,
               retryable: true,
+            },
+          };
+        },
+      });
+    }
+
+    if (options.dependencyChanges) {
+      tasks.push({
+        scanner: 'dependency-changes',
+        required: false,
+        run: async () => {
+          const report = await options.dependencyChanges!;
+          // --no-dependency-insights also turns off install-script evidence; the change table stays.
+          const findings = options.includeDependencyInsights === false ? [] : dependencyChangeFindings(report);
+          return report.status === 'complete' ? findings : {
+            findings,
+            error: {
+              code: 'DEPENDENCY_CHANGES_INCOMPLETE',
+              message: 'The dependency comparison with the base ref is partial; absent changes are not proof of none.',
+              retryable: false,
             },
           };
         },
@@ -932,6 +964,7 @@ export function createScanEnvelope(
     },
     summary: summarizeFindings(result.findings),
     ...(context.baseline ? {baseline: context.baseline.summary} : {}),
+    ...(context.dependencyChanges ? {dependencyChanges: context.dependencyChanges} : {}),
     ...(result.suppressions ? {suppressions: result.suppressions} : {}),
     security: {
       status: result.status,

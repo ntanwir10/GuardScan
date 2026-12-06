@@ -92,6 +92,49 @@
         }
       }
     },
+    "dependencyChanges": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "counts", "changes", "incompleteReasons"],
+      "properties": {
+        "status": { "enum": ["complete", "incomplete"] },
+        "baseCommit": { "type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$" },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["added", "removed", "upgraded", "downgraded", "changed", "unchanged"],
+          "properties": {
+            "added": { "$ref": "#/definitions/count" },
+            "removed": { "$ref": "#/definitions/count" },
+            "upgraded": { "$ref": "#/definitions/count" },
+            "downgraded": { "$ref": "#/definitions/count" },
+            "changed": { "$ref": "#/definitions/count" },
+            "unchanged": { "$ref": "#/definitions/count" }
+          }
+        },
+        "truncated": { "const": true },
+        "incompleteReasons": { "type": "array", "items": { "type": "string" } },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ecosystem", "package", "change", "direct", "scope", "manifestPath"],
+            "properties": {
+              "ecosystem": { "enum": ["npm", "pip", "go", "ruby", "cargo", "maven"] },
+              "package": { "type": "string" },
+              "change": { "enum": ["added", "removed", "upgraded", "downgraded", "changed"] },
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "direct": { "type": "boolean" },
+              "scope": { "enum": ["runtime", "development", "optional", "unknown"] },
+              "manifestPath": { "type": "string" },
+              "installScript": { "enum": ["added", "gained"] }
+            }
+          }
+        }
+      }
+    },
     "suppressions": {
       "type": "object",
       "additionalProperties": false,

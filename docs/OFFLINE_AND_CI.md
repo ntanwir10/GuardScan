@@ -90,6 +90,8 @@ guardscan scan --offline --ci --baseline-ref "$TRUSTED_BASE_SHA" --format sarif
 
 Ref mode reads the Git objects for the base and checked-out `HEAD`. Standard GuardScan secret-scan exclusions apply. Binary files and symlinks are excluded. Submodules, Git LFS pointers, blobs over 2 MiB, and unreadable objects make the comparison incomplete. Git-proven exact renames retain identity. Copies and replacements produce new occurrences.
 
+With `--baseline-ref`, the scan also compares the package inventory at the base commit with the working tree and reports added, removed, upgraded, and downgraded packages plus newly declared install scripts as review evidence. See [`scan`](COMMANDS.md#guardscan-scan). A partial comparison (lockless manifest, unsupported lockfile) is labelled `incomplete` and does not change the exit code.
+
 To save a working-tree baseline, choose a new file in an existing directory outside the project and its checkout. A protected job can restore the artifact into that directory for subsequent comparisons. Both capture and comparison also work without Git.
 
 ```bash
