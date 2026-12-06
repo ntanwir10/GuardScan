@@ -3,12 +3,11 @@
 import * as fs from 'fs';
 import {builtinModules} from 'module';
 import * as path from 'path';
-import ignore from 'ignore';
 import yaml from 'js-yaml';
 import type * as TypeScript from 'typescript';
 import type {Finding} from '../utils/reporter';
 import {isRequirementsInventoryFile, isWithinRoot, PackageInventory, readInventoryText} from './package-inventory';
-import {gitignoreMatcher} from './scan-ignored-directories';
+import {GitignoreCache, isGitignored, isNestedGitRepository} from './scan-ignored-directories';
 
 /**
  * Dependency hygiene (unused/missing declarations) and install-script checks.
@@ -62,7 +61,7 @@ const NOT_ANALYZED_MANIFESTS = new Set([
 
 interface Run {
   root: string;
-  ignores: Map<string, ReturnType<typeof ignore>>;
+  ignores: GitignoreCache;
   readWorkspaces: Set<string>;
   coverage: DependencyInsightsCoverage;
   findings: DependencyInsightFinding[];
@@ -126,7 +125,7 @@ function walkOwned(
       const absolute = path.join(directory, entry.name);
       if (ignoredPath(run, absolute, entry.isDirectory())) {continue;}
       if (entry.isDirectory()) {
-        if (!IGNORED_DIRS.has(entry.name) && !skipDirectory(absolute, entry.name)) {stack.push(absolute);}
+        if (!IGNORED_DIRS.has(entry.name) && !isNestedGitRepository(absolute) && !skipDirectory(absolute, entry.name)) {stack.push(absolute);}
       } else if (entry.isFile()) {
         visit(absolute, entry.name);
       }
@@ -1456,31 +1455,8 @@ function analyzeInstallScripts(run: Run, inventory: PackageInventory, locks: Map
   }
 }
 
-function directoryIgnore(run: Run, directory: string): ReturnType<typeof ignore> {
-  const cached = run.ignores.get(directory);
-  if (cached) {return cached;}
-  const matcher = gitignoreMatcher(directory);
-  try {
-    const file = path.join(directory, '.gitignore');
-    if (fs.lstatSync(file).isFile()) {
-      matcher.add(readInventoryText(file, {maxBytes: MAX_SOURCE_BYTES, noFollow: true}));
-    }
-  } catch {
-    // No readable .gitignore: nothing extra is excluded.
-  }
-  run.ignores.set(directory, matcher);
-  return matcher;
-}
-
 function ignoredPath(run: Run, file: string, directory: boolean): boolean {
-  // More specific rules take precedence. The walk prunes excluded parent directories.
-  for (let base = path.dirname(file); isWithinRoot(run.root, base); base = path.dirname(base)) {
-    const relative = path.relative(base, file).split(path.sep).join('/');
-    const result = directoryIgnore(run, base).test(directory ? `${relative}/` : relative);
-    if (result.ignored) {return true;}
-    if (result.unignored || base === run.root) {return false;}
-  }
-  return false;
+  return isGitignored(run.root, run.ignores, file, directory);
 }
 
 function excludedDirectory(run: Run, directory: string): boolean {

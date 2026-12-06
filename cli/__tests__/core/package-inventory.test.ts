@@ -1103,7 +1103,7 @@ describe('collectPackageInventory', () => {
     ]);
   });
 
-  it('does not require registry coordinates for first-party workspace dependencies', () => {
+  it.each([false, true])('does not require registry coordinates for first-party workspace dependencies (library is a submodule checkout: %s)', submodule => {
     fs.writeFileSync(path.join(repository, 'package.json'), JSON.stringify({
       name: 'root', workspaces: ['packages/*'],
     }));
@@ -1120,6 +1120,8 @@ describe('collectPackageInventory', () => {
       '  version: 0.0.0-use.local',
       '  resolution: "@fixture/library@workspace:packages/library"',
     ].join('\n'));
+    // A nested repository's own manifests are not inventoried, but workspace discovery still sees its package.
+    if (submodule) {fs.writeFileSync(path.join(repository, 'packages/library/.git'), 'gitdir: ../../.git/modules/library\n');}
 
     const inventory = collectPackageInventory(repository);
 
