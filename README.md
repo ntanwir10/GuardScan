@@ -38,6 +38,7 @@ The full user guide is the npm package README: **[cli/README.md](cli/README.md)*
 | Language parsers | [docs/LANGUAGE_PARSERS.md](docs/LANGUAGE_PARSERS.md) |
 | Self-hosted telemetry collector | [docs/TELEMETRY_COLLECTOR.md](docs/TELEMETRY_COLLECTOR.md) |
 | Architecture decisions | [docs/adrs](docs/adrs/README.md) |
+| Where everything lives (repo map) | [docs/PROJECT_MAP.md](docs/PROJECT_MAP.md) |
 | Quick command cheat sheet | [QUICKSTART.md](QUICKSTART.md) |
 
 Policies: [Privacy](PRIVACY.md) · [Terms](TERMS.md) · [Security](SECURITY.md) · [License](LICENSE)
@@ -58,7 +59,6 @@ Syntax reference for the AI-assisted commands (see [docs/COMMANDS.md](docs/COMMA
 | `cli/` | The TypeScript CLI source, tests and the npm package |
 | `docs/` | User documentation and architecture decision records |
 | `catalog/` | Package-manager catalogs (Homebrew tap and others) used for release |
-| `tasks/` | Maintainer working notes |
 
 ## Contributing
 
