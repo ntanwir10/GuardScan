@@ -217,6 +217,25 @@ describe('dependency change review', () => {
     expect(report.incompleteReasons).toContain('head: submodule content is excluded from the comparison');
   });
 
+  it('stays complete when a checked-out submodule holds no dependency files', () => {
+    write('package.json', manifest(['a']));
+    write('package-lock.json', npmLock({a: {version: '1.0.0'}}));
+    commit();
+    const sub = path.join(repo, 'docs-sub');
+    fs.mkdirSync(sub);
+    execFileSync('git', ['init', '-q', '-b', 'main'], {cwd: sub});
+    fs.writeFileSync(path.join(sub, 'README.md'), 'docs\n');
+    execFileSync('git', ['-c', 'user.email=t@e.test', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'add', '-A'], {cwd: sub});
+    execFileSync('git', ['-c', 'user.email=t@e.test', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 's'], {cwd: sub});
+    const oid = execFileSync('git', ['rev-parse', 'HEAD'], {cwd: sub, encoding: 'utf8'}).trim();
+    git('update-index', '--add', '--cacheinfo', `160000,${oid},docs-sub`);
+    git('-c', 'protocol.file.allow=always', 'commit', '-qm', 'link');
+    // The inventory skips the checkout either way; only dependency content there makes the comparison partial.
+    const report = compare();
+    expect(report.status).toBe('complete');
+    expect(report.incompleteReasons).toEqual([]);
+  });
+
   it('makes no gained-script claim from a lockless base manifest', () => {
     write('package.json', {name: 'app', version: '1.0.0', dependencies: {pkg: '1.0.0'}});
     commit();

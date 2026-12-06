@@ -244,7 +244,7 @@ Options:
   -h, --help                 display help for command
 ```
 
-Working-tree scans by `security` and `scan`, and the dependency inventory that `sbom` also uses, skip every subdirectory that is its own Git repository. That is any directory holding a `.git` directory (a nested clone) or a `.git` file (a worktree or an initialized submodule). Its files belong to another repository, so run GuardScan inside it to scan it. The directory being scanned is never skipped, even when it is itself a worktree. `.gitignore` is different: the secrets check still reads ignored files such as a local `.env`, because real credentials often sit there.
+The security checks in `security` and `scan`, and the dependency inventory that `sbom` also uses, skip every subdirectory of the working tree that is its own Git repository (`scan`'s smell and metric checks do not). That is any directory holding a `.git` directory (a nested clone) or a `.git` file (a worktree or an initialized submodule). Its files belong to another repository, so run GuardScan inside it to scan it. The directory being scanned is never skipped, even when it is itself a worktree. `.gitignore` is different: the secrets check still reads ignored files such as a local `.env`, because real credentials often sit there.
 
 `--staged` scans only what the next commit would contain. It reads each staged blob from the Git index by object ID and never reads the working tree, so a partially staged file is judged by its staged version. It also runs the agent-config, instruction-file, and malware hygiene checks on each staged blob (the payment checks need the whole dependency inventory and stay off). Git history is not scanned. Results report the scope as "staged changes (secrets, lint, code patterns)".
 
