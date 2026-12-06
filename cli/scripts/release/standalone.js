@@ -1,3 +1,4 @@
+// Builds the standalone executables and smoke-tests each one.
 'use strict';
 
 const crypto = require('crypto');

@@ -1,3 +1,4 @@
+// Parses lockfiles such as bun.lock and uv.lock to get the exact resolved dependency versions.
 import * as path from 'path';
 import { satisfies, validRange } from '@renovatebot/pep440';
 import semver from 'semver';

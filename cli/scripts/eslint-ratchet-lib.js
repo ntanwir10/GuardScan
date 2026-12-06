@@ -1,3 +1,5 @@
+// Compares ESLint results with the committed baseline and reports any file that got worse.
+// Used by eslint-ratchet.js.
 'use strict';
 
 function evaluateBaseline(current, baseline, fileExists) {

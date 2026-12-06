@@ -1,3 +1,4 @@
+# Reusable workflow that withdraws the first stable release from the catalogs if it has to be pulled.
 name: Withdraw first stable release
 
 on:

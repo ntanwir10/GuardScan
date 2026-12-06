@@ -1,3 +1,4 @@
+// Verifies build attestations (SLSA provenance) for release artifacts and records the evidence.
 'use strict';
 
 const crypto = require('crypto');

@@ -1,3 +1,4 @@
+// Rules for when a release may be published to or reconciled in each distribution channel.
 'use strict';
 
 const TERMINAL_CHANNEL_STATUSES = new Set(['verified', 'failed', 'withdrawn', 'superseded']);

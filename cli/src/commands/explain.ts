@@ -1,3 +1,4 @@
+// Implements `guardscan explain`: asks the AI provider to explain a file or code target.
 import chalk from 'chalk';
 import * as fs from 'fs';
 import * as path from 'path';

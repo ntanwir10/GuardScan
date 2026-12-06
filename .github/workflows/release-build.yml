@@ -1,3 +1,4 @@
+# Reusable workflow called by the release train. Builds and signs the npm package and standalone binaries.
 name: Reusable signed release build
 
 on:

@@ -1,3 +1,4 @@
+// Implements `guardscan run`: local code review, with optional AI enhancement from the configured provider.
 import chalk from 'chalk';
 import ora from 'ora';
 import { configManager } from '../core/config';

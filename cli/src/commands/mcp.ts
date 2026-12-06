@@ -1,3 +1,4 @@
+// Implements `guardscan mcp`: serves read-only, offline scan, security and rule tools to MCP clients over stdio.
 /* eslint-disable no-console -- stdout is the MCP protocol, so diagnostics go to stderr. */
 import { spawn } from 'child_process';
 import * as fs from 'fs';

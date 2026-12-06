@@ -1,3 +1,4 @@
+# Opens and updates the release pull request with the version bump and changelog.
 name: Prepare Release Pull Request
 
 on:

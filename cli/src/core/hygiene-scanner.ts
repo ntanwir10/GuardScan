@@ -1,3 +1,4 @@
+// Checks source, config, agent-config and package.json files for payment, malware and hygiene patterns.
 import * as fs from 'fs';
 import * as path from 'path';
 import type * as TypeScript from 'typescript';

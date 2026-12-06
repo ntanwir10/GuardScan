@@ -1,3 +1,4 @@
+// Common error type and helpers for logging errors and reporting command failures consistently.
 import chalk from 'chalk';
 import { createDebugLogger } from './debug-logger';
 

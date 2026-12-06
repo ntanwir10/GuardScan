@@ -1,3 +1,4 @@
+// Decides whether a release candidate can be promoted to stable, based on soak time and canary results.
 'use strict';
 
 const semver = require('semver');

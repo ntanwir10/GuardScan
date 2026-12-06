@@ -1,3 +1,4 @@
+// Implements `guardscan init`: first-run setup that creates the config and picks an AI provider.
 import chalk from 'chalk';
 import inquirer from 'inquirer';
 import { configManager, AIProvider } from '../core/config';

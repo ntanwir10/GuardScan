@@ -1,3 +1,4 @@
+// Reads the installed version and checks the npm registry for newer releases.
 import axios from "axios";
 import chalk from "chalk";
 import * as path from "path";

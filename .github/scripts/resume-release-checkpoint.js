@@ -1,3 +1,5 @@
+// Restores a saved release checkpoint so a failed release run can continue from where it stopped.
+// Called from the release-train workflow when it resumes.
 'use strict';
 
 const crypto = require('crypto');

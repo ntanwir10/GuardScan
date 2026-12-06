@@ -1,3 +1,4 @@
+// Builds the npm tarball for a release and checks what the registry already holds for it.
 'use strict';
 
 const crypto = require('crypto');

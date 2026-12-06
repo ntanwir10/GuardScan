@@ -1,3 +1,5 @@
+// Scans staged git changes for secrets before commit.
+// Used by the pre-commit hook and the staged scan.
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import { GuardScanError } from '../utils/error-handler';

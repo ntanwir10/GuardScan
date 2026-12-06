@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// CLI entry point: defines the GuardScan program, registers every command and dispatches to the matching command module.
 
 import { Command } from "commander";
 import { applyEarlyEnvironmentFlags } from "./utils/execution-policy";

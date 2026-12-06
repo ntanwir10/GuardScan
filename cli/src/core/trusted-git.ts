@@ -1,3 +1,4 @@
+// Runs read-only git commands against a local checkout and resolves refs to commit IDs.
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 

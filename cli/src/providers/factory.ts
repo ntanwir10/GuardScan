@@ -1,3 +1,5 @@
+// Builds the configured AI provider (with its decorators) from GuardScan config and CLI options,
+// and reports provider configuration errors.
 import { AIProvider } from './base';
 import { OpenAIProvider } from './openai';
 import { ClaudeProvider } from './claude';

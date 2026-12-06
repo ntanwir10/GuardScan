@@ -1,3 +1,4 @@
+// Implements `guardscan test`: detects and runs the project's tests and reports results and coverage.
 import chalk from 'chalk';
 import ora from 'ora';
 import { testRunner } from '../core/test-runner';

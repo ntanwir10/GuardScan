@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Lint ratchet: fails if any file has more ESLint errors or warnings than eslint-baseline.json.
+// Run by `lint:ratchet`; `--write-baseline` updates the baseline.
 
 const fs = require('fs');
 const path = require('path');

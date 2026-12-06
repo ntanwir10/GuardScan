@@ -1,3 +1,4 @@
+// Builds the standalone binary artifact for one platform target and its metadata.
 'use strict';
 
 const fs = require('fs');

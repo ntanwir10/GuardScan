@@ -1,3 +1,4 @@
+// Sends prompts to OpenAI and OpenAI-compatible chat APIs and maps the replies to the shared AI provider interface.
 import OpenAI from 'openai';
 import { tokenCounter } from './token-counter';
 import { DEFAULT_MODELS, chatPricing, modelRegistry } from './model-registry';

@@ -1,3 +1,4 @@
+// Scans Dockerfiles for insecure or risky instructions.
 import * as fs from 'fs';
 import * as path from 'path';
 import { Finding } from '../utils/reporter';
