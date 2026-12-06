@@ -8,6 +8,7 @@ import yaml from 'js-yaml';
 import type * as TypeScript from 'typescript';
 import type {Finding} from '../utils/reporter';
 import {isRequirementsInventoryFile, isWithinRoot, PackageInventory, readInventoryText} from './package-inventory';
+import {gitignoreMatcher} from './scan-ignored-directories';
 
 /**
  * Dependency hygiene (unused/missing declarations) and install-script checks.
@@ -1458,7 +1459,7 @@ function analyzeInstallScripts(run: Run, inventory: PackageInventory, locks: Map
 function directoryIgnore(run: Run, directory: string): ReturnType<typeof ignore> {
   const cached = run.ignores.get(directory);
   if (cached) {return cached;}
-  const matcher = ignore();
+  const matcher = gitignoreMatcher(directory);
   try {
     const file = path.join(directory, '.gitignore');
     if (fs.lstatSync(file).isFile()) {

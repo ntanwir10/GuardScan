@@ -1,9 +1,8 @@
 // Scans source for compliance problems such as personal data handling and card numbers (GDPR, HIPAA, PCI-DSS).
 import * as fs from 'fs';
 import * as path from 'path';
-import ignore from 'ignore';
 import { readInventoryText } from './package-inventory';
-import { isGuardScanReport, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { gitignoreMatcher, isGuardScanReport, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
 import { chain } from './owasp-scanner';
 import { codeView, withFieldNames } from './source-analysis';
 
@@ -215,9 +214,7 @@ export class ComplianceChecker {
   private findCodeFiles(dir: string, onSkippedInput: () => void, reportOutputPath?: string): string[] {
     const files: string[] = [];
     // shortcut: only the repository-root .gitignore is honored (as loc-counter does); nested ones are not read.
-    // `ignore` is case-insensitive by default; match case only where the filesystem is case-sensitive (the .gitignore
-    // itself is found under another case only on a case-insensitive one).
-    const ignored = ignore({ignorecase: fs.existsSync(path.join(dir, '.GITIGNORE'))});
+    const ignored = gitignoreMatcher(dir);
     try {
       ignored.add(readInventoryText(path.join(dir, '.gitignore'), {maxBytes: 1024 * 1024, noFollow: true}));
     } catch {

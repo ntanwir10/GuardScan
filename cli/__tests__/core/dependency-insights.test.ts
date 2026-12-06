@@ -292,6 +292,18 @@ describe('JavaScript and TypeScript dependency hygiene', () => {
 
     expect(names(report, HYGIENE_RULES.missing)).toEqual(['realpkg']);
   });
+
+  it('matches .gitignore case only on a case-insensitive filesystem, as git does', async () => {
+    const root = fixture({
+      'package.json': {name: 'app', dependencies: {}},
+      '.gitignore': 'Generated/\n',
+      'generated/bundle.js': 'require("ghostpkg");\n',
+      'index.js': 'require("realpkg");\n',
+    });
+    const caseInsensitive = fs.existsSync(path.join(root, '.GITIGNORE'));
+
+    expect(names(await analyze(root), HYGIENE_RULES.missing)).toEqual(caseInsensitive ? ['realpkg'] : ['ghostpkg', 'realpkg']);
+  });
 });
 
 describe('JavaScript review follow-ups', () => {

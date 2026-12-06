@@ -1,5 +1,6 @@
 import { LOCCounter, normalizeGlobPatternForPlatform, normalizeRelativePathForPlatform } from '../../src/core/loc-counter';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as braceExpansion from '@isaacs/brace-expansion';
 import tinyglobby = require('tinyglobby');
@@ -367,6 +368,25 @@ const y = 2;`;
       const result = await counter.count([target]);
 
       expect(result.fileBreakdown).toEqual([]);
+    });
+
+    it('matches .gitignore case only on a case-insensitive filesystem, as git does', async () => {
+      const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'loc-case-')));
+      const originalCwd = process.cwd();
+      try {
+        fs.writeFileSync(path.join(root, '.gitignore'), 'Generated/\n');
+        fs.mkdirSync(path.join(root, 'generated'));
+        fs.writeFileSync(path.join(root, 'generated', 'out.js'), 'const x = 1;\n');
+        fs.writeFileSync(path.join(root, 'index.js'), 'const y = 2;\n');
+        const caseInsensitive = fs.existsSync(path.join(root, '.GITIGNORE'));
+        process.chdir(root);
+        const result = await new LOCCounter().count(['**/*.js']);
+        expect(result.fileBreakdown.map(file => file.path).sort())
+          .toEqual(caseInsensitive ? ['index.js'] : ['generated/out.js', 'index.js']);
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(root, {recursive: true, force: true});
+      }
     });
   });
 
