@@ -1,3 +1,4 @@
+// Caches AI provider responses on disk so repeated prompts skip a paid call.
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';

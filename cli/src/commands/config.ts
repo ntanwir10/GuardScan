@@ -1,3 +1,4 @@
+// Implements `guardscan config`: interactively views and edits the AI provider, model and other settings.
 import chalk from "chalk";
 import inquirer from "inquirer";
 import { configManager, AIProvider, Config } from "../core/config";

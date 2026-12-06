@@ -1,3 +1,4 @@
+// Compares scan findings with a saved baseline and marks each as new, unchanged or updated.
 import * as fs from 'fs';
 import * as path from 'path';
 import { GuardScanError } from '../utils/error-handler';

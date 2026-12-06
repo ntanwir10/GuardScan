@@ -1,3 +1,4 @@
+// Builds and unpacks the size-limited archives that carry release files between workflow jobs.
 'use strict';
 
 const crypto = require('crypto');

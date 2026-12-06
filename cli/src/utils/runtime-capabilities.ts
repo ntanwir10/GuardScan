@@ -1,3 +1,4 @@
+// Probes which optional runtime features are available; backs `guardscan capabilities`.
 import { AccurateTokenCounter, TokenCountResult } from '../providers/token-counter';
 
 export const RUNTIME_CAPABILITY_SCHEMA = 'guardscan.runtime-capabilities.v1';

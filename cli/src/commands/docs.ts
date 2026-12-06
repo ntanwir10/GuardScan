@@ -1,3 +1,4 @@
+// Implements `guardscan docs`: generates documentation for the repository with the configured AI provider.
 import chalk from 'chalk';
 import { configManager } from '../core/config';
 import { repositoryManager } from '../core/repository';

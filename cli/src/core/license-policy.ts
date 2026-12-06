@@ -1,3 +1,4 @@
+// Loads a project's license allow and deny policy and checks dependency licenses against it.
 import * as fs from 'fs';
 import * as yaml from 'js-yaml';
 import { GuardScanError } from '../utils/error-handler';

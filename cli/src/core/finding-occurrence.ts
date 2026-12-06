@@ -1,3 +1,4 @@
+// Builds stable identities for findings so the baseline and suppression features can match them across scans.
 import { createHash } from 'node:crypto';
 import type { ScanEngineResult, ScanFinding } from './scan-engine';
 import type { Finding } from '../utils/reporter';

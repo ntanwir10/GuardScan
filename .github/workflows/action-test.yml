@@ -1,3 +1,4 @@
+# Pull-request check that runs the root GuardScan GitHub Action against an offline fixture.
 name: Action test
 
 on:

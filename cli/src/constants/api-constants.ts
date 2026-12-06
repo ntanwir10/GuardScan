@@ -1,3 +1,4 @@
+// Timeouts and URLs used when calling external HTTP APIs, such as the version check.
 export const API_CONSTANTS = {
   VERSION_CHECK_TIMEOUT: 3000,
   API_CLIENT_TIMEOUT: 10000,

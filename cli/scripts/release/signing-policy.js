@@ -1,3 +1,4 @@
+// The release signing policy and the signatures and providers each policy requires.
 'use strict';
 
 // Committed and attested on purpose: changing the policy needs a reviewed PR and a new onboarding attestation.

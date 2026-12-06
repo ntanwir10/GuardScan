@@ -1,3 +1,4 @@
+// Computes code metrics such as complexity and function length, and reports files that exceed thresholds.
 import * as fs from 'fs';
 import { analyzeSource, findSourceFiles, languageOf, SourceAnalysis } from './source-analysis';
 

@@ -1,3 +1,4 @@
+// Runs performance tools such as k6 and Lighthouse and compares the results with earlier runs.
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';

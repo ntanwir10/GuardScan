@@ -1,3 +1,4 @@
+// Plans the actions that bring each channel in line with the release record, including rollback and first-release withdrawal.
 'use strict';
 
 const semver = require('semver');

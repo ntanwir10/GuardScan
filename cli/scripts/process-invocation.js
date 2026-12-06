@@ -1,3 +1,4 @@
+// Works out the executable and arguments to spawn for a tool such as npm or yarn, including on Windows.
 'use strict';
 
 const fs = require('fs');

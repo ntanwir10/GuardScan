@@ -1,3 +1,4 @@
+// Queries the OSV API for known vulnerabilities in a set of dependency coordinates.
 import { DependencyCoordinate } from './package-inventory';
 import { isAllowedNetworkEndpoint, readBoundedResponseBody } from './bounded-response';
 

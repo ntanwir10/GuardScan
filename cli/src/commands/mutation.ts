@@ -1,3 +1,4 @@
+// Implements `guardscan mutation`: runs mutation testing and prints the mutation score report.
 import chalk from 'chalk';
 import ora from 'ora';
 import { mutationTester, MutationConfig } from '../core/mutation-tester';

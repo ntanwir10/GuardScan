@@ -2,6 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://guardscancli.vercel.app/schemas/guardscan.release-state.v1.schema.json",
   "title": "GuardScan release publication state",
+  "description": "Validates the legacy per-channel release publication state record read by the release scripts.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "version", "tag", "commit", "updatedAt", "channels"],

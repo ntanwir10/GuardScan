@@ -1,3 +1,4 @@
+// Creates and checks the pointer to the canonical release payload, so every job uses the same files.
 'use strict';
 
 const crypto = require('crypto');

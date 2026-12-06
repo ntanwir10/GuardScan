@@ -2,6 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://guardscancli.vercel.app/schemas/guardscan.release-checkpoint.v1.schema.json",
   "title": "GuardScan deterministic release checkpoint",
+  "description": "Validates the deterministic checkpoint of release files and archive written by the release checkpoint script.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "version", "tag", "commit", "createdAt", "producer", "archive", "files"],

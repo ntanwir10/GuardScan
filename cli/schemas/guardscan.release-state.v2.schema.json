@@ -2,6 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://guardscancli.vercel.app/schemas/guardscan.release-state.v2.schema.json",
   "title": "GuardScan materialized append-only release state",
+  "description": "Validates the release state materialized from the append-only event log, produced by the release ledger scripts.",
   "type": "object",
   "additionalProperties": false,
   "required": [

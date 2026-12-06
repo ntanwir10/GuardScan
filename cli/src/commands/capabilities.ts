@@ -1,3 +1,4 @@
+// Implements `guardscan capabilities`: reports which optional runtime features (such as token counting) are available.
 import { Command } from 'commander';
 import { collectRuntimeCapabilities } from '../utils/runtime-capabilities';
 

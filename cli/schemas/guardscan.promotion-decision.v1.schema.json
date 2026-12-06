@@ -2,6 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://guardscancli.vercel.app/schemas/guardscan.promotion-decision.v1.schema.json",
   "title": "GuardScan machine promotion decision",
+  "description": "Validates the machine decision on promoting a release candidate to stable, produced by the release promotion script and read by recovery and publication.",
   "type": "object",
   "additionalProperties": false,
   "required": [

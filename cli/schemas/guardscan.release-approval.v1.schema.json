@@ -2,6 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://guardscancli.vercel.app/schemas/guardscan.release-approval.v1.schema.json",
   "title": "GuardScan stable release promotion approval",
+  "description": "Validates the recorded approval for promoting a specific release to stable, checked by the release governance scripts.",
   "type": "object",
   "additionalProperties": false,
   "required": [

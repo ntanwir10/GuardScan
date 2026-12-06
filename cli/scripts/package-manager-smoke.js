@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Installs the packed tarball with npm, pnpm, yarn or bun and runs it, to prove the package works under each.
+// Run by `test:package-manager` and the canary workflow.
 'use strict';
 
 const fs = require('fs');

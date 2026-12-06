@@ -1,3 +1,5 @@
+// Runs every scanner over a repository and merges their findings into one scan result.
+// Used by the scan command.
 import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';

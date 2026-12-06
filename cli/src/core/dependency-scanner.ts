@@ -1,3 +1,4 @@
+// Looks up known vulnerabilities for a project's dependencies, using OSV data and the CISA KEV catalog.
 import { createHash } from 'crypto';
 import semver from 'semver';
 import { fromVector } from 'ae-cvss-calculator';

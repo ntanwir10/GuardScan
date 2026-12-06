@@ -1,3 +1,4 @@
+// Records and validates canary reports: one install-and-run result per target for a release candidate.
 'use strict';
 
 const crypto = require('crypto');

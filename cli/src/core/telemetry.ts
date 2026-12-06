@@ -1,3 +1,4 @@
+// Queues usage events in a local outbox and sends them in batches to the telemetry endpoint, unless telemetry is off or suppressed.
 import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";
