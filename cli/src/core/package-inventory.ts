@@ -204,8 +204,9 @@ export function isWithinRoot(root: string, candidate: string): boolean {
   return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
 }
 
-function findInventoryFiles(root: string, errors: PackageInventoryError[]): string[] {
-  const scope = walkScope(root);
+/** `scoped: false` keeps nested repositories and ignored directories, for workspace discovery only. */
+function findInventoryFiles(root: string, errors: PackageInventoryError[], scoped = true): string[] {
+  const scope = scoped ? walkScope(root) : undefined;
   const files: string[] = [];
   const visit = (directory: string): void => {
     let entries: fs.Dirent[];
@@ -243,7 +244,7 @@ function findInventoryFiles(root: string, errors: PackageInventoryError[]): stri
         continue;
       }
       if (entry.isDirectory()) {
-        if (!scope.skipsDirectory(absolute)) {visit(absolute);}
+        if (!scope?.skipsDirectory(absolute)) {visit(absolute);}
       } else if (entry.isFile() && isTargetInventoryFile(absolute)) {
         files.push(absolute);
       }
@@ -421,7 +422,8 @@ function yarnWorkspaceManifestDirectories(
     if (!data) {return remember(new Set());}
     const patterns = yarnWorkspacePatterns(data);
     const directories = new Set<string>();
-    for (const file of findInventoryFiles(root, []).filter(candidate => path.basename(candidate) === 'package.json')) {
+    // A workspace member is part of this lockfile's install even when it is a submodule or ignored checkout.
+    for (const file of findInventoryFiles(root, [], false).filter(candidate => path.basename(candidate) === 'package.json')) {
       const directory = path.relative(lockDirectory, path.dirname(file)).split(path.sep).join('/');
       if (directory && !directory.startsWith('../') && patterns.some(pattern => yarnWorkspacePatternMatches(pattern, directory))) {
         directories.add(directory);
