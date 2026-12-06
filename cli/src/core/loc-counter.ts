@@ -5,7 +5,7 @@ import {expandGlobPattern, normalizeGlobPatternForPlatform} from './glob-pattern
 import globParent from 'glob-parent';
 import {glob, isDynamicPattern} from 'tinyglobby';
 import ignore from 'ignore';
-import { isPythonVirtualEnvironment } from './scan-ignored-directories';
+import { gitignoreMatcher, isPythonVirtualEnvironment } from './scan-ignored-directories';
 
 const LOC_IGNORED_DIRECTORIES = new Set([
   'node_modules', '.git', 'dist', 'build', 'coverage',
@@ -104,7 +104,7 @@ export class LOCCounter {
   private ignoreMatcher: ReturnType<typeof ignore>;
 
   constructor() {
-    this.ignoreMatcher = ignore();
+    this.ignoreMatcher = gitignoreMatcher(process.cwd());
     this.loadIgnorePatterns();
   }
 
