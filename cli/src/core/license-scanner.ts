@@ -849,7 +849,7 @@ export class LicenseScanner {
         ? this.checkLicenseConflict(alternative, finding.license)
         : dependency === 'Apache-2.0' && !versions[index]!.includes(3)
           ? {
-            reason: `${alternative} (GPL-2.0 only) and Apache-2.0 are incompatible`,
+            reason: `${alternative} and Apache-2.0 are incompatible`,
             severity: 'critical' as const,
             recommendation: 'Upgrade the project to GPL-3.0 (or GPL-2.0-or-later) or remove the Apache-2.0 dependency',
           }

@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
-import { codeView, withFieldNames } from './source-analysis';
+import { codeView, languageOf, withFieldNames } from './source-analysis';
 
 const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // Route definitions, matched on the code view (comments and string bodies blanked, quotes kept). A dotted call is a
@@ -343,7 +343,10 @@ export class APIScanner {
   private scanNextRoute(file: string, content: string, route: string): APIFinding[] {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
-    const codeLines = codeView(content, file).split('\n');
+    // Brace counting needs strings and comments masked: `.mjs` lexes as JS; JSX files keep the declaration boundary.
+    const lexFile = file.replace(/\.mjs$/i, '.js');
+    const countBraces = languageOf(lexFile) !== undefined;
+    const codeLines = countBraces ? codeView(content, lexFile).split('\n') : [];
     const direct = lines.flatMap((line, index) => {
       const method = NEXT_HANDLER.exec(line)?.[1];
       return method ? [{method, index}] : [];
@@ -369,16 +372,20 @@ export class APIScanner {
           handlers.push({method: exported, index: exportIndex, context: exportMatch[0]});
           continue;
         }
-        // The handler ends where its braces balance; a brace-less arrow body ends at the next top-level declaration.
-        let depth = 0;
+        // The handler ends where its braces and parentheses balance (so `{ params }` inside a still-open parameter
+        // list is not the body); a brace-less arrow body ends at the next top-level declaration.
+        let braces = 0;
+        let parens = 0;
         let opened = false;
         let end = lines.length;
         for (let i = start; i < lines.length; i++) {
           if (!opened && i > start && TOP_LEVEL_DECLARATION.test(lines[i])) {end = i; break;}
+          if (!countBraces) {continue;}
           for (const ch of codeLines[i] ?? '') {
-            if (ch === '{') {depth++; opened = true;} else if (ch === '}') {depth--;}
+            if (ch === '{') {braces++; opened = true;} else if (ch === '}') {braces--;}
+            else if (ch === '(') {parens++;} else if (ch === ')') {parens--;}
           }
-          if (opened && depth <= 0) {end = i + 1; break;}
+          if (opened && braces <= 0 && parens <= 0) {end = i + 1; break;}
         }
         handlers.push({method: exported, index: start, context: lines.slice(start, end).join('\n')});
       }

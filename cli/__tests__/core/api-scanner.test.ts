@@ -115,6 +115,40 @@ describe('Next.js App Router route handlers', () => {
     expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
   });
 
+  it('reads past braces in a multiline parameter list to the handler body', async () => {
+    write('app/api/params/route.ts', [
+      'async function handler(',
+      '  req: Request,',
+      '  { params }: { params: Promise<{ id: string }> },',
+      ') {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '  return new Response(null);',
+      '}',
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
+  it.each(['mjs', 'tsx'])('does not let a brace in a string stretch a .%s handler over its protected neighbour', async ext => {
+    write(`app/api/marker-${ext}/route.${ext}`, [
+      'async function remove(req) {',
+      "  const marker = '{';",
+      '  return new Response(marker);',
+      '}',
+      'async function other(req) {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      'export { remove as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([1]);
+  });
+
   it('reports each exported method as its own endpoint with the derived path', async () => {
     write('app/api/users/route.ts', [
       'export async function GET(req: Request) {',
