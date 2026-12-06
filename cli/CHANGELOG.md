@@ -5,6 +5,25 @@ All notable changes to GuardScan will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0](https://github.com/ntanwir10/GuardScan/compare/v1.2.0...v1.3.0) (2026-12-06)
+
+
+### Features
+
+* **cli:** add --format html to scan and security ([#90](https://github.com/ntanwir10/GuardScan/issues/90)) ([c108373](https://github.com/ntanwir10/GuardScan/commit/c10837304e2b93c10e5f3664de84af9ccefc57cb))
+* **cli:** add an MCP server mode (guardscan mcp) ([#91](https://github.com/ntanwir10/GuardScan/issues/91)) ([88525df](https://github.com/ntanwir10/GuardScan/commit/88525df303db52a70818ddfd4d413a64f15dd7db))
+* **cli:** check AI explanations against the cited code ([#92](https://github.com/ntanwir10/GuardScan/issues/92)) ([78f541e](https://github.com/ntanwir10/GuardScan/commit/78f541e7b0cb8a1cd45694aeb120fef044c887a7))
+* **cli:** license allow and deny policy ([#94](https://github.com/ntanwir10/GuardScan/issues/94)) ([a9f88e8](https://github.com/ntanwir10/GuardScan/commit/a9f88e89d5a213ae7105de178689550f0aaaf057))
+* **cli:** review dependency changes against a base ref ([#88](https://github.com/ntanwir10/GuardScan/issues/88)) ([c776fe0](https://github.com/ntanwir10/GuardScan/commit/c776fe0ea55706b79f040ce6247b6226b44bc093))
+
+
+### Bug Fixes
+
+* **cli:** address review findings on license, API and compliance scanners ([#98](https://github.com/ntanwir10/GuardScan/issues/98)) ([924da73](https://github.com/ntanwir10/GuardScan/commit/924da73a0db3188814f8f4dd8f155805e12cb8cf))
+* **cli:** cut false high and critical findings from the heuristic scanners ([#85](https://github.com/ntanwir10/GuardScan/issues/85)) ([369f1c1](https://github.com/ntanwir10/GuardScan/commit/369f1c1a0078c376f8fcc44c5bf1731bd3edd8db))
+* **cli:** post-1.2 follow-ups ([#93](https://github.com/ntanwir10/GuardScan/issues/93)) ([c088e50](https://github.com/ntanwir10/GuardScan/commit/c088e50347492f8b114a377a18221e3be18c52c2))
+* **deps:** resolve npm audit advisories blocking CI ([#96](https://github.com/ntanwir10/GuardScan/issues/96)) ([dd3398e](https://github.com/ntanwir10/GuardScan/commit/dd3398e31c303c54c69e20177a098dace5fe76a0))
+
 ## [1.2.0](https://github.com/ntanwir10/GuardScan/compare/v1.1.2...v1.2.0) (2026-11-29)
 
 
