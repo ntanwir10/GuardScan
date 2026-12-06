@@ -92,7 +92,7 @@ docker run --rm \
     npm install -g /tmp/guardscan.tgz
     guardscan --version
     echo 'Testing AST parsing...'
-    guardscan security --files 'sample.ts' --no-telemetry || {
+    guardscan security --files 'sample.ts' || {
       # Security scan may find issues, that's OK
       # We just want to verify it doesn't fail with 'Cannot find module typescript'
       if grep -q 'Cannot find module.*typescript' /dev/stderr 2>/dev/null; then
@@ -124,7 +124,7 @@ docker run --rm \
     # Temporarily remove typescript to test error handling
     npm uninstall -g typescript 2>/dev/null || true
     # This should fail gracefully with a helpful message
-    guardscan security --files 'sample.ts' --no-telemetry 2>&1 | grep -q 'TypeScript is required' && {
+    guardscan security --files 'sample.ts' 2>&1 | grep -q 'TypeScript is required' && {
       echo '✓ Helpful error message displayed'
       exit 0
     } || {

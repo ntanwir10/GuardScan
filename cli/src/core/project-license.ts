@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { parse as parseToml } from 'smol-toml';
 import { readInventoryText } from './package-inventory';
@@ -8,7 +9,7 @@ export interface ProjectLicense {
   /** SPDX identifier or expression as declared, or `proprietary` when none is. */
   license: string;
   projectType: ProjectType;
-  source: 'config' | 'package.json' | 'pyproject.toml' | 'Cargo.toml' | 'composer.json' | 'assumed';
+  source: 'config' | 'package.json' | 'pyproject.toml' | 'Cargo.toml' | 'composer.json' | 'pom.xml' | 'gemspec' | 'assumed';
   /** True when no license was declared and `proprietary` is only a default. */
   assumed: boolean;
 }
@@ -47,7 +48,7 @@ function fromPackageJson(data: Record<string, unknown>): string | undefined {
   const license = data.license;
   if (Array.isArray(data.licenses) && license === undefined) {
     const types = data.licenses.map(item => text(record(item)?.type)).filter((item): item is string => !!item);
-    return types.length ? `(${types.join(' OR ')})` : undefined;
+    return types.length ? (types.length === 1 ? types[0] : `(${types.join(' OR ')})`) : undefined;
   }
   return text(license) ?? text(record(license)?.type);
 }
@@ -66,6 +67,56 @@ function fromComposer(data: Record<string, unknown>): string | undefined {
     return ids.length ? (ids.length === 1 ? ids[0] : `(${ids.join(' OR ')})`) : undefined;
   }
   return text(license);
+}
+
+/** Drops XML comments in one pass; an unterminated comment drops the rest. */
+function stripXmlComments(raw: string): string {
+  let out = '';
+  let from = 0;
+  for (;;) {
+    const open = raw.indexOf('<!--', from);
+    if (open < 0) {return out + raw.slice(from);}
+    out += raw.slice(from, open);
+    const close = raw.indexOf('-->', open + 4);
+    if (close < 0) {return out;}
+    from = close + 3;
+  }
+}
+
+/** pom.xml: `<licenses><license><name>`; SPDX-looking names win, else the first name. Bounded text scan, no XML parser. */
+function fromPom(source: string): string | undefined {
+  const raw = stripXmlComments(source);
+  const start = raw.indexOf('<licenses>');
+  const end = start < 0 ? -1 : raw.indexOf('</licenses>', start);
+  if (end < 0) {return undefined;}
+  const names: string[] = [];
+  // One bounded capture, trimmed in code: no overlapping quantifiers to backtrack on.
+  for (const match of raw.slice(start, end).replace(/<!\[CDATA\[([^\]]{0,300})\]\]>/g, '$1').matchAll(/<name>([^<]{0,300})<\/name>/g)) {
+    const name = match[1].trim();
+    if (name) {names.push(name);}
+    if (names.length >= 10) {break;}
+  }
+  const spdx = names.filter(name => /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(name));
+  return spdx.length ? (spdx.length === 1 ? spdx[0] : `(${spdx.join(' OR ')})`) : names[0];
+}
+
+/** *.gemspec: `spec.license = 'MIT'` or `spec.licenses = ['MIT', 'Apache-2.0']`. */
+function fromGemspec(source: string): string | undefined {
+  // Ruby comments run to end of line; a `#` inside a license string is not a real case.
+  const raw = source.replace(/^[ \t]*#.*$/gm, '').replace(/[ \t]#[^\n'"]*$/gm, '');
+  const list = /\.licenses\s*=\s*\[([^\]]{0,500})\]/.exec(raw)?.[1];
+  const ids = list
+    ? [...list.matchAll(/(['"])([^'"\n]{1,100})\1/g)].map(match => match[2].trim()).filter(Boolean)
+    : [/\.license\s*=\s*(['"])([^'"\n]{1,100})\1/.exec(raw)?.[2]?.trim() ?? ''].filter(Boolean);
+  return ids.length ? (ids.length === 1 ? ids[0] : `(${ids.join(' OR ')})`) : undefined;
+}
+
+function gemspecName(repoPath: string): string | undefined {
+  try {
+    return fs.readdirSync(repoPath).filter(name => name.endsWith('.gemspec')).sort()[0];
+  } catch {
+    return undefined;
+  }
 }
 
 // Only a GPL-family project license can absorb strong-copyleft dependencies; permissive and other licenses
@@ -89,6 +140,12 @@ export function resolveProjectLicense(repoPath: string, override?: string): Proj
     ['pyproject.toml', () => { const data = toml(repoPath, 'pyproject.toml'); return data && fromPyproject(data); }],
     ['Cargo.toml', () => text(record(toml(repoPath, 'Cargo.toml')?.package)?.license)],
     ['composer.json', () => { const data = json(repoPath, 'composer.json'); return data && fromComposer(data); }],
+    ['pom.xml', () => { const raw = readManifest(repoPath, 'pom.xml'); return raw === undefined ? undefined : fromPom(raw); }],
+    ['gemspec', () => {
+      const name = gemspecName(repoPath);
+      const raw = name && readManifest(repoPath, name);
+      return raw ? fromGemspec(raw) : undefined;
+    }],
   ];
   for (const [source, read] of candidates) {
     const license = read();
@@ -100,6 +157,6 @@ export function resolveProjectLicense(repoPath: string, override?: string): Proj
 /** One-line notice for a defaulted license; undefined when the license was declared. */
 export function projectLicenseNotice(resolved: ProjectLicense): string | undefined {
   return resolved.assumed
-    ? 'No project license declared (package.json, pyproject.toml, Cargo.toml, composer.json or the projectLicense setting); assuming proprietary for license checks.'
+    ? 'No project license declared (package.json, pyproject.toml, Cargo.toml, composer.json, pom.xml, *.gemspec or the projectLicense setting); assuming proprietary for license checks.'
     : undefined;
 }

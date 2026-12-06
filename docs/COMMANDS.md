@@ -130,7 +130,7 @@ Options:
   --no-cloud                 Deprecated alias for --offline
   --cve                      Opt in to exact-version dependency vulnerability
                              scanning
-  --allow-partial            Allow incomplete CVE coverage
+  --allow-partial            Allow incomplete scanner or CVE coverage
   -h, --help                 display help for command
 ```
 
@@ -244,7 +244,7 @@ Options:
 - An index with unmerged paths, a directory outside a Git work tree, or a Git failure exits `2`.
 - `--staged` cannot be combined with `--files`, `--licenses`, `--cve`, `--ai-fix`, or `--interactive`.
 
-License checks (`--licenses` on `scan` and `security`, and `sbom`) judge dependencies against the project's own license: the `projectLicense` setting in the configuration file if set, else the license declared in `package.json`, `pyproject.toml`, `Cargo.toml`, or `composer.json`. With none declared, GuardScan warns and assumes `proprietary`. When license scanning runs, the license it used is recorded in the `licenses` scanner metadata of the scan results.
+License checks (`--licenses` on `scan` and `security`, and `sbom`) judge dependencies against the project's own license: the `projectLicense` setting in the configuration file if set, else the license declared in `package.json`, `pyproject.toml`, `Cargo.toml`, `composer.json`, `pom.xml` (`<licenses>`), or a `*.gemspec`. A GPL-family project is also checked against GPL and AGPL dependencies by version (a GPL-2.0-only dependency in a GPL-3.0 project is an incompatibility; `-or-later` forms are honored). With none declared, GuardScan warns and assumes `proprietary`. When license scanning runs, the license it used is recorded in the `licenses` scanner metadata of the scan results.
 
 Line checks run in the same `secrets` scanner task and are told apart by rule ID. Rules are chosen by file extension: JS/TS (`.js`, `.jsx`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.mts`, `.cts`), Python (`.py`), Ruby (`.rb`), PHP (`.php`), Go (`.go`), and Java (`.java`). The first two rules apply to every text file.
 

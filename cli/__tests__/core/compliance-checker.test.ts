@@ -44,6 +44,23 @@ describe('ComplianceChecker GDPR identification numbers', () => {
   });
 });
 
+describe('ComplianceChecker .gitignore handling', () => {
+  it('skips gitignored files and directories but still scans the rest', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'compliance-ignore-'));
+    try {
+      const code = 'const user = { passport_number: input.passport };\n';
+      fs.mkdirSync(path.join(root, 'generated'));
+      fs.writeFileSync(path.join(root, '.gitignore'), 'generated/\n*.local.js\n');
+      for (const file of ['generated/a.js', 'secret.local.js', 'kept.js']) {fs.writeFileSync(path.join(root, file), code);}
+      const reports = await new ComplianceChecker().check(root);
+      const files = [...new Set(reports.flatMap(report => report.violations).map(v => path.relative(root, v.file)))];
+      expect(files).toEqual(['kept.js']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('ComplianceChecker on long lines', () => {
   const EMAIL_REGEX = /(email|e-mail).*[:=]\s*[^\s]+@[^\s]+/i;
 
