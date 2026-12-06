@@ -72,7 +72,9 @@ async function runScanner(command: 'scan' | 'security', extra: string[], minSeve
     if (!fs.existsSync(report) || fs.statSync(report).size > MAX_REPORT_BYTES) {
       return failure(`GuardScan ${command} did not produce a report.\n${stderr.trim()}`.trim());
     }
-    const envelope = JSON.parse(fs.readFileSync(report, 'utf8')) as { security?: { findings?: { severity: string }[]; scanners?: Record<string, unknown>[] } };
+    const envelope = JSON.parse(fs.readFileSync(report, 'utf8')) as { security?: { findings?: { severity: string }[]; scanners?: Record<string, unknown>[] };
+      quality?: { checks?: { smells?: { data?: { severity: string }[] }; metrics?: { data?: Record<string, unknown>[] } } };
+      policy?: { status?: string } };
     const findings = envelope.security?.findings;
     if (Array.isArray(findings) && envelope.security) {
       const floor = minSeverity ? SEVERITIES.indexOf(minSeverity as typeof SEVERITIES[number]) : SEVERITIES.length - 1;
@@ -82,7 +84,22 @@ async function runScanner(command: 'scan' | 'security', extra: string[], minSeve
       envelope.security.scanners = envelope.security.scanners?.map(({ findings: _findings, ...scanner }) => scanner);
       Object.assign(envelope.security, { findingsReturned: envelope.security.findings.length, findingsMatching: kept.length });
     }
-    return ok(envelope);
+    // Quality issues follow the same severity filter and budget; per-file issue lists are omitted.
+    const checks = envelope.quality?.checks;
+    const floor = minSeverity ? SEVERITIES.indexOf(minSeverity as typeof SEVERITIES[number]) : SEVERITIES.length - 1;
+    if (Array.isArray(checks?.smells?.data)) {
+      const kept = checks.smells.data.filter(smell => SEVERITIES.indexOf(smell.severity as typeof SEVERITIES[number]) <= floor);
+      checks.smells.data = kept.slice(0, MAX_FINDINGS);
+      Object.assign(checks.smells, { dataMatching: kept.length });
+    }
+    if (Array.isArray(checks?.metrics?.data)) {
+      const all = checks.metrics.data;
+      checks.metrics.data = all.slice(0, MAX_FINDINGS).map(({ issues: _issues, ...metric }) => metric);
+      Object.assign(checks.metrics, { dataMatching: all.length });
+    }
+    const result = ok(envelope);
+    // An incomplete scan keeps its diagnostic report but must not look successful.
+    return envelope.policy?.status === 'operational-failed' ? { ...result, isError: true } : result;
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

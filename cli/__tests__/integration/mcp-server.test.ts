@@ -105,6 +105,36 @@ const f=globalThis.fetch;globalThis.fetch=(...a)=>{note('fetch');return f(...a);
     } finally { await client.close(); fs.rmSync(big, { recursive: true, force: true }); }
   });
 
+  it('limits scan quality issues', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-mcp-q-'));
+    fs.writeFileSync(path.join(dir, 'package.json'), '{"name":"q","version":"1.0.0"}\n');
+    for (let i = 0; i < 230; i++) {fs.writeFileSync(path.join(dir, `q${i}.js`), `function f${i}() { var unused${i} = 1; return 2; }\n`);}
+    const client = new ClientV2({ name: 'conformance-v2', version: '1.0.0' });
+    await client.connect(new StdioV2({ command: process.execPath, args: [cli, 'mcp'], cwd: dir, env, stderr: 'ignore' }));
+    try {
+      const call = (name: string, args: Record<string, unknown>) => (client as never as Caller).callTool({ name, arguments: args });
+      const full = JSON.parse(textOf(await call('scan', {})).text).quality.checks;
+      expect(full.smells.data.length).toBeLessThanOrEqual(200);
+      expect(full.metrics.data.length).toBeLessThanOrEqual(200);
+      const critical = JSON.parse(textOf(await call('scan', { minSeverity: 'critical' })).text).quality.checks;
+      expect(critical.smells.data).toHaveLength(0);
+    } finally { await client.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('flags an operational scan failure as a tool error', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-mcp-fail-'));
+    const homeEnv = { ...env, GUARDSCAN_HOME: home };
+    spawnSync(process.execPath, [cli, 'config', '--telemetry', 'false'], { cwd: repository, env: homeEnv });
+    fs.appendFileSync(path.join(home, '.guardscan', 'config.yml'), 'customRules:\n  enabled: true\n  required: true\n');
+    const client = new ClientV2({ name: 'conformance-v2', version: '1.0.0' });
+    await client.connect(new StdioV2({ command: process.execPath, args: [cli, 'mcp'], cwd: repository, env: homeEnv, stderr: 'ignore' }));
+    try {
+      const result = textOf(await (client as never as Caller).callTool({ name: 'security', arguments: {} }));
+      expect(JSON.parse(result.text).policy.status).toBe('operational-failed');
+      expect(result.isError).toBe(true);
+    } finally { await client.close(); fs.rmSync(home, { recursive: true, force: true }); }
+  });
+
   it('drops a deleted repository rule on the next list_rules call', async () => {
     const rules = path.join(repository, '.guardscan', 'rules');
     fs.mkdirSync(rules, { recursive: true });
