@@ -70,6 +70,7 @@ When several results apply in one run, the highest code wins. Use `--ci` to opt 
 - [`update`](#guardscan-update)
 - [`uninstall`](#guardscan-uninstall)
 - [`hook`](#guardscan-hook)
+- [`mcp`](#guardscan-mcp)
 
 ### `guardscan update`
 
@@ -340,6 +341,35 @@ The block fails closed: any status above `2`, including `127` when `guardscan` i
 - `status` prints the hook path, whether the block is installed, and, when it is, the threshold (`Fail on: medium`, or `Fail on: high (default)`).
 
 None of these commands runs the hook or changes repository state through Git.
+
+### `guardscan mcp`
+
+```text
+Usage: guardscan mcp
+
+Serve read-only offline scan, security, and rule tools over MCP (stdio)
+```
+
+Runs a [Model Context Protocol](https://modelcontextprotocol.io) server on stdin and stdout, for an MCP client such as an editor or coding agent. It serves the 2026-07-28 revision and, for older clients, 2025-11-25. Logs go to stderr only.
+
+```json
+{ "mcpServers": { "guardscan": { "command": "guardscan", "args": ["mcp"] } } }
+```
+
+Run the client from the repository root: the working directory is the working tree the tools scan.
+
+| Tool | What it does |
+|---|---|
+| `explain_rule` | Describes one rule by `id`. |
+| `list_rules` | Lists the built-in and `.guardscan/rules` custom rules, sorted by id. |
+| `scan` | The offline `guardscan scan` report (JSON). Optional `minSeverity`. |
+| `security` | The offline `guardscan security` report (JSON). Optional `files` and `minSeverity`. |
+
+- Every tool is read-only. `scan` and `security` run as `--offline` child processes: no network, no CVE lookup, no AI, no telemetry, and no project code. There are no network tools.
+- `files` accepts relative paths and globs only. Absolute paths, `..` segments, and values starting with `-` are rejected, and the scanners' existing symlink rules still apply.
+- Invalid input returns a tool error (`isError`), not a protocol error.
+- Reports use GuardScan's existing redaction, so they never contain raw secret values. Each report returns at most 200 findings; `findingsMatching` gives the full count.
+- The server SDK loads only for this command.
 
 ### `guardscan test`
 

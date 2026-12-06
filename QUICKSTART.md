@@ -31,6 +31,7 @@ guardscan update                Update through the owning package manager (--che
 guardscan uninstall             Uninstall through the owning package manager; keeps local data
 guardscan security              Local heuristic security checks (--staged: staged secrets, lint and code patterns)
 guardscan hook                  Install, remove or check the pre-commit staged scan
+guardscan mcp                   Serve offline scan, security and rule tools to MCP clients over stdio
 guardscan scan                  Security, quality and SBOM scan in parallel
 guardscan vuln                  Exact-version dependency vulnerabilities via OSV (aliases: cve, audit)
 guardscan run                   Local review with optional AI enrichment
