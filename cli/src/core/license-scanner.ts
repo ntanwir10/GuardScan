@@ -63,6 +63,16 @@ export interface LicenseScanOptions {
   networkIsolation?: boolean;
   /** Reuse a caller-owned inventory when vulnerability and SBOM work share a run. */
   inventory?: PackageInventory;
+  /** The project's own license; GPL-family versions are checked against each dependency. */
+  projectLicense?: string;
+}
+
+/** GPL/AGPL license as the set of versions it permits (`-only` is one version, `-or-later` runs up to 3). */
+function gplVersions(license: string): number[] | undefined {
+  const match = /^A?GPL-([123])(?:\.0)?(-only|-or-later|\+)?$/i.exec(license.trim().replace(/^\(([^()]*)\)$/, '$1').trim());
+  if (!match) {return undefined;}
+  const from = Number(match[1]);
+  return match[2] && match[2].toLowerCase() !== '-only' ? [1, 2, 3].filter(v => v >= from) : [from];
 }
 
 export type SBOMDocument = Spdx23Document | CycloneDx17Document;
@@ -222,10 +232,16 @@ export class LicenseScanner {
     // Calculate risk for each finding
     findings.forEach(finding => {
       finding.risk = this.calculateRisk(finding.license, finding.category, projectType, options.offline === true);
+      if (options.offline === true && finding.risk === 'medium' && finding.license === 'Unknown') {
+        finding.description += ' (license could not be resolved offline)';
+      }
     });
 
     // Check compatibility
-    const compatibilityIssues = this.checkCompatibility(findings, projectType);
+    const compatibilityIssues = [
+      ...this.checkProjectCompatibility(findings, options.projectLicense),
+      ...this.checkCompatibility(findings, projectType),
+    ];
 
     // Generate summary
     const riskSummary = {
@@ -818,6 +834,40 @@ export class LicenseScanner {
     return issues;
   }
 
+  /** GPL-family dependencies whose version cannot be combined with the project's own GPL-family license. */
+  private checkProjectCompatibility(findings: LicenseFinding[], projectLicense?: string): CompatibilityIssue[] {
+    const projectVersions = projectLicense ? gplVersions(this.normalizeLicense(projectLicense)) : undefined;
+    if (!projectLicense || !projectVersions) {return [];}
+    const issues = new Map<string, {issue: CompatibilityIssue; extra: number}>();
+    for (const finding of findings) {
+      const dependency = this.normalizeLicense(finding.license);
+      // Apache-2.0 only clashes with GPL-2.0, so a project that may be distributed under GPL-3 is fine.
+      const conflict = gplVersions(dependency)
+        ? this.checkLicenseConflict(projectLicense, finding.license)
+        : dependency === 'Apache-2.0' && !projectVersions.includes(3)
+          ? {
+            reason: `${projectLicense} (GPL-2.0 only) and Apache-2.0 are incompatible`,
+            severity: 'critical' as const,
+            recommendation: 'Upgrade the project to GPL-3.0 (or GPL-2.0-or-later) or remove the Apache-2.0 dependency',
+          }
+          : null;
+      if (!conflict) {continue;}
+      const existing = issues.get(finding.license);
+      if (existing) {
+        existing.extra++;
+      } else {
+        issues.set(finding.license, {extra: 0, issue: {
+          package1: 'this project', license1: projectLicense, package2: finding.package, license2: finding.license,
+          conflict: `${finding.package}: ${conflict.reason}`, severity: conflict.severity, recommendation: conflict.recommendation,
+        }});
+      }
+    }
+    return [...issues.values()].map(({issue, extra}) =>
+      extra
+        ? {...issue, package2: `${issue.package2} (+${extra} more)`, conflict: `${issue.conflict} (and ${extra} more package(s) with ${issue.license2})`}
+        : issue);
+  }
+
   /**
    * Check if two licenses conflict
    */
@@ -827,6 +877,19 @@ export class LicenseScanner {
   ): { reason: string; severity: 'critical' | 'high' | 'medium'; recommendation: string } | null {
     const l1 = this.normalizeLicense(license1);
     const l2 = this.normalizeLicense(license2);
+
+    // GPL/AGPL pairs depend on the versions each side permits, which the matrix cannot express.
+    const v1 = gplVersions(l1);
+    const v2 = gplVersions(l2);
+    if (v1 && v2) {
+      const aOnly = /^AGPL/i.test(l1) !== /^AGPL/i.test(l2); // AGPL-3 and GPL-3 combine via AGPL section 13
+      if (v1.some(v => v2.includes(v)) && (!aOnly || (v1.includes(3) && v2.includes(3)))) {return null;}
+      return {
+        reason: `${l1} cannot be combined with ${l2}: no GPL version satisfies both`,
+        severity: 'critical',
+        recommendation: 'Relicense the project under a version both allow (for example GPL-3.0-or-later), or replace the dependency',
+      };
+    }
 
     const compat1 = this.COMPATIBILITY_MATRIX[l1];
     const compat2 = this.COMPATIBILITY_MATRIX[l2];

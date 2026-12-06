@@ -157,6 +157,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       runProjectCode: executionPolicy.runProjectCode,
       networkIsolation: executionPolicy.isolateProjectNetwork,
       inventory,
+      projectLicense: projectLicense.license,
     });
     const includeDependencyInsights = options.dependencyInsights !== false;
     const insightsPromise = includeDependencyInsights ? analyzeDependencyInsights(inventory) : undefined;
