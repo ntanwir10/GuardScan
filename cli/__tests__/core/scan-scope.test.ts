@@ -137,6 +137,25 @@ describe('walkScope without a usable Git index', () => {
   });
 });
 
+describe('walkScope root spelling', () => {
+  let root: string;
+
+  afterEach(() => {
+    fs.rmSync(root, {recursive: true, force: true});
+  });
+
+  it('never checks the root itself, however its path is spelled', () => {
+    root = temporaryDirectory();
+    git(root, 'init', '-q', '-b', 'main');
+    fs.mkdirSync(path.join(root, 'owned'));
+    fs.mkdirSync(path.join(root, 'nested', '.git'), {recursive: true});
+    // Globs return `/` on Windows; a trailing separator gives the same spelling mismatch on every platform.
+    const scope = walkScope(`${root}${path.sep}`);
+    expect(scope.skipsFile(path.join(root, 'owned', 'index.js'))).toBe(false);
+    expect(scope.skipsFile(`${root}/nested/index.js`)).toBe(true);
+  });
+});
+
 describe('walkScope with tracked files under a nested .git', () => {
   let root: string;
 

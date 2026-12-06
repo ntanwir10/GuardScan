@@ -149,10 +149,13 @@ export interface WalkScope {
  * One walk's scope. Individually ignored files are still read, since a local `.env` is where secrets leak; an
  * ignored directory is generated output or tool state, unless Git tracks something in it.
  */
-export function walkScope(root: string): WalkScope {
+export function walkScope(rootPath: string): WalkScope {
+  // One spelling of the root, so paths built from it compare equal (globs can return `/` on Windows).
+  const root = path.resolve(rootPath);
   const ignores: GitignoreCache = new Map();
   let tracked: Set<string> | undefined | null = null;
-  const skipsDirectory = (directory: string): boolean => {
+  const skipsDirectory = (candidate: string): boolean => {
+    const directory = path.resolve(candidate);
     const nested = isNestedGitRepository(directory);
     if (!nested && !isGitignored(root, ignores, directory, true)) {return false;}
     if (tracked === null) {tracked = trackedDirectories(root);}
@@ -163,11 +166,12 @@ export function walkScope(root: string): WalkScope {
   return {
     skipsDirectory,
     skipsFile(file: string): boolean {
-      // Check from the root down, as a walker would, so a skipped parent hides everything below it.
-      const directories: string[] = [];
-      for (let directory = path.dirname(file); directory !== root && isWithin(root, directory); directory = path.dirname(directory)) {
-        directories.unshift(directory);
-      }
+      // Check from the root down, as a walker would, so a skipped parent hides everything below it. `relative`
+      // normalizes separators and Windows drive case, so the root itself is never checked.
+      const relative = path.relative(root, path.dirname(file));
+      if (!relative || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {return false;}
+      const segments = relative.split(path.sep);
+      const directories = segments.map((_, index) => path.join(root, ...segments.slice(0, index + 1)));
       return directories.some(directory => {
         let skipped = verdicts.get(directory);
         if (skipped === undefined) {
