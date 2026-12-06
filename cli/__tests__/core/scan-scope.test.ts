@@ -128,8 +128,33 @@ describe('walkScope without a usable Git index', () => {
     expect(walkScope(root).skipsDirectory(path.join(root, 'generated'))).toBe(true);
   });
 
-  it('skips no ignored directory when Git cannot list tracked files', () => {
+  it('skips nested repositories but no ignored directory when Git cannot list tracked files', () => {
     fs.writeFileSync(path.join(root, '.git'), 'gitdir: /nonexistent/.git/worktrees/root\n');
-    expect(walkScope(root).skipsDirectory(path.join(root, 'generated'))).toBe(false);
+    fs.mkdirSync(path.join(root, 'nested', '.git'), {recursive: true});
+    const scope = walkScope(root);
+    expect(scope.skipsDirectory(path.join(root, 'generated'))).toBe(false);
+    expect(scope.skipsDirectory(path.join(root, 'nested'))).toBe(true);
+  });
+});
+
+describe('walkScope with tracked files under a nested .git', () => {
+  let root: string;
+
+  afterEach(() => {
+    fs.rmSync(root, {recursive: true, force: true});
+  });
+
+  it('keeps a directory whose files this repository tracks, even after it gains a .git', () => {
+    root = temporaryDirectory();
+    git(root, 'init', '-q', '-b', 'main');
+    fs.mkdirSync(path.join(root, 'tracked'));
+    fs.writeFileSync(path.join(root, 'tracked', 'requirements.txt'), 'requests==2.31.0\n');
+    git(root, 'add', 'tracked');
+    git(root, 'commit', '-q', '-m', 'tracked');
+    fs.mkdirSync(path.join(root, 'tracked', '.git'));
+    fs.mkdirSync(path.join(root, 'untracked', '.git'), {recursive: true});
+    const scope = walkScope(root);
+    expect(scope.skipsDirectory(path.join(root, 'tracked'))).toBe(false);
+    expect(scope.skipsDirectory(path.join(root, 'untracked'))).toBe(true);
   });
 });

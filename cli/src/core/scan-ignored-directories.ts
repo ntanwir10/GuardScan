@@ -139,7 +139,7 @@ function trackedDirectories(root: string): Set<string> | undefined {
 
 /** What a security walker leaves out below its root, beyond fixed directory names. */
 export interface WalkScope {
-  /** A nested Git repository, or a directory `.gitignore` excludes that holds no tracked file. Never the root. */
+  /** A nested Git repository or a directory `.gitignore` excludes, unless it holds a tracked file. Never the root. */
   skipsDirectory(directory: string): boolean;
   /** For glob results: whether a directory between the root and `file` is skipped. */
   skipsFile(file: string): boolean;
@@ -153,10 +153,11 @@ export function walkScope(root: string): WalkScope {
   const ignores: GitignoreCache = new Map();
   let tracked: Set<string> | undefined | null = null;
   const skipsDirectory = (directory: string): boolean => {
-    if (isNestedGitRepository(directory)) {return true;}
-    if (!isGitignored(root, ignores, directory, true)) {return false;}
+    const nested = isNestedGitRepository(directory);
+    if (!nested && !isGitignored(root, ignores, directory, true)) {return false;}
     if (tracked === null) {tracked = trackedDirectories(root);}
-    return tracked !== undefined && !tracked.has(directory);
+    // Files this repository's index tracks stay in scope either way; without an index, only nested repos go.
+    return tracked === undefined ? nested : !tracked.has(directory);
   };
   const verdicts = new Map<string, boolean>();
   return {
