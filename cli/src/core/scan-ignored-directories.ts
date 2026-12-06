@@ -1,6 +1,14 @@
-// Lists the directories every scanner skips, such as dependency and build folders, and detects GuardScan's own reports.
+// Lists the directories every scanner skips, such as dependency and build folders, detects GuardScan's own reports,
+// and builds .gitignore matchers with git's case rules.
 import * as fs from 'fs';
 import * as path from 'path';
+import ignore from 'ignore';
+
+// `ignore` is case-insensitive by default; match case only where the filesystem is case-sensitive (a directory's
+// .gitignore is found under another case only on a case-insensitive one). Callers add the patterns.
+export function gitignoreMatcher(directory: string): ReturnType<typeof ignore> {
+  return ignore({ignorecase: fs.existsSync(path.join(directory, '.GITIGNORE'))});
+}
 
 export const SCAN_IGNORED_DIRECTORY_NAMES: ReadonlySet<string> = new Set([
   'node_modules',
