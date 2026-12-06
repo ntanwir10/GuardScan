@@ -146,7 +146,7 @@ async function main(): Promise<void> {
     .option("--offline", "Block cloud providers for this run")
     .option("--no-cloud", "Deprecated alias for --offline")
     .option("--cve", "Opt in to exact-version dependency vulnerability scanning")
-    .option("--allow-partial", "Allow incomplete CVE coverage")
+    .option("--allow-partial", "Allow incomplete scanner or CVE coverage")
     .action(runCommand);
 
   program

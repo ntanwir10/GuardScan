@@ -658,11 +658,13 @@ export class ScanEngine {
             : await licenseScanner.scan(repoPath, projectLicense.projectType, {
               offline,
               inventory: options.packageInventory,
+              projectLicense: projectLicense.license,
             });
           const licenseFindings: Finding[] = [];
 
           for (const licenseFinding of report.findings) {
-            if (licenseFinding.risk === 'critical' || licenseFinding.risk === 'high') {
+            if (licenseFinding.risk === 'critical' || licenseFinding.risk === 'high'
+              || (licenseFinding.risk === 'medium' && licenseFinding.license === 'Unknown')) {
               licenseFindings.push({
                 severity: normalizeSeverity(licenseFinding.risk),
                 category: `License Compliance: ${licenseFinding.category}`,

@@ -342,11 +342,10 @@ export async function runStaticAnalysis(
       code: error.code || 'SCANNER_FAILED',
       message: error.message || 'Scanner failed without an error message',
     }));
-    const requiredLocalFailure = scanResult.scannerResults.some(scanner =>
-      scanner.required === true && scanner.status === 'failed' && scanner.scanner !== 'dependencies'
-    );
-    operationalFailure = scanResult.status === 'failed' || requiredLocalFailure ||
-      (scanResult.status === 'partial' && !dependencyAllowPartial);
+    // Same rule as `security`/`scan`: an incomplete required scanner (status partial) is accepted with
+    // --allow-partial; a run where no required scanner succeeded (status failed) never is.
+    operationalFailure = scanResult.status === 'failed' ||
+      (scanResult.status === 'partial' && !executionPolicy.allowPartial);
     if (operationalFailure) {
       securitySpinner.fail(`Security coverage ${scannerCoverage.status}`);
     } else {
