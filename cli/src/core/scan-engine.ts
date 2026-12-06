@@ -79,14 +79,15 @@ function coverageAwareOutput(
   findings: Finding[],
   skippedInputs: number,
   code: string,
-  label: string
+  label: string,
+  firstSkipped?: string
 ): Finding[] | ScannerTaskOutput {
   if (skippedInputs === 0) {return findings;}
   return {
     findings,
     error: {
       code,
-      message: `${label} coverage skipped ${skippedInputs} unreadable or malformed input(s).`,
+      message: `${label} coverage skipped ${skippedInputs} unreadable or malformed input(s).${firstSkipped ? ` First: ${firstSkipped}.` : ''}`,
       retryable: true,
     },
   };
@@ -500,7 +501,8 @@ export class ScanEngine {
         required: true,
         run: async () => {
           let skippedInputs = 0;
-          const apiFindings = await apiScanner.scan(repoPath, () => {skippedInputs += 1;});
+          let firstSkipped: string | undefined;
+          const apiFindings = await apiScanner.scan(repoPath, reason => {skippedInputs += 1; firstSkipped ??= reason;});
           const findings = apiFindings.map(finding => ({
             severity: normalizeSeverity(finding.severity),
             category: `${finding.category} API: ${finding.type}`,
@@ -509,7 +511,7 @@ export class ScanEngine {
             description: finding.description,
             suggestion: finding.recommendation,
           }));
-          return coverageAwareOutput(findings, skippedInputs, 'API_SCAN_PARTIAL', 'API');
+          return coverageAwareOutput(findings, skippedInputs, 'API_SCAN_PARTIAL', 'API', firstSkipped);
         },
       },
       {
