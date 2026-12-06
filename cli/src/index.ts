@@ -288,6 +288,14 @@ async function main(): Promise<void> {
     });
 
   program
+    .command("mcp")
+    .description("Serve read-only offline scan, security, and rule tools over MCP (stdio)")
+    .action(async () => {
+      const { mcpCommand } = await import("./commands/mcp");
+      await mcpCommand();
+    });
+
+  program
     .command("config")
     .description("Configure AI provider, privacy controls, and local settings")
     .option(
@@ -500,7 +508,7 @@ async function main(): Promise<void> {
     if (!['update', 'uninstall'].includes(topLevelName(action))) {await warnIfInstalledTwice();}
   });
   program.hook('postAction', async (_program, action) => {
-    if (process.exitCode || ['update', 'uninstall', 'config', 'init', 'reset'].includes(topLevelName(action))) {return;}
+    if (process.exitCode || ['update', 'uninstall', 'config', 'init', 'reset', 'mcp'].includes(topLevelName(action))) {return;}
     await checkForUpdates({allowAutoUpdate: program.opts().autoUpdate !== false});
   });
 

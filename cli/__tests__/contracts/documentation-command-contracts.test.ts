@@ -99,14 +99,14 @@ describe('public command documentation contracts', () => {
     expect(release).toContain('The GuardScan-hosted Cloudflare telemetry service');
   });
 
-  it('keeps the documented 32-command inventory identical to installed CLI help', () => {
+  it('keeps the documented 33-command inventory identical to installed CLI help', () => {
     const documented = documentedQuickstartCommands(quickstart);
     const actual = actualTopLevelCommands(runHelp());
 
-    expect(new Set(documented).size).toBe(32);
-    expect(documented).toHaveLength(32);
-    expect(new Set(actual).size).toBe(32);
-    expect(actual).toHaveLength(32);
+    expect(new Set(documented).size).toBe(33);
+    expect(documented).toHaveLength(33);
+    expect(new Set(actual).size).toBe(33);
+    expect(actual).toHaveLength(33);
     expect([...documented].sort()).toEqual([...actual].sort());
   });
 
@@ -118,8 +118,8 @@ describe('public command documentation contracts', () => {
     const documented = documentedAcceptanceCommands(acceptance);
     const actual = actualTopLevelCommands(runHelp());
 
-    expect(documented).toHaveLength(32);
-    expect(new Set(documented).size).toBe(32);
+    expect(documented).toHaveLength(33);
+    expect(new Set(documented).size).toBe(33);
     expect([...documented].sort()).toEqual([...actual].sort());
   });
 
