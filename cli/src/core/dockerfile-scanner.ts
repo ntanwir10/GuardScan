@@ -2,7 +2,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { Finding } from '../utils/reporter';
-import { isNestedGitRepository, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES, walkScope } from './scan-ignored-directories';
 
 export class DockerfileScanner {
   /**
@@ -25,6 +25,7 @@ export class DockerfileScanner {
   private findDockerfiles(dir: string, onSkippedInput: () => void): string[] {
     const dockerfiles: string[] = [];
 
+    const scope = walkScope(dir);
     const search = (currentDir: string, depth: number) => {
       try {
         const items = fs.readdirSync(currentDir);
@@ -40,7 +41,7 @@ export class DockerfileScanner {
           }
 
           if (stat.isDirectory()) {
-            if (isPythonVirtualEnvironment(fullPath) || isNestedGitRepository(fullPath)) {continue;}
+            if (isPythonVirtualEnvironment(fullPath) || scope.skipsDirectory(fullPath)) {continue;}
             search(fullPath, depth + 1);
           } else if (isDockerfile(item)) {
             dockerfiles.push(fullPath);

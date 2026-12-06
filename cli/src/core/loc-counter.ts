@@ -5,7 +5,7 @@ import {expandGlobPattern, normalizeGlobPatternForPlatform} from './glob-pattern
 import globParent from 'glob-parent';
 import {glob, isDynamicPattern} from 'tinyglobby';
 import ignore from 'ignore';
-import { gitignoreMatcher, isInNestedGitRepository, isPythonVirtualEnvironment } from './scan-ignored-directories';
+import { gitignoreMatcher, isPythonVirtualEnvironment, walkScope } from './scan-ignored-directories';
 
 const LOC_IGNORED_DIRECTORIES = new Set([
   'node_modules', '.git', 'dist', 'build', 'coverage',
@@ -202,12 +202,12 @@ export class LOCCounter {
     });
 
     // Convert to relative paths and filter using ignore patterns
-    const nested = new Map<string, boolean>();
+    const scope = walkScope(cwd);
     return files
       .filter(file => !virtualEnvironmentRoots.some(environment => {
         return isWithinDirectory(environment, file);
       }))
-      .filter(file => !isInNestedGitRepository(cwd, file, nested))
+      .filter(file => !scope.skipsFile(file))
       .map(file => normalizeRelativePathForPlatform(path.relative(cwd, file)))
       .filter(file => !this.ignoreMatcher.ignores(file));
   }

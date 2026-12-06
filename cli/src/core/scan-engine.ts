@@ -21,7 +21,7 @@ import { owaspScanner } from './owasp-scanner';
 import { executableView } from './source-analysis';
 import { collectPackageInventory, PackageInventory } from './package-inventory';
 import { normalizeRelativePathForPlatform } from './loc-counter';
-import { isGuardScanReport, isInNestedGitRepository } from './scan-ignored-directories';
+import { isGuardScanReport, walkScope } from './scan-ignored-directories';
 import { copyOccurrenceSource, recordFindingOccurrences, setDependencyOccurrenceSource, setSecretOccurrenceSource } from './finding-occurrence';
 import { AWS_ACCESS_KEY_PATTERN, SecretFinding, secretDigestsFor, secretsDetector } from './secrets-detector';
 import { resolveProjectLicense } from './project-license';
@@ -815,9 +815,9 @@ export class ScanEngine {
     ))];
 
     const resolved: ScanFile[] = [];
-    const nested = new Map<string, boolean>();
+    const scope = walkScope(repoRoot);
     for (const file of files) {
-      if (isInNestedGitRepository(repoRoot, file, nested)) {continue;}
+      if (scope.skipsFile(file)) {continue;}
       try {
         resolved.push({ path: assertInsideRepository(file, repoRoot) });
       } catch {

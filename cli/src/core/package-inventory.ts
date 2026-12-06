@@ -6,7 +6,7 @@ import * as path from 'path';
 import yaml from 'js-yaml';
 import semver from 'semver';
 import {expandGlobPattern, normalizeGlobPatternForPlatform} from './glob-pattern';
-import {isNestedGitRepository} from './scan-ignored-directories';
+import {walkScope} from './scan-ignored-directories';
 import {decodeBunLock, inventoryFromBun, inventoryFromUv, UnsupportedLockfile} from './resolved-lockfiles';
 
 export type PackageEcosystem = 'npm' | 'pip' | 'go' | 'ruby' | 'cargo' | 'maven';
@@ -205,6 +205,7 @@ export function isWithinRoot(root: string, candidate: string): boolean {
 }
 
 function findInventoryFiles(root: string, errors: PackageInventoryError[]): string[] {
+  const scope = walkScope(root);
   const files: string[] = [];
   const visit = (directory: string): void => {
     let entries: fs.Dirent[];
@@ -242,7 +243,7 @@ function findInventoryFiles(root: string, errors: PackageInventoryError[]): stri
         continue;
       }
       if (entry.isDirectory()) {
-        if (!isNestedGitRepository(absolute)) {visit(absolute);}
+        if (!scope.skipsDirectory(absolute)) {visit(absolute);}
       } else if (entry.isFile() && isTargetInventoryFile(absolute)) {
         files.push(absolute);
       }

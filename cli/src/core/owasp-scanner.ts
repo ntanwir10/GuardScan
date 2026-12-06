@@ -2,7 +2,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { Finding } from '../utils/reporter';
-import { isNestedGitRepository, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES, walkScope } from './scan-ignored-directories';
 import { executableView } from './source-analysis';
 
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
@@ -130,6 +130,7 @@ export class OwaspScanner {
   private findCodeFiles(dir: string, onSkippedInput: () => void): string[] {
     const files: string[] = [];
 
+    const scope = walkScope(dir);
     const search = (currentDir: string, depth: number) => {
       try {
         const items = fs.readdirSync(currentDir);
@@ -145,7 +146,7 @@ export class OwaspScanner {
           }
 
           if (stat.isDirectory()) {
-            if (isPythonVirtualEnvironment(fullPath) || isNestedGitRepository(fullPath)) {continue;}
+            if (isPythonVirtualEnvironment(fullPath) || scope.skipsDirectory(fullPath)) {continue;}
             search(fullPath, depth + 1);
           } else if (this.isCodeFile(item)) {
             files.push(fullPath);
