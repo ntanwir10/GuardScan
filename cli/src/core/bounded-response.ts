@@ -1,3 +1,5 @@
+// Restricts vulnerability-feed requests to allowed hosts and reads response bodies up to a size limit.
+// Used by the OSV and CISA KEV clients.
 function isLoopbackIpv4(hostname: string): boolean {
   const octets = hostname.split('.');
   return octets.length === 4

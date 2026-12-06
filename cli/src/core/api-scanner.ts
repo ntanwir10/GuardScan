@@ -1,3 +1,4 @@
+// Finds API route handlers in source files and flags insecure patterns such as missing auth or validation.
 import * as fs from 'fs';
 import * as path from 'path';
 import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';

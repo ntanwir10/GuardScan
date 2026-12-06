@@ -1,3 +1,5 @@
+// Asks the AI provider to explain functions, classes, files or modules at a chosen level of detail,
+// using parsed code structure and codebase context.
 import * as fs from 'fs';
 import * as path from 'path';
 import { AIProvider } from '../providers/base';

@@ -1,3 +1,4 @@
+// Selects and assembles code context from the codebase index to fit within an AI prompt.
 import * as fs from 'fs';
 import * as path from 'path';
 import { CodebaseIndexer, CodeSymbol } from './codebase-indexer';

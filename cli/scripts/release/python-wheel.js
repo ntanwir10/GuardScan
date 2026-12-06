@@ -1,3 +1,4 @@
+// Builds the Python wheels that wrap the standalone binaries for PyPI.
 'use strict';
 
 const crypto = require('crypto');

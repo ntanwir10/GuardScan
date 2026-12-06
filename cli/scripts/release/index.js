@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Command-line entry point for the release train. Run by the `release` and `release:*` npm scripts and the release workflows.
 'use strict';
 
 const crypto = require('crypto');

@@ -1,3 +1,4 @@
+// Verifies a release payload against the signed checksums before it is reused.
 'use strict';
 
 const fs = require('fs');

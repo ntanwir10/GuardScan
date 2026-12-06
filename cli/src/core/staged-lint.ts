@@ -1,3 +1,4 @@
+// Runs lint and code-pattern checks on the lines added in staged git changes.
 import * as path from 'path';
 import { GuardScanError } from '../utils/error-handler';
 import { Finding } from '../utils/reporter';

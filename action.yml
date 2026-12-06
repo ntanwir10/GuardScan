@@ -1,3 +1,4 @@
+# Composite GitHub Action that runs GuardScan in a workflow, fails the build on a severity threshold and uploads SARIF.
 name: GuardScan
 description: Run GuardScan security checks, fail the build on a severity threshold and upload SARIF to code scanning.
 author: ntanwir10

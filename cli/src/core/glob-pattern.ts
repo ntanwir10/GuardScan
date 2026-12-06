@@ -1,3 +1,5 @@
+// Normalizes and brace-expands glob patterns across platforms.
+// Used by the file-matching scanners.
 import {expand} from '@isaacs/brace-expansion';
 
 export function normalizeGlobPatternForPlatform(pattern: string, platform = process.platform): string {

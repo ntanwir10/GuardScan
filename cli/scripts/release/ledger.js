@@ -1,3 +1,4 @@
+// Release state machine: validates and writes each channel's move through the promotion states.
 'use strict';
 
 const crypto = require('crypto');

@@ -1,3 +1,5 @@
+// Generates project documentation (README, API, architecture, contributing, changelog) and diagrams
+// from the indexed codebase using the AI provider.
 import * as fs from 'fs';
 import * as path from 'path';
 import { AIProvider, AIMessage } from '../providers/base';

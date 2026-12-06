@@ -1,3 +1,4 @@
+// Implements `guardscan commit`: asks the configured AI provider to draft a commit message from the staged diff.
 import chalk from 'chalk';
 import { configManager } from '../core/config';
 import { repositoryManager } from '../core/repository';

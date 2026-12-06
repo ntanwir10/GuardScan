@@ -1,3 +1,4 @@
+// Implements `guardscan security`: scans for secrets, vulnerabilities and insecure code patterns and reports the findings.
 /* eslint-disable no-console -- The security command reports scan progress and its summary. */
 import chalk from 'chalk';
 import * as fs from 'fs';

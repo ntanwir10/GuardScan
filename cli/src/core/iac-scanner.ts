@@ -1,3 +1,4 @@
+// Scans infrastructure-as-code files such as Terraform, Kubernetes and CloudFormation for misconfigurations.
 import * as fs from 'fs';
 import * as path from 'path';
 import yaml from 'js-yaml';

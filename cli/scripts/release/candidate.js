@@ -1,3 +1,4 @@
+// Creates a release candidate and checks its version is a valid candidate version.
 'use strict';
 
 const fs = require('fs');

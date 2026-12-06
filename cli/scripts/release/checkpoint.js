@@ -1,3 +1,4 @@
+// Saves and verifies a release checkpoint, so a release run can resume after a failure.
 'use strict';
 
 const crypto = require('crypto');

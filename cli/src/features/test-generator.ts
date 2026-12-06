@@ -1,3 +1,4 @@
+// Generates unit tests for parsed functions and classes in a chosen test framework using the AI provider.
 import * as fs from 'fs';
 import * as path from 'path';
 import { AIProvider } from '../providers/base';

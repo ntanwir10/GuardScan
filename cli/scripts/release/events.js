@@ -1,3 +1,4 @@
+// Defines and validates the events in the append-only release ledger.
 'use strict';
 
 const crypto = require('crypto');

@@ -1,3 +1,4 @@
+// Sends prompts to a local Ollama server and maps the replies to the shared AI provider interface.
 import axios from 'axios';
 import { tokenCounter } from './token-counter';
 import {

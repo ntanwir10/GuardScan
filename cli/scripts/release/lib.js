@@ -1,3 +1,4 @@
+// Shared release helpers: channel lists, bounded file reads, source validation and release state setup.
 'use strict';
 
 const fs = require('fs');

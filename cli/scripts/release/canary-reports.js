@@ -1,3 +1,4 @@
+// Checks that canary reports exist for every expected package manager and platform target.
 'use strict';
 
 const EXPECTED_CANARY_TARGETS = Object.freeze([

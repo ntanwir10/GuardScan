@@ -2,6 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://guardscancli.vercel.app/schemas/guardscan.channel-catalog.v1.schema.json",
   "title": "GuardScan generated shared channel catalog lock",
+  "description": "Validates the generated lock of the shared release channel catalog, produced by the release scripts and checked before rendering channel files.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schemaVersion", "source", "generator", "files"],

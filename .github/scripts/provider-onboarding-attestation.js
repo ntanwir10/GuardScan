@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Computes and validates the attestation that the release providers (npm, PyPI, catalogs) are onboarded.
+// Used by the release workflows before any signed release is published.
 'use strict';
 
 const assert = require('node:assert/strict');

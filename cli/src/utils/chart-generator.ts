@@ -1,3 +1,4 @@
+// Renders severity, complexity and coverage charts as images for reports, using the optional chart.js canvas libraries.
 interface ChartConfiguration {
   type: 'bar' | 'doughnut';
   data: {

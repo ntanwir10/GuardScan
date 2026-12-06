@@ -1,3 +1,4 @@
+// Recovers a promotion approval that was lost, using the signed release records.
 'use strict';
 
 const crypto = require('crypto');

@@ -1,3 +1,4 @@
+// Detects and runs the project's test framework and collects pass, fail and coverage results.
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';

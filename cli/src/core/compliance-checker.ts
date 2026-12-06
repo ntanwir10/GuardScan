@@ -1,3 +1,4 @@
+// Scans source for compliance problems such as personal data handling and card numbers (GDPR, HIPAA, PCI-DSS).
 import * as fs from 'fs';
 import * as path from 'path';
 import ignore from 'ignore';

@@ -1,3 +1,4 @@
+// Builds an index of a codebase's symbols, references and dependency graph for AI context and search.
 import * as fs from "fs";
 import * as path from "path";
 import * as crypto from "crypto";

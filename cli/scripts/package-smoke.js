@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+// Installs the packed npm package into a clean project and runs the CLI to check the package works.
+// Run by `test:package`.
 'use strict';
 
 const fs = require('fs');

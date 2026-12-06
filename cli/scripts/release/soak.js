@@ -1,3 +1,4 @@
+// Plans how long a release candidate must soak and when the next canary runs.
 'use strict';
 
 const {execFileSync} = require('child_process');

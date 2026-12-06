@@ -1,3 +1,4 @@
+// HTTP client that sends anonymous usage telemetry events to the GuardScan API.
 import axios, { AxiosInstance } from "axios";
 import { API_CONSTANTS } from "../constants/api-constants";
 

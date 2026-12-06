@@ -1,3 +1,4 @@
+// Validation steps for a release: native targets, adapters and structured scan output.
 'use strict';
 
 const fs = require('fs');

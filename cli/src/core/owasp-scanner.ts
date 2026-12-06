@@ -1,3 +1,4 @@
+// Scans source for OWASP Top 10 style vulnerabilities such as injection and unsafe command execution.
 import * as fs from 'fs';
 import * as path from 'path';
 import { Finding } from '../utils/reporter';

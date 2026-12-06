@@ -2,6 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://guardscancli.vercel.app/schemas/guardscan.release-manifest.v1.schema.json",
   "title": "GuardScan release artifact manifest",
+  "description": "Validates the manifest listing a release's artifacts and signing policy, produced by the release manifest script and verified before publication.",
   "type": "object",
   "additionalProperties": false,
   "required": [
