@@ -13,7 +13,7 @@ services:
       - GUARDSCAN_HOME=/tmp/guardscan
       - GUARDSCAN_DEBUG=true
     working_dir: /workspace
-    command: sh -c "cd cli && npm install && npm run build && node dist/index.js --version"
+    command: sh -c "mkdir /tmp/cli && tar -C /workspace/cli --exclude=node_modules --exclude=dist -cf - . | tar -C /tmp/cli -xf - && cd /tmp/cli && npm install && npm run build && node dist/index.js --version"
 
   debian-test:
     image: node:lts
@@ -24,7 +24,7 @@ services:
       - GUARDSCAN_HOME=/tmp/guardscan
       - GUARDSCAN_DEBUG=true
     working_dir: /workspace
-    command: sh -c "cd cli && npm install && npm run build && node dist/index.js --version"
+    command: sh -c "mkdir /tmp/cli && tar -C /workspace/cli --exclude=node_modules --exclude=dist -cf - . | tar -C /tmp/cli -xf - && cd /tmp/cli && npm install && npm run build && node dist/index.js --version"
 
 volumes:
   test-data:

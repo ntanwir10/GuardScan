@@ -836,21 +836,25 @@ export class LicenseScanner {
 
   /** GPL-family dependencies whose version cannot be combined with the project's own GPL-family license. */
   private checkProjectCompatibility(findings: LicenseFinding[], projectLicense?: string): CompatibilityIssue[] {
-    const projectVersions = projectLicense ? gplVersions(this.normalizeLicense(projectLicense)) : undefined;
-    if (!projectLicense || !projectVersions) {return [];}
+    // An `A OR B` project may be distributed under either alternative, so it conflicts only if every alternative does.
+    // shortcut: only expressions made entirely of GPL-family alternatives are judged; a mixed one (`GPL-3.0 OR MIT`) is skipped.
+    const alternatives = projectLicense?.replace(/[()]/g, ' ').split(/\s+OR\s+/i).map(part => part.trim()).filter(Boolean) ?? [];
+    const versions = alternatives.map(alternative => gplVersions(this.normalizeLicense(alternative)));
+    if (!projectLicense || !versions.length || versions.some(v => !v)) {return [];}
     const issues = new Map<string, {issue: CompatibilityIssue; extra: number}>();
     for (const finding of findings) {
       const dependency = this.normalizeLicense(finding.license);
       // Apache-2.0 only clashes with GPL-2.0, so a project that may be distributed under GPL-3 is fine.
-      const conflict = gplVersions(dependency)
-        ? this.checkLicenseConflict(projectLicense, finding.license)
-        : dependency === 'Apache-2.0' && !projectVersions.includes(3)
+      const conflicts = alternatives.map((alternative, index) => gplVersions(dependency)
+        ? this.checkLicenseConflict(alternative, finding.license)
+        : dependency === 'Apache-2.0' && !versions[index]!.includes(3)
           ? {
-            reason: `${projectLicense} (GPL-2.0 only) and Apache-2.0 are incompatible`,
+            reason: `${alternative} (GPL-2.0 only) and Apache-2.0 are incompatible`,
             severity: 'critical' as const,
             recommendation: 'Upgrade the project to GPL-3.0 (or GPL-2.0-or-later) or remove the Apache-2.0 dependency',
           }
-          : null;
+          : null);
+      const conflict = conflicts.every(Boolean) ? conflicts[0] : null;
       if (!conflict) {continue;}
       const existing = issues.get(finding.license);
       if (existing) {

@@ -94,7 +94,7 @@ const RATE_LIMIT_CONTEXT = /(rateLimit|limiter|throttle|@RateLimit)/i;
 // Next.js App Router: `app/**/route.<ext>` (also under `src/app`) exports one function per HTTP method.
 const NEXT_ROUTE_FILE = /(?:^|\/)((?:src\/)?app(?:\/[^/]+)*)\/route\.(?:ts|js|tsx|jsx|mjs)$/;
 const NEXT_HANDLER = /^\s*export\s+(?:async\s+function\s+|function\s+|const\s+)(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/;
-const NEXT_REEXPORT = /^[ \t]*export\s*\{([^}]{0,500})\}/gm;
+const NEXT_REEXPORT = /^[ \t]*export\s*\{([^}]{0,500})\}(\s*from\b)?/gm;
 const NEXT_METHOD = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/;
 const TOP_LEVEL_DECLARATION = /^(?:export\s+)?(?:async\s+function|function|const|let|var|class)\b/;
 
@@ -343,6 +343,7 @@ export class APIScanner {
   private scanNextRoute(file: string, content: string, route: string): APIFinding[] {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
+    const codeLines = codeView(content, file).split('\n');
     const direct = lines.flatMap((line, index) => {
       const method = NEXT_HANDLER.exec(line)?.[1];
       return method ? [{method, index}] : [];
@@ -356,6 +357,11 @@ export class APIScanner {
       for (const specifier of exportMatch[1].split(',')) {
         const [local, exported = local] = specifier.trim().split(/\s+as\s+/);
         if (!NEXT_METHOD.test(exported) || !/^[\w$]+$/.test(local)) {continue;}
+        // `from './x'` names the source module's binding, not a local one: leave it unresolved.
+        if (exportMatch[2]) {
+          handlers.push({method: exported, index: exportIndex, context: exportMatch[0]});
+          continue;
+        }
         const name = local.replace(/\$/g, '\\$');
         const definition = new RegExp(`^(?:export\\s+)?(?:async\\s+)?(?:function|const|let|var)\\s+${name}(?![\\w$])`);
         const start = lines.findIndex(candidate => definition.test(candidate));
@@ -363,8 +369,18 @@ export class APIScanner {
           handlers.push({method: exported, index: exportIndex, context: exportMatch[0]});
           continue;
         }
-        const next = lines.findIndex((candidate, i) => i > start && TOP_LEVEL_DECLARATION.test(candidate));
-        handlers.push({method: exported, index: start, context: lines.slice(start, next < 0 ? lines.length : next).join('\n')});
+        // The handler ends where its braces balance; a brace-less arrow body ends at the next top-level declaration.
+        let depth = 0;
+        let opened = false;
+        let end = lines.length;
+        for (let i = start; i < lines.length; i++) {
+          if (!opened && i > start && TOP_LEVEL_DECLARATION.test(lines[i])) {end = i; break;}
+          for (const ch of codeLines[i] ?? '') {
+            if (ch === '{') {depth++; opened = true;} else if (ch === '}') {depth--;}
+          }
+          if (opened && depth <= 0) {end = i + 1; break;}
+        }
+        handlers.push({method: exported, index: start, context: lines.slice(start, end).join('\n')});
       }
     }
     handlers.forEach(({method, index, context}) => {

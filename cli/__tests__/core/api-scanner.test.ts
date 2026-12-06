@@ -88,6 +88,33 @@ describe('Next.js App Router route handlers', () => {
     expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([1]);
   });
 
+  it('does not judge a re-export from another module by a same-named local declaration', async () => {
+    write('app/api/src/route.ts', [
+      'async function handler(req: Request) {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      "export { handler as DELETE } from './implementation';",
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([5]);
+  });
+
+  it('keeps an unindented statement inside the handler body', async () => {
+    write('app/api/flat/route.ts', [
+      'async function handler(req: Request) {',
+      'const session = await authenticate(req);',
+      'await rateLimit(req);',
+      'return new Response(null);',
+      '}',
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
   it('reports each exported method as its own endpoint with the derived path', async () => {
     write('app/api/users/route.ts', [
       'export async function GET(req: Request) {',
