@@ -376,6 +376,39 @@ export function restoreSinkStrings(content: string, code: string): string | unde
   return parts.join('');
 }
 
+/**
+ * 0-based first and last line of each top-level function, class or variable statement, keyed by declared name.
+ * Function overload signatures (no body) are skipped. Syntactic only; undefined when the parser throws.
+ */
+export function topLevelDeclarations(content: string, filePath: string): Map<string, {start: number; end: number}> | undefined {
+  const ts = getTs();
+  const isTs = /\.[cm]?tsx?$/i.test(filePath);
+  const jsx = /\.[jt]sx$/i.test(filePath) || !isTs;
+  let sf: TS.SourceFile;
+  try {
+    sf = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, false,
+      isTs ? (jsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS) : ts.ScriptKind.JSX);
+  } catch {
+    return undefined;
+  }
+  const declarations = new Map<string, {start: number; end: number}>();
+  for (const statement of sf.statements) {
+    const names = (ts.isFunctionDeclaration(statement) && statement.body) || ts.isClassDeclaration(statement)
+      ? [statement.name?.text]
+      : ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations.map(d => ts.isIdentifier(d.name) ? d.name.text : undefined)
+        : [];
+    const range = {
+      start: sf.getLineAndCharacterOfPosition(statement.getStart(sf)).line,
+      end: sf.getLineAndCharacterOfPosition(statement.getEnd()).line,
+    };
+    for (const name of names) {
+      if (name && !declarations.has(name)) {declarations.set(name, range);}
+    }
+  }
+  return declarations;
+}
+
 export function analyzeJs(content: string, filePath: string, language: 'javascript' | 'typescript', verbatim = false): SourceAnalysis {
   const ts = getTs();
   const K = ts.SyntaxKind;

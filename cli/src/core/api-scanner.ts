@@ -2,7 +2,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
-import { codeView, languageOf, withFieldNames } from './source-analysis';
+import { topLevelDeclarations } from './js-analysis';
+import { codeView, MAX_SOURCE_BYTES, withFieldNames } from './source-analysis';
 
 const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // Route definitions, matched on the code view (comments and string bodies blanked, quotes kept). A dotted call is a
@@ -344,13 +345,16 @@ export class APIScanner {
   private scanNextRoute(file: string, content: string, route: string): APIFinding[] {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
-    // Brace counting needs strings and comments masked: `.mjs` lexes as JS. Unmasked text (JSX, oversize, a lexer
-    // failure) is counted only when it has no quote, backtick or slash, i.e. nothing to mask; otherwise the
-    // declaration boundary is kept.
-    const lexFile = file.replace(/\.mjs$/i, '.js');
-    const masked = languageOf(lexFile) ? codeView(content, lexFile) : content;
-    const countBraces = masked !== content || !/["'`/]/.test(content);
-    const codeLines = masked.split('\n');
+    // Exact statement extents from the syntax tree; skipped for oversize files, like codeView.
+    let declarations: Map<string, {start: number; end: number}> | undefined;
+    let parsed = false;
+    const declarationOf = (name: string) => {
+      if (!parsed) {
+        parsed = true;
+        declarations = Buffer.byteLength(content, 'utf8') <= MAX_SOURCE_BYTES ? topLevelDeclarations(content, file) : undefined;
+      }
+      return declarations?.get(name);
+    };
     const direct = lines.flatMap((line, index) => {
       const method = NEXT_HANDLER.exec(line)?.[1];
       return method ? [{method, index}] : [];
@@ -369,6 +373,13 @@ export class APIScanner {
           handlers.push({method: exported, index: exportIndex, context: exportMatch[0]});
           continue;
         }
+        // Judge exactly the statement that declares the local name, signature and body included.
+        const declared = declarationOf(local);
+        if (declared) {
+          handlers.push({method: exported, index: declared.start, context: lines.slice(declared.start, declared.end + 1).join('\n')});
+          continue;
+        }
+        // No syntax tree (oversize or a parser failure): judge the lines up to the next top-level declaration.
         const name = local.replace(/\$/g, '\\$');
         const definition = new RegExp(`^(?:export\\s+)?(?:async\\s+)?(?:function|const|let|var)\\s+${name}(?![\\w$])`);
         const start = lines.findIndex(candidate => definition.test(candidate));
@@ -376,39 +387,8 @@ export class APIScanner {
           handlers.push({method: exported, index: exportIndex, context: exportMatch[0]});
           continue;
         }
-        // The body is the first `{` right after `)` or `>` (`) {`, `=> {`, `): Promise<T> {`, on the same line or the
-        // next) that sits outside every type-literal brace and, for a `function`, outside its parameter list; so
-        // `{ params }: {...}` and `helper?: () => {...}` in a signature are not mistaken for it. The handler ends where
-        // that body closes. With no body found (a brace-less arrow, an unmasked file) it ends at the next top-level
-        // declaration.
-        // shortcut: an arrow handler with a block-bodied default parameter (`cb = () => {}`) is cut at that block.
-        const functionDeclaration = /^(?:export\s+)?(?:async\s+)?function\b/.test(lines[start]);
-        let braces = 0;
-        let parens = 0;
-        let opened = false;
-        let previous = '';
-        let end = lines.length;
-        for (let i = start; i < lines.length; i++) {
-          if (!opened && i > start && TOP_LEVEL_DECLARATION.test(lines[i])) {end = i; break;}
-          if (!countBraces) {continue;}
-          for (const ch of codeLines[i] ?? '') {
-            if (ch === '(') {
-              parens++;
-            } else if (ch === ')') {
-              parens--;
-            } else if (ch === '{') {
-              if (!opened && braces === 0 && (!functionDeclaration || parens === 0) && (previous === ')' || previous === '>')) {
-                opened = true;
-              }
-              braces++;
-            } else if (ch === '}') {
-              braces--;
-            }
-            if (ch.trim()) {previous = ch;}
-          }
-          if (opened && braces <= 0) {end = i + 1; break;}
-        }
-        handlers.push({method: exported, index: start, context: lines.slice(start, end).join('\n')});
+        const next = lines.findIndex((candidate, i) => i > start && TOP_LEVEL_DECLARATION.test(candidate));
+        handlers.push({method: exported, index: start, context: lines.slice(start, next < 0 ? lines.length : next).join('\n')});
       }
     }
     handlers.forEach(({method, index, context}) => {

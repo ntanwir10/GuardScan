@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { APIScanner, nextRoutePath } from '../../src/core/api-scanner';
+import * as jsAnalysis from '../../src/core/js-analysis';
 
 describe('Next.js App Router route handlers', () => {
   let root: string;
@@ -183,22 +184,44 @@ describe('Next.js App Router route handlers', () => {
     expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
   });
 
-  it('keeps the declaration boundary when a route is too large to mask', async () => {
-    write('app/api/huge/route.ts', [
-      'async function remove(req: Request) {',
-      "  const marker = '{';",
-      '  return new Response(marker);',
-      '}',
-      'async function other(req: Request) {',
+  it('falls back to the declaration boundary when the route has no syntax tree', async () => {
+    const parse = jest.spyOn(jsAnalysis, 'topLevelDeclarations').mockReturnValue(undefined);
+    try {
+      write('app/api/no-tree/route.ts', [
+        'async function remove(req: Request) {',
+        "  const marker = '{';",
+        '  return new Response(marker);',
+        '}',
+        'async function other(req: Request) {',
+        '  await authenticate(req);',
+        '  await rateLimit(req);',
+        '}',
+        'export { remove as DELETE };',
+        '',
+      ].join('\n'));
+      const found = await new APIScanner().scan(root);
+      expect(parse).toHaveBeenCalled();
+      expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([1]);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('skips a generic parameter type that returns an object when finding the handler', async () => {
+    write('app/api/generic/route.ts', [
+      'const handler = async (',
+      '  req: Request,',
+      '  ctx: ReturnType<() => { params: Promise<{ id: string }> }>,',
+      ') => {',
       '  await authenticate(req);',
       '  await rateLimit(req);',
-      '}',
-      'export { remove as DELETE };',
-      `// ${'x'.repeat(5 * 1024 * 1024)}`,
+      '  return new Response(null);',
+      '};',
+      'export { handler as DELETE };',
       '',
     ].join('\n'));
     const found = await new APIScanner().scan(root);
-    expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([1]);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
   });
 
   it.each(['mjs', 'tsx'])('does not let a brace in a string stretch a .%s handler over its protected neighbour', async ext => {
