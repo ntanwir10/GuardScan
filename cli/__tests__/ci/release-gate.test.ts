@@ -61,7 +61,7 @@ describe('required GitHub release gate', () => {
       'utf8'
     )) as {
       env?: Record<string, string>;
-      jobs?: Record<string, {if?: string; strategy?: {matrix?: {exclude?: Array<{node?: string}>}}; steps?: Array<{run?: string}>}>;
+      jobs?: Record<string, {'timeout-minutes'?: number; if?: string; strategy?: {matrix?: {exclude?: Array<{os?: string; node?: string}>}}; steps?: Array<{run?: string}>}>;
     };
     const full = "github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main' || startsWith(github.head_ref, 'release/')";
     expect(workflow.env?.FULL_CI).toBe(`\${{ ${full} }}`);
@@ -73,7 +73,14 @@ describe('required GitHub release gate', () => {
     }
     expect(workflow.jobs?.test?.strategy?.matrix?.exclude).toEqual([
       {node: "${{ (github.event_name == 'pull_request' && github.head_ref != 'release-please--branches--main' && !startsWith(github.head_ref, 'release/')) && '26.5.0' || 'none' }}"},
+      {os: "${{ (github.event_name == 'pull_request' && github.head_ref != 'release-please--branches--main' && !startsWith(github.head_ref, 'release/')) && 'windows-2025' || 'none' }}", node: '24.18.0'},
     ]);
+    // A missing timeout defaults to 6 hours, so every job must set a bounded one.
+    for (const [id, job] of Object.entries(workflow.jobs || {})) {
+      const minutes = job['timeout-minutes'];
+      expect(typeof minutes === 'number' && minutes > 0 && minutes <= 30).toBe(true);
+      if (id === 'release-gate') expect(minutes).toBeLessThanOrEqual(5);
+    }
     const step = (workflow.jobs?.['release-gate']?.steps?.[0] || {}) as {run?: string; env?: Record<string, string>};
     // Results by name (needs.*.result order is not guaranteed); only the three full-run groups may be skipped.
     expect(step.env?.ALWAYS?.replace(/\s+/g, ' ').trim()).toBe(
