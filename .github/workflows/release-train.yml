@@ -1,3 +1,5 @@
+# Release train: prepares a release candidate, soaks it, and promotes it to a stable release across all channels.
+# Also handles reconcile, rollback and withdrawal.
 name: Zero-touch release train
 
 on:

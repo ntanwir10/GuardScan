@@ -1,3 +1,4 @@
+// Runs mutation testing tools such as Stryker and PIT and reports the mutation score.
 import { execFileSync } from 'child_process';
 import {
   ProcessInvocation,

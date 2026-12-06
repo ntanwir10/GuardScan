@@ -2,6 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://guardscancli.vercel.app/schemas/guardscan.canary-report.v1.schema.json",
   "title": "GuardScan release canary report",
+  "description": "Validates a post-publication canary report for one release channel, written by the release canary script and read by promotion.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "channel", "target", "status", "checkedAt", "evidenceUrl"],

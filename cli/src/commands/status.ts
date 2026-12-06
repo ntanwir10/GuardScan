@@ -1,3 +1,4 @@
+// Implements `guardscan status`: shows the current config, provider, online or offline mode and repository details.
 import chalk from 'chalk';
 import { configManager } from '../core/config';
 import { repositoryManager } from '../core/repository';

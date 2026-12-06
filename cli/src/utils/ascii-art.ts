@@ -1,3 +1,4 @@
+// Terminal banner and logo output shared by commands.
 import chalk from "chalk";
 
 /**

@@ -1,3 +1,4 @@
+// Decides whether a pull request is an allowed automated release pull request.
 'use strict';
 
 const REPOSITORY = 'ntanwir10/GuardScan';

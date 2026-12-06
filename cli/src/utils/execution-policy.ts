@@ -1,3 +1,4 @@
+// Decides offline, cloud and cache behaviour from CLI flags, environment variables and config.
 export interface ExecutionPolicyInput {
   configOffline?: boolean;
   offline?: boolean;

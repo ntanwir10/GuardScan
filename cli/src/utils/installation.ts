@@ -1,3 +1,4 @@
+// Finds installed GuardScan copies and builds the package-manager commands used to update or uninstall them.
 import { execFile, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import { homedir } from 'node:os';

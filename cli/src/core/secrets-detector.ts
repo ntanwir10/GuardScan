@@ -1,3 +1,4 @@
+// Finds hard-coded secrets such as API keys and tokens in repository files.
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import * as path from 'path';

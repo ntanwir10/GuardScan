@@ -1,3 +1,4 @@
+// Counts lines of code by language and file, honouring ignore patterns.
 import * as fs from 'fs';
 import * as path from 'path';
 import {expandGlobPattern, normalizeGlobPatternForPlatform} from './glob-pattern';

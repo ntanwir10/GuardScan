@@ -1,3 +1,4 @@
+// Implements `guardscan sbom`: builds a CycloneDX or SPDX software bill of materials with license information.
 import chalk from 'chalk';
 import { projectLicenseNotice, resolveProjectLicense } from '../core/project-license';
 import { licenseScanner } from '../core/license-scanner';

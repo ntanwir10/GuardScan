@@ -1,3 +1,4 @@
+# Scheduled canaries that install the published release candidates through each package manager and report whether they work.
 name: Public release canaries
 
 on:

@@ -1,3 +1,4 @@
+// Implements `guardscan vuln`: scans dependencies for known vulnerabilities and manages the local vulnerability database snapshots.
 import { Command } from 'commander';
 import chalk from 'chalk';
 import * as path from 'path';

@@ -1,3 +1,4 @@
+// Implements `guardscan update` and `guardscan uninstall`: updates or removes the installed CLI using its package manager.
 /* eslint-disable no-console -- Lifecycle commands report installation status and actions. */
 import chalk from 'chalk';
 import { Command, Option } from 'commander';

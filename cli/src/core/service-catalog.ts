@@ -1,3 +1,5 @@
+// Maps known package names to third-party services such as payments, cloud and AI providers.
+// Used to list the services a project depends on.
 import type {DependencyCoordinate, DependencyScope, PackageEcosystem} from './package-inventory';
 
 export type ServiceCategory = 'payments' | 'cloud' | 'ai' | 'auth' | 'messaging' | 'observability' | 'data-store';

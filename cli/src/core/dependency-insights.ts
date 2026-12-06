@@ -1,3 +1,5 @@
+// Finds dependency hygiene problems and install scripts in package manifests.
+// Used by the scan engine.
 import * as fs from 'fs';
 import {builtinModules} from 'module';
 import * as path from 'path';

@@ -1,3 +1,4 @@
+// Byte-order string comparison, so release output is identical on every machine.
 'use strict';
 
 function compareUtf8(left, right) {

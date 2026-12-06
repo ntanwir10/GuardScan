@@ -1,3 +1,4 @@
+// Shared types and the abstract AIProvider class that every AI backend (Claude, OpenAI, Gemini, Ollama) implements.
 export interface AIMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;

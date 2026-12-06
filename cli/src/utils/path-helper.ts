@@ -1,3 +1,4 @@
+// Path helpers: repository-relative paths and the GuardScan home, config and cache directories.
 import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';

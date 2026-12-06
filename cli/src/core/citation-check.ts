@@ -1,3 +1,5 @@
+// Checks that file and line citations in AI output exist in the repository, and marks the ones that do not.
+// Used by the explain, review and fix-suggestion features.
 import * as fs from 'fs';
 import * as path from 'path';
 

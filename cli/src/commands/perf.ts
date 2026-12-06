@@ -1,3 +1,4 @@
+// Implements `guardscan perf`: runs performance tests against a target and reports the results.
 import chalk from 'chalk';
 import ora from 'ora';
 import { execFileSync } from 'child_process';

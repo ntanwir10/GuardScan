@@ -1,3 +1,4 @@
+// Safe file helpers for GuardScan's private state: owner-only directories, atomic writes, bounded reads and file leases.
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';

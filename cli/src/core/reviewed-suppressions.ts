@@ -1,3 +1,4 @@
+// Reads the reviewed-suppressions policy file and marks matching findings as suppressed.
 import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';

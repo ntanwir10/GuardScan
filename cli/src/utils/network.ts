@@ -1,3 +1,4 @@
+// Checks for internet and endpoint reachability.
 import axios from 'axios';
 
 /**

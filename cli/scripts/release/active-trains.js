@@ -1,3 +1,4 @@
+// Decides which release-candidate trains are still active, so the canary workflow knows what to test.
 'use strict';
 
 // Dependency-free so the canary discover job can load it without installing packages.

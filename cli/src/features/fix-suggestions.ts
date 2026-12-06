@@ -1,3 +1,5 @@
+// Asks the AI provider for fixes to reported security issues, with surrounding code context
+// and a check that cited code actually exists.
 import * as fs from 'fs';
 import { AIProvider } from '../providers/base';
 import { ASTParser, ParsedFunction } from '../core/ast-parser';

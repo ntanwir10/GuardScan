@@ -1,3 +1,5 @@
+// Downloads and caches the CISA Known Exploited Vulnerabilities catalog.
+// Used by the dependency scanner to mark advisories that are exploited in the wild.
 import * as fs from 'fs';
 import * as path from 'path';
 import { getGuardScanCacheDir } from '../utils/path-helper';

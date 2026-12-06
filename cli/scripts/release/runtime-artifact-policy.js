@@ -1,3 +1,4 @@
+// Fails the build if compiled runtime files contain strings that must never ship.
 'use strict';
 
 const fs = require('fs');

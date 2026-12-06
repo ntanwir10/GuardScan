@@ -1,3 +1,4 @@
+// Sends prompts to Anthropic's Messages API and maps the replies to the shared AI provider interface.
 import Anthropic from '@anthropic-ai/sdk';
 import { tokenCounter } from './token-counter';
 import {

@@ -1,3 +1,4 @@
+// Reads staged git changes and asks the AI provider to write a commit message for them.
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';

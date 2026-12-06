@@ -1,3 +1,4 @@
+// Implements `guardscan reset`: clears GuardScan's local configuration and state after confirmation.
 import chalk from "chalk";
 import inquirer from "inquirer";
 import { configManager } from "../core/config";

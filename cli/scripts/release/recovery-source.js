@@ -1,3 +1,4 @@
+// Picks the base and prepares the source for a forward-fix release after a failed one.
 'use strict';
 
 const crypto = require('crypto');

@@ -1,3 +1,4 @@
+// Detects dependency licenses, reports compatibility problems, and builds SPDX and CycloneDX SBOMs.
 import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';

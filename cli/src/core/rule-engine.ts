@@ -1,3 +1,5 @@
+// Loads custom rules and runs them over a repository, including Semgrep patterns.
+// Used by the scan command and the rules commands.
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';

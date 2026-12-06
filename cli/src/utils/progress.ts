@@ -1,3 +1,4 @@
+// Progress bar and percentage-tracking helpers for long-running operations.
 import cliProgress from 'cli-progress';
 import chalk from 'chalk';
 
