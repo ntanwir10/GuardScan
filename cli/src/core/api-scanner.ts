@@ -2,7 +2,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
-import { codeView, withFieldNames } from './source-analysis';
+import { topLevelDeclarations } from './js-analysis';
+import { codeView, MAX_SOURCE_BYTES, withFieldNames } from './source-analysis';
 
 const CODE_EXTENSIONS = ['.js', '.ts', '.py', '.go', '.java', '.rb', '.php'];
 // Route definitions, matched on the code view (comments and string bodies blanked, quotes kept). A dotted call is a
@@ -95,7 +96,7 @@ const RATE_LIMIT_CONTEXT = /(rateLimit|limiter|throttle|@RateLimit)/i;
 // Next.js App Router: `app/**/route.<ext>` (also under `src/app`) exports one function per HTTP method.
 const NEXT_ROUTE_FILE = /(?:^|\/)((?:src\/)?app(?:\/[^/]+)*)\/route\.(?:ts|js|tsx|jsx|mjs)$/;
 const NEXT_HANDLER = /^\s*export\s+(?:async\s+function\s+|function\s+|const\s+)(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/;
-const NEXT_REEXPORT = /^[ \t]*export\s*\{([^}]{0,500})\}/gm;
+const NEXT_REEXPORT = /^[ \t]*export\s*\{([^}]{0,500})\}(\s*from\b)?/gm;
 const NEXT_METHOD = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/;
 const TOP_LEVEL_DECLARATION = /^(?:export\s+)?(?:async\s+function|function|const|let|var|class)\b/;
 
@@ -344,6 +345,16 @@ export class APIScanner {
   private scanNextRoute(file: string, content: string, route: string): APIFinding[] {
     const findings: APIFinding[] = [];
     const lines = content.split('\n');
+    // Exact statement extents from the syntax tree; skipped for oversize files, like codeView.
+    let declarations: Map<string, {start: number; end: number}> | undefined;
+    let parsed = false;
+    const declarationOf = (name: string) => {
+      if (!parsed) {
+        parsed = true;
+        declarations = Buffer.byteLength(content, 'utf8') <= MAX_SOURCE_BYTES ? topLevelDeclarations(content, file) : undefined;
+      }
+      return declarations?.get(name);
+    };
     const direct = lines.flatMap((line, index) => {
       const method = NEXT_HANDLER.exec(line)?.[1];
       return method ? [{method, index}] : [];
@@ -357,6 +368,18 @@ export class APIScanner {
       for (const specifier of exportMatch[1].split(',')) {
         const [local, exported = local] = specifier.trim().split(/\s+as\s+/);
         if (!NEXT_METHOD.test(exported) || !/^[\w$]+$/.test(local)) {continue;}
+        // `from './x'` names the source module's binding, not a local one: leave it unresolved.
+        if (exportMatch[2]) {
+          handlers.push({method: exported, index: exportIndex, context: exportMatch[0]});
+          continue;
+        }
+        // Judge exactly the statement that declares the local name, signature and body included.
+        const declared = declarationOf(local);
+        if (declared) {
+          handlers.push({method: exported, index: declared.start, context: lines.slice(declared.start, declared.end + 1).join('\n')});
+          continue;
+        }
+        // No syntax tree (oversize or a parser failure): judge the lines up to the next top-level declaration.
         const name = local.replace(/\$/g, '\\$');
         const definition = new RegExp(`^(?:export\\s+)?(?:async\\s+)?(?:function|const|let|var)\\s+${name}(?![\\w$])`);
         const start = lines.findIndex(candidate => definition.test(candidate));

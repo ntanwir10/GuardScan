@@ -215,7 +215,9 @@ export class ComplianceChecker {
   private findCodeFiles(dir: string, onSkippedInput: () => void, reportOutputPath?: string): string[] {
     const files: string[] = [];
     // shortcut: only the repository-root .gitignore is honored (as loc-counter does); nested ones are not read.
-    const ignored = ignore();
+    // `ignore` is case-insensitive by default; match case only where the filesystem is case-sensitive (the .gitignore
+    // itself is found under another case only on a case-insensitive one).
+    const ignored = ignore({ignorecase: fs.existsSync(path.join(dir, '.GITIGNORE'))});
     try {
       ignored.add(readInventoryText(path.join(dir, '.gitignore'), {maxBytes: 1024 * 1024, noFollow: true}));
     } catch {

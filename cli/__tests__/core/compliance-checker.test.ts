@@ -61,6 +61,22 @@ describe('ComplianceChecker .gitignore handling', () => {
   });
 });
 
+describe('ComplianceChecker .gitignore case sensitivity', () => {
+  it('ignores config.js for `Config.js` only on a case-insensitive filesystem', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'compliance-case-'));
+    try {
+      fs.writeFileSync(path.join(root, '.gitignore'), 'Config.js\n');
+      fs.writeFileSync(path.join(root, 'config.js'), 'const user = { passport_number: input.passport };\n');
+      const caseInsensitive = fs.existsSync(path.join(root, '.GITIGNORE'));
+      const reports = await new ComplianceChecker().check(root);
+      const files = [...new Set(reports.flatMap(report => report.violations).map(v => path.relative(root, v.file)))];
+      expect(files).toEqual(caseInsensitive ? [] : ['config.js']);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('ComplianceChecker on long lines', () => {
   const EMAIL_REGEX = /(email|e-mail).*[:=]\s*[^\s]+@[^\s]+/i;
 

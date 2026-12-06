@@ -160,6 +160,11 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     ['GPL-2.0-or-later', 'Apache-2.0', false],
     ['GPL-3.0', 'Apache-2.0', false],
     ['AGPL-3.0', 'Apache-2.0', false],
+    ['(GPL-1.0-only OR GPL-2.0-only)', 'GPL-3.0-only', true],
+    ['(GPL-1.0-only OR GPL-3.0-only)', 'GPL-3.0-only', false],
+    ['(GPL-1.0-only OR GPL-2.0-only)', 'Apache-2.0', true],
+    ['(GPL-2.0-only OR GPL-3.0-only)', 'Apache-2.0', false],
+    ['(GPL-3.0-only OR MIT)', 'GPL-2.0-only', false],
   ])('checks the %s project against a %s dependency by version (conflict: %s)', (project, dependency, conflict) => {
     const issues = (new LicenseScanner() as unknown as {
       checkProjectCompatibility(values: LicenseFinding[], license?: string): Array<{package2: string; conflict: string}>;

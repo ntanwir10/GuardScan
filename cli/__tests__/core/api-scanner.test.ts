@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { APIScanner, nextRoutePath } from '../../src/core/api-scanner';
+import * as jsAnalysis from '../../src/core/js-analysis';
 
 describe('Next.js App Router route handlers', () => {
   let root: string;
@@ -82,6 +83,158 @@ describe('Next.js App Router route handlers', () => {
       '  remove as DELETE,',
       '  handler$ as GET,',
       '};',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([1]);
+  });
+
+  it('does not judge a re-export from another module by a same-named local declaration', async () => {
+    write('app/api/src/route.ts', [
+      'async function handler(req: Request) {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      "export { handler as DELETE } from './implementation';",
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([5]);
+  });
+
+  it('keeps an unindented statement inside the handler body', async () => {
+    write('app/api/flat/route.ts', [
+      'async function handler(req: Request) {',
+      'const session = await authenticate(req);',
+      'await rateLimit(req);',
+      'return new Response(null);',
+      '}',
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
+  it('reads past braces in a multiline parameter list to the handler body', async () => {
+    write('app/api/params/route.ts', [
+      'async function handler(',
+      '  req: Request,',
+      '  { params }: { params: Promise<{ id: string }> },',
+      ') {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '  return new Response(null);',
+      '}',
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
+  it.each([
+    ['function', ['async function handler(', '  req: Request,', '  ctx: {', '    params: Promise<{ id: string }>;',
+      '    helper?: () => { id: string };', '  },', ') {']],
+    ['wrapped arrow', ['const handler = withAuth(async (', '  req: Request,', '  ctx: { helper?: () => { id: string } },',
+      ') => {']],
+  ])('skips a function-typed member in a %s signature when finding the body', async (_kind, signature) => {
+    write('app/api/typed-member/route.ts', [
+      ...(signature as string[]),
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '  return new Response(null);',
+      (_kind === 'function' ? '}' : '});'),
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
+  it('finds a handler body that opens after an object return type', async () => {
+    write('app/api/return-type/route.ts', [
+      'async function handler(req: Request): Promise<{ ok: boolean }>',
+      '{',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '  return { ok: true };',
+      '}',
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
+  it('finds a handler body that opens on the line after the parameter list', async () => {
+    write('app/api/next-line/route.ts', [
+      'async function handler(',
+      '  req: Request,',
+      '  { params }: { params: Promise<{ id: string }> }',
+      ')',
+      '{',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
+  it('falls back to the declaration boundary when the route has no syntax tree', async () => {
+    const parse = jest.spyOn(jsAnalysis, 'topLevelDeclarations').mockReturnValue(undefined);
+    try {
+      write('app/api/no-tree/route.ts', [
+        'async function remove(req: Request) {',
+        "  const marker = '{';",
+        '  return new Response(marker);',
+        '}',
+        'async function other(req: Request) {',
+        '  await authenticate(req);',
+        '  await rateLimit(req);',
+        '}',
+        'export { remove as DELETE };',
+        '',
+      ].join('\n'));
+      const found = await new APIScanner().scan(root);
+      expect(parse).toHaveBeenCalled();
+      expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([1]);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('skips a generic parameter type that returns an object when finding the handler', async () => {
+    write('app/api/generic/route.ts', [
+      'const handler = async (',
+      '  req: Request,',
+      '  ctx: ReturnType<() => { params: Promise<{ id: string }> }>,',
+      ') => {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '  return new Response(null);',
+      '};',
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
+  it.each(['mjs', 'tsx'])('does not let a brace in a string stretch a .%s handler over its protected neighbour', async ext => {
+    write(`app/api/marker-${ext}/route.${ext}`, [
+      'async function remove(req) {',
+      "  const marker = '{';",
+      '  return new Response(marker);',
+      '}',
+      'async function other(req) {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      'export { remove as DELETE };',
       '',
     ].join('\n'));
     const found = await new APIScanner().scan(root);
