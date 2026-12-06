@@ -132,6 +132,21 @@ describe('Next.js App Router route handlers', () => {
     expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
   });
 
+  it('finds a handler body that opens after an object return type', async () => {
+    write('app/api/return-type/route.ts', [
+      'async function handler(req: Request): Promise<{ ok: boolean }>',
+      '{',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '  return { ok: true };',
+      '}',
+      'export { handler as DELETE };',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => /Authentication|Rate|Destructive/.test(f.type))).toEqual([]);
+  });
+
   it('finds a handler body that opens on the line after the parameter list', async () => {
     write('app/api/next-line/route.ts', [
       'async function handler(',
