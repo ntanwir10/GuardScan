@@ -48,7 +48,7 @@ function fromPackageJson(data: Record<string, unknown>): string | undefined {
   const license = data.license;
   if (Array.isArray(data.licenses) && license === undefined) {
     const types = data.licenses.map(item => text(record(item)?.type)).filter((item): item is string => !!item);
-    return types.length ? `(${types.join(' OR ')})` : undefined;
+    return types.length ? (types.length === 1 ? types[0] : `(${types.join(' OR ')})`) : undefined;
   }
   return text(license) ?? text(record(license)?.type);
 }
@@ -101,8 +101,10 @@ function fromPom(source: string): string | undefined {
 }
 
 /** *.gemspec: `spec.license = 'MIT'` or `spec.licenses = ['MIT', 'Apache-2.0']`. */
-function fromGemspec(raw: string): string | undefined {
-  const list = /\.licenses\s*=\s*\[([^\]\n]{0,500})\]/.exec(raw)?.[1];
+function fromGemspec(source: string): string | undefined {
+  // Ruby comments run to end of line; a `#` inside a license string is not a real case.
+  const raw = source.replace(/^[ \t]*#.*$/gm, '').replace(/[ \t]#[^\n'"]*$/gm, '');
+  const list = /\.licenses\s*=\s*\[([^\]]{0,500})\]/.exec(raw)?.[1];
   const ids = list
     ? [...list.matchAll(/(['"])([^'"\n]{1,100})\1/g)].map(match => match[2].trim()).filter(Boolean)
     : [/\.license\s*=\s*(['"])([^'"\n]{1,100})\1/.exec(raw)?.[2]?.trim() ?? ''].filter(Boolean);

@@ -69,6 +69,25 @@ describe('Next.js App Router route handlers', () => {
     expect(found.filter(f => f.type === 'Unprotected Destructive Operation').map(f => f.line)).toEqual([5, 12]);
   });
 
+  it('handles multiline re-export lists and identifiers ending in $', async () => {
+    write('app/api/multi/route.ts', [
+      'async function remove(req: Request) {',
+      '  return new Response(null);',
+      '}',
+      'async function handler$(req: Request) {',
+      '  await authenticate(req);',
+      '  await rateLimit(req);',
+      '}',
+      'export {',
+      '  remove as DELETE,',
+      '  handler$ as GET,',
+      '};',
+      '',
+    ].join('\n'));
+    const found = await new APIScanner().scan(root);
+    expect(found.filter(f => f.type === 'Missing Authentication').map(f => f.line)).toEqual([1]);
+  });
+
   it('reports each exported method as its own endpoint with the derived path', async () => {
     write('app/api/users/route.ts', [
       'export async function GET(req: Request) {',

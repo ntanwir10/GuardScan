@@ -94,7 +94,7 @@ const RATE_LIMIT_CONTEXT = /(rateLimit|limiter|throttle|@RateLimit)/i;
 // Next.js App Router: `app/**/route.<ext>` (also under `src/app`) exports one function per HTTP method.
 const NEXT_ROUTE_FILE = /(?:^|\/)((?:src\/)?app(?:\/[^/]+)*)\/route\.(?:ts|js|tsx|jsx|mjs)$/;
 const NEXT_HANDLER = /^\s*export\s+(?:async\s+function\s+|function\s+|const\s+)(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/;
-const NEXT_REEXPORT = /^\s*export\s*\{([^}]{0,500})\}/;
+const NEXT_REEXPORT = /^[ \t]*export\s*\{([^}]{0,500})\}/gm;
 const NEXT_METHOD = /^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/;
 const TOP_LEVEL_DECLARATION = /^(?:export\s+)?(?:async\s+function|function|const|let|var|class)\b/;
 
@@ -351,21 +351,22 @@ export class APIScanner {
     const handlers = direct.map(({method, index}, position) =>
       ({method, index, context: lines.slice(index, direct[position + 1]?.index ?? lines.length).join('\n')}));
     // `export { handler as GET, POST }`: judge the local definition's lines when it is in this file.
-    lines.forEach((line, exportIndex) => {
-      for (const specifier of NEXT_REEXPORT.exec(line)?.[1].split(',') ?? []) {
+    for (const exportMatch of content.matchAll(NEXT_REEXPORT)) {
+      const exportIndex = content.slice(0, exportMatch.index).split('\n').length - 1;
+      for (const specifier of exportMatch[1].split(',')) {
         const [local, exported = local] = specifier.trim().split(/\s+as\s+/);
         if (!NEXT_METHOD.test(exported) || !/^[\w$]+$/.test(local)) {continue;}
         const name = local.replace(/\$/g, '\\$');
-        const definition = new RegExp(`^(?:export\\s+)?(?:async\\s+)?(?:function|const|let|var)\\s+${name}\\b`);
+        const definition = new RegExp(`^(?:export\\s+)?(?:async\\s+)?(?:function|const|let|var)\\s+${name}(?![\\w$])`);
         const start = lines.findIndex(candidate => definition.test(candidate));
         if (start < 0) {
-          handlers.push({method: exported, index: exportIndex, context: line});
+          handlers.push({method: exported, index: exportIndex, context: exportMatch[0]});
           continue;
         }
         const next = lines.findIndex((candidate, i) => i > start && TOP_LEVEL_DECLARATION.test(candidate));
         handlers.push({method: exported, index: start, context: lines.slice(start, next < 0 ? lines.length : next).join('\n')});
       }
-    });
+    }
     handlers.forEach(({method, index, context}) => {
       const endpoint = `${method} ${route}`;
       if (!AUTH_CONTEXT.test(context) && !NEXT_AUTH_CONTEXT.test(context)) {

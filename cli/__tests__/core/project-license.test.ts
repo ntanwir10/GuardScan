@@ -39,6 +39,15 @@ describe('project license resolver', () => {
     expect(resolveProjectLicense(repo)).toMatchObject({license: expected, projectType, assumed: false});
   });
 
+  it('ignores commented gemspec declarations and reads multiline arrays and single legacy licenses', () => {
+    write('a.gemspec', "# s.license = 'GPL-3.0-only'\ns.license = 'MIT'\n");
+    expect(resolveProjectLicense(repo)).toMatchObject({license: 'MIT', projectType: 'proprietary'});
+    write('a.gemspec', "s.licenses = [\n  'GPL-3.0-only'\n]\n");
+    expect(resolveProjectLicense(repo)).toMatchObject({license: 'GPL-3.0-only', projectType: 'open-source'});
+    write('package.json', JSON.stringify({licenses: [{type: 'GPL-3.0-only'}]}));
+    expect(resolveProjectLicense(repo).license).toBe('GPL-3.0-only');
+  });
+
   it('ignores a commented-out pom.xml license block', () => {
     write('pom.xml', '<project><!-- <licenses><license><name>GPL-3.0-only</name></license></licenses> --><licenses><license><name>MIT</name></license></licenses></project>');
     expect(resolveProjectLicense(repo)).toMatchObject({license: 'MIT', projectType: 'proprietary'});

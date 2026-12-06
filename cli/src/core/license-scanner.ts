@@ -69,7 +69,7 @@ export interface LicenseScanOptions {
 
 /** GPL/AGPL license as the set of versions it permits (`-only` is one version, `-or-later` runs up to 3). */
 function gplVersions(license: string): number[] | undefined {
-  const match = /^A?GPL-([123])(?:\.0)?(-only|-or-later|\+)?$/i.exec(license.trim());
+  const match = /^A?GPL-([123])(?:\.0)?(-only|-or-later|\+)?$/i.exec(license.trim().replace(/^\(([^()]*)\)$/, '$1').trim());
   if (!match) {return undefined;}
   const from = Number(match[1]);
   return match[2] && match[2].toLowerCase() !== '-only' ? [1, 2, 3].filter(v => v >= from) : [from];
@@ -863,7 +863,9 @@ export class LicenseScanner {
       }
     }
     return [...issues.values()].map(({issue, extra}) =>
-      extra ? {...issue, package2: `${issue.package2} (+${extra} more)`} : issue);
+      extra
+        ? {...issue, package2: `${issue.package2} (+${extra} more)`, conflict: `${issue.conflict} (and ${extra} more package(s) with ${issue.license2})`}
+        : issue);
   }
 
   /**

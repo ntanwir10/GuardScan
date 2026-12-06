@@ -155,6 +155,7 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
     ['GPL-3.0', 'MIT', false],
     ['GPL-3.0', 'LGPL-2.1', false],
     ['MIT', 'GPL-2.0-only', false],
+    ['(GPL-3.0-only)', 'GPL-2.0-only', true],
     ['GPL-2.0-only', 'Apache-2.0', true],
     ['GPL-2.0-or-later', 'Apache-2.0', false],
     ['GPL-3.0', 'Apache-2.0', false],
@@ -166,7 +167,7 @@ describe('LicenseScanner inventory and SBOM contracts', () => {
       finding({package: 'a', license: dependency}), finding({package: 'b', license: dependency}),
     ], project);
     expect(issues).toHaveLength(conflict ? 1 : 0);
-    if (conflict) {expect(issues[0]).toMatchObject({package2: 'a (+1 more)', conflict: expect.stringContaining('a:')});}
+    if (conflict) {expect(issues[0]).toMatchObject({package2: 'a (+1 more)', conflict: expect.stringMatching(/a:.*and 1 more/)});}
   });
 
   it('reports a GPL-2.0-only dependency in a GPL-3.0 project from a full scan', async () => {
