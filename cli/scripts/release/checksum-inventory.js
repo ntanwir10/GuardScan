@@ -1,3 +1,4 @@
+// Checks that the release checksum file lists exactly the files that were published.
 'use strict';
 
 const fs = require('fs');

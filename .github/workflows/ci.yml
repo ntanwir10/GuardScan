@@ -1,3 +1,4 @@
+# Main CI: typecheck, lint, tests, build and package checks on every push and pull request.
 name: CI
 
 on:

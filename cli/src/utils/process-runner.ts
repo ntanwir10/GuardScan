@@ -1,3 +1,4 @@
+// Runs child processes with a sanitized environment and network-isolation detection.
 import { spawnSync, SpawnSyncOptionsWithStringEncoding } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';

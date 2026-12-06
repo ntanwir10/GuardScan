@@ -1,3 +1,4 @@
+// Sends prompts to Google's Gemini API and maps the replies to the shared AI provider interface.
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { tokenCounter } from './token-counter';
 import {

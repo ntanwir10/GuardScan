@@ -1,3 +1,4 @@
+// Works out the project's own license and whether it is proprietary or open source.
 import * as fs from 'fs';
 import * as path from 'path';
 import { parse as parseToml } from 'smol-toml';

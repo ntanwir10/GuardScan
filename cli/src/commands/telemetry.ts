@@ -1,3 +1,4 @@
+// Implements `guardscan telemetry`: shows telemetry status, syncs queued events and clears local telemetry data.
 import { Command } from "commander";
 import chalk from "chalk";
 import { configManager } from "../core/config";

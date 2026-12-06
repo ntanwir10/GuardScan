@@ -1,3 +1,4 @@
+// Implements `guardscan scan`: parses its flags, runs the scan engine and prints or writes the report.
 import chalk from 'chalk';
 import { ConfigManager } from '../core/config';
 import { codeMetricsAnalyzer } from '../core/code-metrics';

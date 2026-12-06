@@ -1,3 +1,4 @@
+// Implements `guardscan test-gen`: generates tests for source files with the configured AI provider.
 import chalk from 'chalk';
 import * as fs from 'fs';
 import * as path from 'path';

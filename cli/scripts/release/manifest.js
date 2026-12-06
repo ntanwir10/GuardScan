@@ -1,3 +1,4 @@
+// Builds the release manifest listing every artifact, target and digest for a version.
 'use strict';
 
 const crypto = require('crypto');

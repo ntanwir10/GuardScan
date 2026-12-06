@@ -1,3 +1,4 @@
+// Defines the GuardScan config shape and loads, validates and saves it from files and environment variables.
 import * as fs from "fs";
 import * as path from "path";
 import yaml from "js-yaml";

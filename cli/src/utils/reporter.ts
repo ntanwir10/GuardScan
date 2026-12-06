@@ -1,3 +1,4 @@
+// Defines scan result types and renders review reports as Markdown, JSON and other output formats.
 import * as fs from 'fs';
 import * as path from 'path';
 import { Marked } from 'marked';

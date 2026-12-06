@@ -1,3 +1,4 @@
+// Lists the directories every scanner skips, such as dependency and build folders, and detects GuardScan's own reports.
 import * as fs from 'fs';
 import * as path from 'path';
 

@@ -1,3 +1,4 @@
+// Renders the package-manager catalog files (Homebrew, Scoop and others) for a release.
 'use strict';
 
 const crypto = require('crypto');

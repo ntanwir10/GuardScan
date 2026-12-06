@@ -1,3 +1,4 @@
+// Reads git and repository information, such as branch, commit and changed files, for the other features.
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';

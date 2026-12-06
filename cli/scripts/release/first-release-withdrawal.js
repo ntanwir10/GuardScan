@@ -1,3 +1,4 @@
+// Prepares and checks the withdrawal of the first stable release from the catalogs.
 'use strict';
 
 const crypto = require('crypto');

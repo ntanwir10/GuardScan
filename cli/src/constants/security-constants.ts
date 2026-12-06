@@ -1,3 +1,4 @@
+// Thresholds and limits used by the secret and security scanners.
 export const SECURITY_CONSTANTS = {
   HIGH_ENTROPY_THRESHOLD: 4.5,
   MEDIUM_ENTROPY_THRESHOLD: 3.5,

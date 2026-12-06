@@ -1,3 +1,4 @@
+// Collects and writes the evidence that each release channel was published.
 'use strict';
 
 const crypto = require('crypto');

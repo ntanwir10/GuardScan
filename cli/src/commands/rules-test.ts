@@ -1,3 +1,4 @@
+// Implements `guardscan rules test`: runs custom rule fixtures and reports whether each rule matches as expected.
 /* eslint-disable no-console -- Fixture results are the command output. */
 import * as fs from 'fs';
 import * as path from 'path';

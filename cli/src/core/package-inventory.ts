@@ -1,3 +1,5 @@
+// Reads manifests and lockfiles across ecosystems to list a project's dependencies.
+// Shared by the vulnerability, license and SBOM features.
 import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';

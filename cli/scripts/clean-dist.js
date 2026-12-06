@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Deletes the compiled dist directory before a build. Run by the `clean` npm script.
 
 const fs = require('fs');
 const path = require('path');

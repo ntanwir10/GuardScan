@@ -1,3 +1,4 @@
+// Implements `guardscan hook`: installs, removes and reports on the managed Git pre-commit hook that scans staged changes.
 /* eslint-disable no-console -- Hook commands report the managed hook path and its state. */
 import { execFileSync } from 'child_process';
 import { Command, Option } from 'commander';

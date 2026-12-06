@@ -1,3 +1,5 @@
+// Compares dependency manifests between two git revisions and reports added, removed and changed packages.
+// Flags newly added install scripts. Used by the scan command.
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';

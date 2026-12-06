@@ -1,3 +1,4 @@
+// Checks that the adapter and catalog files generated for a release match the release manifest.
 'use strict';
 
 const fs = require('fs');

@@ -1,3 +1,4 @@
+// Runs the project's own linters, such as ESLint, and converts their output into GuardScan findings.
 import * as fs from 'fs';
 import * as path from 'path';
 import {

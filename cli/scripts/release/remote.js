@@ -1,3 +1,4 @@
+// Compares a local artifact with what is already published and says if it is missing, matching or in conflict.
 'use strict';
 
 function assertDigest(value, label) {

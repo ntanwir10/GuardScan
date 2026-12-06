@@ -1,3 +1,4 @@
+// Creates the software bill of materials (SBOM) for each release artifact.
 'use strict';
 
 const crypto = require('crypto');

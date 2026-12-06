@@ -1,3 +1,4 @@
+// Implements `guardscan rules`: lists, validates and manages built-in and custom scan rules.
 import chalk from 'chalk';
 import ora from 'ora';
 import { ruleEngine, Rule } from '../core/rule-engine';

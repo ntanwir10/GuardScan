@@ -1,3 +1,4 @@
+# Reusable workflow called by the release train. Publishes a promoted release to npm, PyPI and the catalogs.
 name: Reusable multi-channel publication
 
 on:
