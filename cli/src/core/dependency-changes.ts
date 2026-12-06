@@ -11,6 +11,7 @@ import {
   collectPackageInventory, DependencyCoordinate, DependencyScope, IGNORED_DIRS, isRequirementsInventoryFile, isTargetInventoryFile,
   isWithinRoot, PackageEcosystem, PackageInventory,
 } from './package-inventory';
+import { isNestedGitRepository } from './scan-ignored-directories';
 import { blobSizes, readGitBlobs } from './staged-secrets';
 import { GIT_OBJECT_ID, isGitCheckoutRoot, readLocalGit, resolveGitCommit } from './trusted-git';
 
@@ -255,7 +256,9 @@ function excludeSubmodules(root: string, head: PackageInventory, reasons: string
   const coordinates = head.coordinates.filter(c => !inside(c.manifestPath) && !inside(c.lockfilePath));
   const errors = head.errors.filter(error => !inside(error.file));
   const manifests = head.manifests.filter(file => !inside(file));
-  if (coordinates.length !== head.coordinates.length || errors.length !== head.errors.length || manifests.length !== head.manifests.length) {
+  // The inventory already skips a checked-out submodule (it holds a .git), so that skip alone is an exclusion too.
+  if (coordinates.length !== head.coordinates.length || errors.length !== head.errors.length || manifests.length !== head.manifests.length ||
+    [...paths].some(file => isNestedGitRepository(path.join(root, file)))) {
     reasons.push('head: submodule content is excluded from the comparison');
   }
   return {...head, coordinates, errors, manifests};

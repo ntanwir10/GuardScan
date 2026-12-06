@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import yaml from 'js-yaml';
 import { Finding } from '../utils/reporter';
-import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { isNestedGitRepository, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
 
 function looksLikeKubernetesManifest(content: string): boolean {
   return content.split(/^---(?:\s+#.*)?\s*$/m).some(document => {
@@ -402,7 +402,7 @@ export class IaCScanner {
           }
 
           if (stat.isDirectory()) {
-            if (isPythonVirtualEnvironment(fullPath)) {continue;}
+            if (isPythonVirtualEnvironment(fullPath) || isNestedGitRepository(fullPath)) {continue;}
             search(fullPath, depth + 1);
           } else if (pattern.test(item)) {
             files.push(fullPath);

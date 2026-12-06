@@ -5,7 +5,7 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { StringDecoder } from 'string_decoder';
 import { SECURITY_CONSTANTS } from '../constants/security-constants';
-import { isGuardScanReport, isPythonVirtualEnvironment } from './scan-ignored-directories';
+import { isGuardScanReport, isNestedGitRepository, isPythonVirtualEnvironment } from './scan-ignored-directories';
 
 export const MAX_SECRET_FILE_BYTES = 2 * 1024 * 1024;
 export const AWS_ACCESS_KEY_PATTERN = /AKIA[0-9A-Z]{16}/g;
@@ -77,7 +77,7 @@ export class SecretsDetector {
             const real = fs.realpathSync(candidate);
             if (!isWithinRoot(root, real)) {onSkippedInput(); continue;}
             if (stat.isDirectory()) {
-              if (isPythonVirtualEnvironment(real)) {onExcludedDirectory();}
+              if (isPythonVirtualEnvironment(real) || isNestedGitRepository(real)) {onExcludedDirectory();}
               else {pending.push(real);}
             } else if (stat.isFile() && !isGuardScanReport(real, reportOutputPath)) {files.push(real);}
           } catch {onSkippedInput();}

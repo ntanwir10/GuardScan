@@ -6,6 +6,7 @@ import * as path from 'path';
 import yaml from 'js-yaml';
 import semver from 'semver';
 import {expandGlobPattern, normalizeGlobPatternForPlatform} from './glob-pattern';
+import {isNestedGitRepository} from './scan-ignored-directories';
 import {decodeBunLock, inventoryFromBun, inventoryFromUv, UnsupportedLockfile} from './resolved-lockfiles';
 
 export type PackageEcosystem = 'npm' | 'pip' | 'go' | 'ruby' | 'cargo' | 'maven';
@@ -241,7 +242,7 @@ function findInventoryFiles(root: string, errors: PackageInventoryError[]): stri
         continue;
       }
       if (entry.isDirectory()) {
-        visit(absolute);
+        if (!isNestedGitRepository(absolute)) {visit(absolute);}
       } else if (entry.isFile() && isTargetInventoryFile(absolute)) {
         files.push(absolute);
       }

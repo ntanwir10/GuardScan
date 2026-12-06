@@ -1,7 +1,7 @@
 // Finds API route handlers in source files and flags insecure patterns such as missing auth or validation.
 import * as fs from 'fs';
 import * as path from 'path';
-import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { isNestedGitRepository, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
 import { topLevelDeclarations } from './js-analysis';
 import { codeView, MAX_SOURCE_BYTES, withFieldNames } from './source-analysis';
 
@@ -183,7 +183,7 @@ export class APIScanner {
           }
 
           if (stat.isDirectory()) {
-            if (isPythonVirtualEnvironment(fullPath)) {continue;}
+            if (isPythonVirtualEnvironment(fullPath) || isNestedGitRepository(fullPath)) {continue;}
             search(fullPath, depth + 1);
           } else if (isCodeFile(item) || nextRoutePath(path.relative(dir, fullPath))) {
             files.push(fullPath);

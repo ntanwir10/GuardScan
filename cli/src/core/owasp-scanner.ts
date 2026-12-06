@@ -2,7 +2,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { Finding } from '../utils/reporter';
-import { isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { isNestedGitRepository, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
 import { executableView } from './source-analysis';
 
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
@@ -145,7 +145,7 @@ export class OwaspScanner {
           }
 
           if (stat.isDirectory()) {
-            if (isPythonVirtualEnvironment(fullPath)) {continue;}
+            if (isPythonVirtualEnvironment(fullPath) || isNestedGitRepository(fullPath)) {continue;}
             search(fullPath, depth + 1);
           } else if (this.isCodeFile(item)) {
             files.push(fullPath);

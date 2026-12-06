@@ -8,7 +8,7 @@ import yaml from 'js-yaml';
 import type * as TypeScript from 'typescript';
 import type {Finding} from '../utils/reporter';
 import {isRequirementsInventoryFile, isWithinRoot, PackageInventory, readInventoryText} from './package-inventory';
-import {gitignoreMatcher} from './scan-ignored-directories';
+import {gitignoreMatcher, isNestedGitRepository} from './scan-ignored-directories';
 
 /**
  * Dependency hygiene (unused/missing declarations) and install-script checks.
@@ -126,7 +126,7 @@ function walkOwned(
       const absolute = path.join(directory, entry.name);
       if (ignoredPath(run, absolute, entry.isDirectory())) {continue;}
       if (entry.isDirectory()) {
-        if (!IGNORED_DIRS.has(entry.name) && !skipDirectory(absolute, entry.name)) {stack.push(absolute);}
+        if (!IGNORED_DIRS.has(entry.name) && !isNestedGitRepository(absolute) && !skipDirectory(absolute, entry.name)) {stack.push(absolute);}
       } else if (entry.isFile()) {
         visit(absolute, entry.name);
       }

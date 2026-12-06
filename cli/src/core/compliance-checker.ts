@@ -2,7 +2,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { readInventoryText } from './package-inventory';
-import { gitignoreMatcher, isGuardScanReport, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
+import { gitignoreMatcher, isGuardScanReport, isNestedGitRepository, isPythonVirtualEnvironment, SCAN_IGNORED_DIRECTORY_NAMES } from './scan-ignored-directories';
 import { chain } from './owasp-scanner';
 import { codeView, withFieldNames } from './source-analysis';
 
@@ -238,7 +238,7 @@ export class ComplianceChecker {
           }
 
           if (stat.isDirectory()) {
-            if (isPythonVirtualEnvironment(fullPath)) {continue;}
+            if (isPythonVirtualEnvironment(fullPath) || isNestedGitRepository(fullPath)) {continue;}
             search(fullPath, depth + 1);
           } else if (this.isCodeFile(item) && !LOCKFILE_NAMES.has(item) && !isGuardScanReport(fullPath, reportOutputPath)) {
             files.push(fullPath);
