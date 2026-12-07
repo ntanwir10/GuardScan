@@ -58,6 +58,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REQUESTED_VERSION: ${{ inputs.version }}
         run: |
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           if [ -n "$REQUESTED_VERSION" ]; then
             node - <<'NODE'
           const fs = require('fs');
@@ -70,7 +71,7 @@ jobs:
           }]}));
           NODE
           else
-            gh api \
+            retry gh api \
               -H "Accept: application/vnd.github.raw+json" \
               "repos/${GITHUB_REPOSITORY}/contents/active-versions.json?ref=release-ledger" \
               > active.json
@@ -141,42 +142,43 @@ jobs:
           COREPACK_DEFAULT_TO_LATEST: "0"
           COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
         run: |
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           assert_version() {
             ACTUAL_VERSION="$("$@" | tr -d '\r')"
             test "$ACTUAL_VERSION" = "$VERSION"
           }
           case "${{ matrix.manager }}" in
             npm)
-              npm install --global "guardscan@$VERSION"
+              retry npm install --global "guardscan@$VERSION"
               assert_version guardscan --version
-              assert_version npx --yes "guardscan@$VERSION" --version
+              retry assert_version npx --yes "guardscan@$VERSION" --version
               npm uninstall --global guardscan
               ;;
             pnpm)
               pnpm config set global-bin-dir "$RUNNER_TEMP/pnpm-bin"
               export PATH="$RUNNER_TEMP/pnpm-bin:$PATH"
-              pnpm add --global "guardscan@$VERSION"
+              retry pnpm add --global "guardscan@$VERSION"
               assert_version guardscan --version
-              assert_version pnpm dlx "guardscan@$VERSION" --version
+              retry assert_version pnpm dlx "guardscan@$VERSION" --version
               pnpm remove --global guardscan
               ;;
             yarn-classic)
               corepack enable
-              corepack prepare yarn@1.22.22 --activate
-              yarn global add "guardscan@$VERSION"
+              retry corepack prepare yarn@1.22.22 --activate
+              retry yarn global add "guardscan@$VERSION"
               assert_version "$(yarn global bin)/guardscan" --version
               yarn global remove guardscan
               ;;
             yarn-modern)
               corepack enable
-              corepack prepare yarn@4.9.2 --activate
+              retry corepack prepare yarn@4.9.2 --activate
               # Yarn 4 prints its install log to stdout; -q leaves only the command's output.
-              assert_version yarn dlx -q "guardscan@$VERSION" --version
+              retry assert_version yarn dlx -q "guardscan@$VERSION" --version
               ;;
             bun)
-              bun add --global "guardscan@$VERSION"
+              retry bun add --global "guardscan@$VERSION"
               assert_version guardscan --version
-              assert_version bunx "guardscan@$VERSION" --version
+              retry assert_version bunx "guardscan@$VERSION" --version
               bun remove --global guardscan
               ;;
           esac
@@ -264,9 +266,12 @@ jobs:
           TARGET: ${{ matrix.target.id }}
           ARCHIVE: ${{ matrix.target.archive }}
         run: |
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           mkdir release
-          gh release download "v$VERSION" \
+          # --clobber lets a retry overwrite files left partial by an interrupted attempt.
+          retry gh release download "v$VERSION" \
             --repo "${GITHUB_REPOSITORY}" \
+            --clobber \
             --dir release \
             --pattern "guardscan-$VERSION-$TARGET.$ARCHIVE" \
             --pattern "SHA256SUMS" \
@@ -286,9 +291,10 @@ jobs:
           TARGET: ${{ matrix.target.id }}
           ARCHIVE: ${{ matrix.target.archive }}
         run: |
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           PRODUCER_RUN_ID="$(jq -er '.producer.runId | select(type == "string" and test("^[1-9][0-9]{0,19}$"))' release/release-manifest.json)"
           PRODUCER_ATTEMPT="$(jq -er '.producer.runAttempt | select(type == "number" and floor == . and . > 0 and . <= 1000)' release/release-manifest.json)"
-          BUILD_RUN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$PRODUCER_RUN_ID/attempts/$PRODUCER_ATTEMPT")"
+          BUILD_RUN="$(retry gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$PRODUCER_RUN_ID/attempts/$PRODUCER_ATTEMPT")"
           jq -e --arg repository "$GITHUB_REPOSITORY" \
             --arg run_id "$PRODUCER_RUN_ID" --arg attempt "$PRODUCER_ATTEMPT" '
               ((.path | split("@")[0]) == ".github/workflows/release-train.yml") and
@@ -319,6 +325,7 @@ jobs:
           ARCHIVE: ${{ matrix.target.archive }}
           BUILD_WORKFLOW_SHA: ${{ steps.release-build-identity.outputs.workflow_sha }}
         run: |
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           ARCHIVE_NAME="guardscan-$VERSION-$TARGET.$ARCHIVE"
           for REQUIRED_FILE in "$ARCHIVE_NAME" release-manifest.json; do
             ENTRY_COUNT="$(awk -v name="$REQUIRED_FILE" '$2 == name && $1 ~ /^[a-f0-9]{64}$/ {count++} END {print count + 0}' release/SHA256SUMS)"
@@ -331,7 +338,7 @@ jobs:
           test -f release/release-manifest.json
           ARCHIVE_SHA="$(awk -v name="$ARCHIVE_NAME" '$2 == name {print $1}' release/SHA256SUMS)"
           node cli/scripts/release/checksum-inventory.js release "$ARCHIVE_NAME" release-manifest.json
-          TAG_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/v$VERSION" --jq .sha)"
+          TAG_SHA="$(retry gh api "repos/${GITHUB_REPOSITORY}/commits/v$VERSION" --jq .sha)"
           jq -e --arg repository "$GITHUB_REPOSITORY" --arg version "$VERSION" \
             --arg archive "$ARCHIVE_NAME" --arg archive_sha "$ARCHIVE_SHA" \
             --arg run_id "$(jq -r '.producer.runId' release/release-manifest.json)" \
@@ -370,8 +377,9 @@ jobs:
           ARCHIVE: ${{ matrix.target.archive }}
           BUILD_WORKFLOW_SHA: ${{ steps.release-build-identity.outputs.workflow_sha }}
         run: |
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           ARCHIVE_NAME="guardscan-$VERSION-$TARGET.$ARCHIVE"
-          gh attestation verify "release/$ARCHIVE_NAME" \
+          retry gh attestation verify "release/$ARCHIVE_NAME" \
             --bundle "release/$TARGET.archive.provenance.sigstore.json" \
             --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-build.yml" \
@@ -397,7 +405,8 @@ jobs:
           EXECUTABLE: ${{ matrix.target.executable }}
           BUILD_WORKFLOW_SHA: ${{ steps.release-build-identity.outputs.workflow_sha }}
         run: |
-          cosign verify-blob \
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
+          retry cosign verify-blob \
             --bundle "release/$TARGET.guardscan.sigstore.json" \
             --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release-build.yml@refs/heads/main" \
             --certificate-github-workflow-ref "refs/heads/main" \
@@ -417,11 +426,12 @@ jobs:
           TARGET: ${{ matrix.target.id }}
           ARCHIVE: ${{ matrix.target.archive }}
         run: |
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           codesign --verify --deep --strict --verbose=2 executable/guardscan
           ARCHIVE_NAME="guardscan-$VERSION-$TARGET.$ARCHIVE"
           DMG_NAME="$TARGET.stapled-notarization.dmg"
-          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
-            --dir release --pattern "$DMG_NAME"
+          retry gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" \
+            --clobber --dir release --pattern "$DMG_NAME"
           ENTRY_COUNT="$(awk -v name="$DMG_NAME" '$2 == name && $1 ~ /^[a-f0-9]{64}$/ {count++} END {print count + 0}' release/SHA256SUMS)"
           test "$ENTRY_COUNT" -eq 1
           node cli/scripts/release/checksum-inventory.js release "$ARCHIVE_NAME" release-manifest.json "$DMG_NAME"
@@ -486,6 +496,7 @@ jobs:
         env:
           VERSION: ${{ matrix.train.version }}
         run: |
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           PYPI_VERSION="${VERSION/-rc./rc}"
           # The index CDN can serve a pre-upload page for up to its 10-minute max-age after
           # publication, so retry every 30 s until an attempt started after that window fails.
@@ -500,10 +511,11 @@ jobs:
           test "$PIP_REPORTED_VERSION" = "$VERSION"
           guardscan --help | grep -q scan
           python -m pip uninstall -y guardscan-cli
-          python -m pip install pipx
+          # pipx 1.19.3 refuses the runner images' Python ("cannot trust the Python interpreter"); keep 1.19.2 until runners or pipx change.
+          retry python -m pip install "pipx==1.19.2"
           export PIPX_BIN_DIR="$RUNNER_TEMP/pipx-bin"
           mkdir -p "$PIPX_BIN_DIR"
-          python -m pipx install --pip-args=--no-deps "guardscan-cli==$PYPI_VERSION"
+          retry python -m pipx install --pip-args=--no-deps "guardscan-cli==$PYPI_VERSION"
           PIPX_APP="$PIPX_BIN_DIR/guardscan"
           if [ "$RUNNER_OS" = "Windows" ]; then
             PIPX_APP="$PIPX_APP.exe"
@@ -587,27 +599,28 @@ jobs:
           CHANNEL: ${{ matrix.train.channel }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           if [ "$RUNNER_OS" = Linux ]; then
             eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
           fi
           if [ "$CHANNEL" = stable ]; then
-            brew tap ntanwir10/tap
+            retry brew tap ntanwir10/tap
             # Current Homebrew refuses to load formulae from third-party taps until they are trusted.
             brew trust --formula ntanwir10/tap/guardscan
-            brew audit --strict --online ntanwir10/tap/guardscan
-            brew install ntanwir10/tap/guardscan
+            retry brew audit --strict --online ntanwir10/tap/guardscan
+            retry brew install ntanwir10/tap/guardscan
             brew test ntanwir10/tap/guardscan
-            brew upgrade --dry-run ntanwir10/tap/guardscan
+            retry brew upgrade --dry-run ntanwir10/tap/guardscan
             test "$(guardscan --version | tr -d '\r')" = "$VERSION"
             brew uninstall guardscan
           else
-            git clone --branch "channel-preview/v$VERSION" \
+            retry git clone --branch "channel-preview/v$VERSION" \
               https://github.com/ntanwir10/homebrew-tap preview-tap
             brew tap --custom-remote ntanwir10/tap "$PWD/preview-tap"
             brew trust --formula ntanwir10/tap/guardscan
             brew style ntanwir10/tap/guardscan
             brew audit --strict ntanwir10/tap/guardscan
-            brew install ntanwir10/tap/guardscan
+            retry brew install ntanwir10/tap/guardscan
             test "$(guardscan --version | tr -d '\r')" = "$VERSION"
             brew uninstall guardscan
           fi

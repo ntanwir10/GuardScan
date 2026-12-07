@@ -1518,7 +1518,8 @@ jobs:
           exercise_guardscan guardscan pip
           python -m pip uninstall -y guardscan-cli
 
-          python -m pip install pipx
+          # pipx 1.19.3 refuses the runner images' Python ("cannot trust the Python interpreter"); keep 1.19.2 until runners or pipx change.
+          python -m pip install "pipx==1.19.2"
           # Create pipx's shared libraries from PyPI first; pipx would otherwise pass the TestPyPI
           # --pip-args below to shared-library creation and fail on fresh runners.
           python -m pipx upgrade-shared

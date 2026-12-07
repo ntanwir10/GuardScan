@@ -418,6 +418,7 @@ describe('release workflow review regressions', () => {
     const canary = workflow('release-canary.yml');
     const brew = step(canary.jobs.adapters, 'Homebrew install, test, upgrade check, and uninstall');
     expect(brew.run).toContain('brew shellenv');
+    expect(brew.run).toContain('retry brew install ntanwir10/tap/guardscan');
     expect(brew.run.indexOf('brew shellenv')).toBeLessThan(brew.run.indexOf('brew tap'));
     expect(brew.run).toContain('brew tap --custom-remote ntanwir10/tap');
     expect(brew.run).toContain('brew style ntanwir10/tap/guardscan');

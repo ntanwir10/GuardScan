@@ -22,6 +22,8 @@ describe('pipx release canaries', () => {
     expect(pypi.shell).toBe('bash');
     expect(pypi.env.VERSION).toBe('${{ matrix.train.version }}');
     expect(run).toContain('export PIPX_BIN_DIR=');
+    expect(run).toContain('retry python -m pip install "pipx==1.19.2"');
+    expect(run).not.toMatch(/pip install pipx(\s|$)/);
     expect(run).toContain('PIPX_APP="$PIPX_APP.exe"');
     expect(run).toContain('"$PIPX_APP" --version');
     expect(run).toContain('test "$PIPX_REPORTED_VERSION" = "$VERSION"');

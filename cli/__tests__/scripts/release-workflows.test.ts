@@ -780,6 +780,8 @@ describe('zero-touch release workflow contracts', () => {
     expect(reusable).not.toContain('pypa/gh-action-pypi-publish@');
     expect(source).toContain('Test TestPyPI wheel through pip and pipx on ${{ matrix.target.id }}');
     expect(source).toContain('python -m pipx environment --value PIPX_BIN_DIR');
+    expect(source).toContain('python -m pip install "pipx==1.19.2"');
+    expect(source).not.toMatch(/pip install pipx(\s|$)/);
     expect(source).toContain('exercise_guardscan guardscan pip');
     expect(source).toContain('exercise_guardscan "$GUARDSCAN" pipx');
     expect(source).toContain('"$executable" --help');

@@ -129,6 +129,7 @@ describe('release canary public seams', () => {
     ]);
 
     const download = step('Download immutable GitHub archive and evidence');
+    expect(download.run).toContain('retry gh release download');
     expect(download.run).toContain('--pattern "$TARGET.guardscan.sigstore.json"');
     expect(download.run).toContain('--pattern "$TARGET.archive.provenance.sigstore.json"');
     expect(download.run).toContain('test -f "release/$TARGET.archive.provenance.sigstore.json"');
