@@ -244,6 +244,18 @@ Options:
   -h, --help                 display help for command
 ```
 
+The security checks in `security` and `scan`, and the dependency inventory that `sbom` also uses, skip two kinds of subdirectory below the directory being scanned (`scan`'s smell and metric checks skip neither):
+
+- **Nested Git repositories.** A directory holding a `.git` directory (a nested clone) or a `.git` file (a worktree or an initialized submodule). Its files belong to another repository, so run GuardScan inside it to scan it.
+- **Ignored directories.** A directory that `.gitignore` excludes, such as generated output or a tool's cache. Outside a Git repository, `.gitignore` is applied as written. If Git cannot list the tracked files, ignored directories are scanned.
+
+Either kind is still scanned when the scanned repository's Git index holds a file inside it, so committed files stay in scope even when `.gitignore` now covers them. There are exceptions:
+
+- The compliance check and dependency insights skip both kinds whether or not Git tracks files there.
+- The code-pattern checks of `security` skip every path `.gitignore` covers, tracked or not.
+
+Files that `.gitignore` excludes one by one are still read, so the secrets check still finds a local `.env` or `config.local.yaml`. A secret inside an ignored directory is not found: for example, `vercel env pull` writes `.vercel/.env.development.local`, which is skipped when `.vercel/` is ignored. Only `.gitignore` files at or below the scanned directory count; `.git/info/exclude` and global excludes do not. The directory being scanned is never skipped, even when it is itself a worktree or ignored by a parent repository.
+
 `--staged` scans only what the next commit would contain. It reads each staged blob from the Git index by object ID and never reads the working tree, so a partially staged file is judged by its staged version. It also runs the agent-config, instruction-file, and malware hygiene checks on each staged blob (the payment checks need the whole dependency inventory and stay off). Git history is not scanned. Results report the scope as "staged changes (secrets, lint, code patterns)".
 
 - Secrets are checked in the whole staged blob.
