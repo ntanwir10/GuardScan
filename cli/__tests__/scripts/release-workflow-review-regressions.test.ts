@@ -204,7 +204,7 @@ describe('release workflow review regressions', () => {
       const parsed = workflow(filename);
       const identity = (Object.values(parsed.jobs) as any[])
         .flatMap(job => job.steps || [])
-        .find(candidate => candidate.run?.includes('BUILD_RUN="$(gh api'));
+        .find(candidate => /BUILD_RUN="\$\((retry )?gh api/.test(candidate.run ?? ''));
       const predicate = identity?.run.match(
         /jq -e --arg repository[\s\S]*?--arg run_id[\s\S]*?'\n([\s\S]*?)\n\s*' <<< "\$BUILD_RUN"/
       )?.[1];
