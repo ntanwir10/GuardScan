@@ -49,7 +49,7 @@ Core requires a separate reviewed enablement and remains nonblocking.
 
 | Workflow | Authority |
 | --- | --- |
-| `.github/workflows/ci.yml` | Required source, test, coverage, package, package-manager, audit, and five-host SEA gates on pushes and release pull requests (`release-please--branches--main` and `release/*` heads). Other pull requests run a light set (source contract, lint, tests on Node 22 and 24, npm artifact, offline integration) and the `Release gate` accepts only the package, package-manager and SEA jobs as skipped. It cannot publish. |
+| `.github/workflows/ci.yml` | Required source, test, coverage, package, package-manager, audit, and five-host SEA gates on pushes and release pull requests (`release-please--branches--main` and `release/*` heads). Other pull requests run a light set (source contract, lint, tests on Ubuntu with Node 22 and 24, and on Windows with Node 22, npm artifact, offline integration) and the `Release gate` accepts only the package, package-manager and SEA jobs as skipped. It cannot publish. |
 | `.github/workflows/release-please.yml` | Maintains the stable release PR only (branch `release-please--branches--main`), using a short-lived GitHub App token. |
 | `.github/workflows/release-train.yml` | Derives RC commits, creates protected tags, dispatches builds/publication, starts the RC soak chain or stable verification, reconciles every 30 minutes, promotes, rolls back, and persists release events. |
 | `.github/workflows/release-first-withdrawal.yml` | Withdraws the first stable train only when the protected ledger proves no verified predecessor exists; it never invents forward-fix source. |

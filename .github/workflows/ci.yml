@@ -23,6 +23,7 @@ jobs:
   source-contract:
     name: Source and release contract
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -65,6 +66,7 @@ jobs:
   lint:
     name: Typecheck and lint ratchet
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -82,14 +84,17 @@ jobs:
   test:
     name: Test (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2025]
         node: [22.23.1, 24.18.0, 26.5.0]
-        # Light runs skip the newest Node; 'none' matches nothing, so full runs keep every entry.
+        # Light runs skip the newest Node and Windows on Node 24; 'none' matches nothing, so full runs keep every entry.
         exclude:
           - node: ${{ (github.event_name == 'pull_request' && github.head_ref != 'release-please--branches--main' && !startsWith(github.head_ref, 'release/')) && '26.5.0' || 'none' }}
+          - os: ${{ (github.event_name == 'pull_request' && github.head_ref != 'release-please--branches--main' && !startsWith(github.head_ref, 'release/')) && 'windows-2025' || 'none' }}
+            node: 24.18.0
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -119,6 +124,7 @@ jobs:
   npm-artifact:
     name: Immutable npm artifact
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     needs: [source-contract, lint, test]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -146,6 +152,7 @@ jobs:
   installed-package:
     name: npm package smoke (${{ matrix.os }}, Node ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     needs: [npm-artifact]
     if: github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main' || startsWith(github.head_ref, 'release/')
     strategy:
@@ -176,6 +183,7 @@ jobs:
   package-manager:
     name: Package manager smoke (${{ matrix.id }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     needs: [npm-artifact]
     if: github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main' || startsWith(github.head_ref, 'release/')
     strategy:
@@ -229,6 +237,7 @@ jobs:
   standalone:
     name: Required standalone SEA (${{ matrix.id }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     needs: [source-contract, lint, test]
     if: github.event_name != 'pull_request' || github.head_ref == 'release-please--branches--main' || startsWith(github.head_ref, 'release/')
     strategy:
@@ -270,6 +279,7 @@ jobs:
   integration:
     name: Offline CLI integration
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     needs: [npm-artifact]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -308,6 +318,7 @@ jobs:
   release-gate:
     name: Release gate
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     if: always()
     needs:
       - source-contract
