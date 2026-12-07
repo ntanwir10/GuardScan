@@ -204,7 +204,7 @@ describe('release workflow review regressions', () => {
       const parsed = workflow(filename);
       const identity = (Object.values(parsed.jobs) as any[])
         .flatMap(job => job.steps || [])
-        .find(candidate => candidate.run?.includes('BUILD_RUN="$(gh api'));
+        .find(candidate => /BUILD_RUN="\$\((retry_out )?gh api/.test(candidate.run ?? ''));
       const predicate = identity?.run.match(
         /jq -e --arg repository[\s\S]*?--arg run_id[\s\S]*?'\n([\s\S]*?)\n\s*' <<< "\$BUILD_RUN"/
       )?.[1];
@@ -418,6 +418,7 @@ describe('release workflow review regressions', () => {
     const canary = workflow('release-canary.yml');
     const brew = step(canary.jobs.adapters, 'Homebrew install, test, upgrade check, and uninstall');
     expect(brew.run).toContain('brew shellenv');
+    expect(brew.run).toContain('retry brew install ntanwir10/tap/guardscan');
     expect(brew.run.indexOf('brew shellenv')).toBeLessThan(brew.run.indexOf('brew tap'));
     expect(brew.run).toContain('brew tap --custom-remote ntanwir10/tap');
     expect(brew.run).toContain('brew style ntanwir10/tap/guardscan');
