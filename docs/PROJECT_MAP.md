@@ -166,7 +166,7 @@ Workflows are in [.github/workflows/](../.github/workflows/). Third-party action
 | Required standalone SEA | Builds and smoke-tests the standalone binary on linux x64 and arm64, macOS arm64 and x64, and Windows x64. Full runs only. |
 | **Release gate** | Fan-in job. Passes only if every job above has the expected result. |
 
-**Light versus full.** `FULL_CI` is true for pushes, for the release-please branch (`release-please--branches--main`) and for `release/*` branches. Ordinary pull requests run the light set: the newest Node (26) is excluded from the test matrix, and the three "full only" jobs (npm package smoke, package manager smoke, standalone SEA) are skipped.
+**Light versus full.** `FULL_CI` is true for pushes, for the release-please branch (`release-please--branches--main`) and for `release/*` branches. Ordinary pull requests run the light set: the test matrix drops Node 26 and Windows on Node 24 (tests run on Ubuntu with Node 22 and 24, and on Windows with Node 22), and the three "full only" jobs (npm package smoke, package manager smoke, standalone SEA) are skipped.
 
 **One required check.** Branch protection requires only `Release gate` ([RELEASE_ONBOARDING.md](./RELEASE_ONBOARDING.md)). It runs `if: always()` and compares each job result as a string: five jobs must be `success` always, and the three full-only jobs must be `success` on full runs and `skipped` on light runs. A skipped job therefore cannot hide a failure, and a full run cannot skip them. [`cli/__tests__/ci/release-gate.test.ts`](../cli/__tests__/ci/release-gate.test.ts) tests this logic.
 

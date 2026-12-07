@@ -62,6 +62,8 @@ const {
 const {requiredSignatures} = require('../../scripts/release/signing-policy') as {
   requiredSignatures: (policy: string, os: string) => string[];
 };
+// Windows runners sometimes stall interpreter cold start past 10 s (spawnSync ETIMEDOUT).
+const SPAWN_TIMEOUT_MS = process.platform === 'win32' ? 60_000 : 10_000;
 const commit = 'a'.repeat(40);
 const source = {version: '1.2.3', tag: 'v1.2.3', commit};
 
@@ -275,13 +277,13 @@ describe('release adapter rendering', () => {
       for (const arch of ['arm64', 'x64']) {
         const expected = manifest.artifacts.find((artifact: any) => artifact.kind === 'standalone'
           && artifact.platform.os === osName && artifact.platform.arch === arch);
-        const result = spawnSync('ruby', ['-e', harness], {encoding: 'utf8', timeout: 10000,
+        const result = spawnSync('ruby', ['-e', harness], {encoding: 'utf8', timeout: SPAWN_TIMEOUT_MS,
           env: {...process.env, FIXTURE_OS: osName, FIXTURE_ARCH: arch}});
         expect(result.status).toBe(0);
         expect(JSON.parse(result.stdout)).toEqual([expected.url, expected.sha256]);
       }
     }
-  });
+  }, 4 * SPAWN_TIMEOUT_MS + 10_000);
 
   it('audits and exercises the generated formula through a temporary qualified catalog tap', () => {
     const workflow = yaml.load(fs.readFileSync(path.resolve(__dirname,
