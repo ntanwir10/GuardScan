@@ -1,5 +1,10 @@
 # Changelog
 
+
+## [1.3.0-rc.3] - 2026-12-07
+
+Release candidate derived from stable release PR #95 at 698999caa43d71fca8c940c89f927acf79a422bf.
+
 All notable changes to GuardScan will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
