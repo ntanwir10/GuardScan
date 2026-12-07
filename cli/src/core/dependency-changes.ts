@@ -11,6 +11,7 @@ import {
   collectPackageInventory, DependencyCoordinate, DependencyScope, IGNORED_DIRS, isRequirementsInventoryFile, isTargetInventoryFile,
   isWithinRoot, PackageEcosystem, PackageInventory,
 } from './package-inventory';
+import { isNestedGitRepository } from './scan-ignored-directories';
 import { blobSizes, readGitBlobs } from './staged-secrets';
 import { GIT_OBJECT_ID, isGitCheckoutRoot, readLocalGit, resolveGitCommit } from './trusted-git';
 
@@ -255,7 +256,21 @@ function excludeSubmodules(root: string, head: PackageInventory, reasons: string
   const coordinates = head.coordinates.filter(c => !inside(c.manifestPath) && !inside(c.lockfilePath));
   const errors = head.errors.filter(error => !inside(error.file));
   const manifests = head.manifests.filter(file => !inside(file));
-  if (coordinates.length !== head.coordinates.length || errors.length !== head.errors.length || manifests.length !== head.manifests.length) {
+  // The inventory already skips a checked-out submodule (it holds a .git); dependency content there is excluded too.
+  const skippedContent = [...paths].some(file => {
+    const directory = path.join(root, file);
+    try {
+      // Like the inventory walk: no link out of the repository, so nothing outside it is read.
+      if (!fs.lstatSync(directory).isDirectory() || !isWithinRoot(root, fs.realpathSync(directory))) {return false;}
+    } catch {
+      return false;
+    }
+    if (!isNestedGitRepository(directory)) {return false;}
+    const inventory = collectPackageInventory(directory);
+    return inventory.coordinates.length > 0 || inventory.errors.length > 0 || inventory.manifests.length > 0;
+  });
+  if (coordinates.length !== head.coordinates.length || errors.length !== head.errors.length || manifests.length !== head.manifests.length ||
+    skippedContent) {
     reasons.push('head: submodule content is excluded from the comparison');
   }
   return {...head, coordinates, errors, manifests};

@@ -73,6 +73,13 @@ cli/scripts/ACT_USAGE.md
 
 # Local GuardScan scan output and agent plan copies
 .guardscan/
+# Default report names, as isGuardScanReport in cli/src/core/scan-ignored-directories.ts matches them
+guardscan-*-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z.md
+guardscan-*-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z.html
+guardscan-security.json
+guardscan-security.sarif
+guardscan-scan.json
+guardscan-scan.sarif
 *.plan.md
 cli/test_results.txt
 .env
