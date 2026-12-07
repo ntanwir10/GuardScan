@@ -27,12 +27,15 @@ function expectRedacted(output: string): void {
   expect(output.includes(credentialDigest)).toBe(false);
 }
 
+// Windows runners sometimes stall a full CLI run past 20 s (spawnSync ETIMEDOUT).
+const SPAWN_TIMEOUT_MS = process.platform === 'win32' ? 60_000 : 20_000;
+
 function runReport(args: string[], format: string, expectedExit: number): string {
   const output = path.join(scratch, `report.${format}`);
   const child = spawnSync(process.execPath, [cli, ...args, '--output', output], {
     cwd: repository,
     encoding: 'utf8',
-    timeout: 20_000,
+    timeout: SPAWN_TIMEOUT_MS,
     env: {
       ...process.env,
       GUARDSCAN_HOME: path.join(scratch, 'state'),
