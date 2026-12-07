@@ -58,7 +58,8 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
+          # Buffer each attempt: gh api prints HTTP error bodies to stdout, and a later success must not follow them.
+          retry_out() { local out; for delay in 15 30 60; do out="$("$@")" && { printf '%s\n' "$out"; return; }; sleep "$delay"; done; "$@"; }
           if [ -n "$REQUESTED_VERSION" ]; then
             node - <<'NODE'
           const fs = require('fs');
@@ -71,7 +72,7 @@ jobs:
           }]}));
           NODE
           else
-            retry gh api \
+            retry_out gh api \
               -H "Accept: application/vnd.github.raw+json" \
               "repos/${GITHUB_REPOSITORY}/contents/active-versions.json?ref=release-ledger" \
               > active.json
@@ -144,7 +145,7 @@ jobs:
         run: |
           retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
           assert_version() {
-            ACTUAL_VERSION="$("$@" | tr -d '\r')"
+            ACTUAL_VERSION="$("$@" | tr -d '\r')" || return
             test "$ACTUAL_VERSION" = "$VERSION"
           }
           case "${{ matrix.manager }}" in
@@ -291,10 +292,11 @@ jobs:
           TARGET: ${{ matrix.target.id }}
           ARCHIVE: ${{ matrix.target.archive }}
         run: |
-          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
+          # Buffer each attempt: gh api prints HTTP error bodies to stdout, and a later success must not follow them.
+          retry_out() { local out; for delay in 15 30 60; do out="$("$@")" && { printf '%s\n' "$out"; return; }; sleep "$delay"; done; "$@"; }
           PRODUCER_RUN_ID="$(jq -er '.producer.runId | select(type == "string" and test("^[1-9][0-9]{0,19}$"))' release/release-manifest.json)"
           PRODUCER_ATTEMPT="$(jq -er '.producer.runAttempt | select(type == "number" and floor == . and . > 0 and . <= 1000)' release/release-manifest.json)"
-          BUILD_RUN="$(retry gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$PRODUCER_RUN_ID/attempts/$PRODUCER_ATTEMPT")"
+          BUILD_RUN="$(retry_out gh api "repos/${GITHUB_REPOSITORY}/actions/runs/$PRODUCER_RUN_ID/attempts/$PRODUCER_ATTEMPT")"
           jq -e --arg repository "$GITHUB_REPOSITORY" \
             --arg run_id "$PRODUCER_RUN_ID" --arg attempt "$PRODUCER_ATTEMPT" '
               ((.path | split("@")[0]) == ".github/workflows/release-train.yml") and
@@ -325,7 +327,8 @@ jobs:
           ARCHIVE: ${{ matrix.target.archive }}
           BUILD_WORKFLOW_SHA: ${{ steps.release-build-identity.outputs.workflow_sha }}
         run: |
-          retry() { for delay in 15 30 60; do "$@" && return; sleep "$delay"; done; "$@"; }
+          # Buffer each attempt: gh api prints HTTP error bodies to stdout, and a later success must not follow them.
+          retry_out() { local out; for delay in 15 30 60; do out="$("$@")" && { printf '%s\n' "$out"; return; }; sleep "$delay"; done; "$@"; }
           ARCHIVE_NAME="guardscan-$VERSION-$TARGET.$ARCHIVE"
           for REQUIRED_FILE in "$ARCHIVE_NAME" release-manifest.json; do
             ENTRY_COUNT="$(awk -v name="$REQUIRED_FILE" '$2 == name && $1 ~ /^[a-f0-9]{64}$/ {count++} END {print count + 0}' release/SHA256SUMS)"
@@ -338,7 +341,7 @@ jobs:
           test -f release/release-manifest.json
           ARCHIVE_SHA="$(awk -v name="$ARCHIVE_NAME" '$2 == name {print $1}' release/SHA256SUMS)"
           node cli/scripts/release/checksum-inventory.js release "$ARCHIVE_NAME" release-manifest.json
-          TAG_SHA="$(retry gh api "repos/${GITHUB_REPOSITORY}/commits/v$VERSION" --jq .sha)"
+          TAG_SHA="$(retry_out gh api "repos/${GITHUB_REPOSITORY}/commits/v$VERSION" --jq .sha)"
           jq -e --arg repository "$GITHUB_REPOSITORY" --arg version "$VERSION" \
             --arg archive "$ARCHIVE_NAME" --arg archive_sha "$ARCHIVE_SHA" \
             --arg run_id "$(jq -r '.producer.runId' release/release-manifest.json)" \

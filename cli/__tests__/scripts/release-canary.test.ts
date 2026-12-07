@@ -130,6 +130,11 @@ describe('release canary public seams', () => {
 
     const download = step('Download immutable GitHub archive and evidence');
     expect(download.run).toContain('retry gh release download');
+    // gh api prints HTTP error bodies to stdout, so captured output must come from one buffered attempt.
+    const rawCanary = fs.readFileSync(path.resolve(__dirname, '../../../.github/workflows/release-canary.yml'), 'utf8');
+    expect(rawCanary).not.toMatch(/(^|[^_])retry gh api/m);
+    expect(rawCanary.match(/retry_out gh api/g)).toHaveLength(3);
+    expect(rawCanary).toContain('ACTUAL_VERSION="$("$@" | tr -d \'\\r\')" || return');
     expect(download.run).toContain('--pattern "$TARGET.guardscan.sigstore.json"');
     expect(download.run).toContain('--pattern "$TARGET.archive.provenance.sigstore.json"');
     expect(download.run).toContain('test -f "release/$TARGET.archive.provenance.sigstore.json"');
