@@ -8,6 +8,9 @@ import yaml from 'js-yaml';
 const repository = path.resolve(__dirname, '../../..');
 const workflow = (name: string): any => yaml.load(fs.readFileSync(path.join(repository, '.github/workflows', name), 'utf8'));
 
+// Windows runners sometimes stall interpreter cold start past 10 s (spawnSync ETIMEDOUT).
+const SPAWN_TIMEOUT_MS = process.platform === 'win32' ? 60_000 : 10_000;
+
 describe('final release evidence boundaries', () => {
   it('rejects yanked or unknown-yank-state files in every PyPI acceptance path', () => {
     const publish = workflow('release-train.yml');
@@ -36,14 +39,14 @@ describe('final release evidence boundaries', () => {
           '        os.chdir(previous)',
         ].join('\n');
         const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-c', harness, script, JSON.stringify(document)], {
-          encoding: 'utf8', timeout: 10000,
+          encoding: 'utf8', timeout: SPAWN_TIMEOUT_MS,
           env: {...process.env, REGISTRY_JSON_BASE: 'https://pypi.org/pypi/guardscan-cli', RELEASE_VERSION: 'v1.2.3'},
         });
         if (yanked === false && result.status !== 0) throw new Error(result.stderr || String(result.error));
         expect(result.status === 0).toBe(yanked === false);
       }
     }
-  });
+  }, 12 * SPAWN_TIMEOUT_MS + 10_000);
 
   it('verifies the complete immutable adapter projection, not only matching target bytes', () => {
     const {verifyAdapterProjection} = require('../../scripts/release/adapter-projection');
