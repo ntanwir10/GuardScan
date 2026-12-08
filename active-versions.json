@@ -12,6 +12,12 @@
       "releasePr": 95,
       "sourcePrHead": "1d749310ad0d3b3830dd442634631f911fd0f97c",
       "channel": "rc"
+    },
+    {
+      "version": "1.3.0-rc.3",
+      "releasePr": 95,
+      "sourcePrHead": "698999caa43d71fca8c940c89f927acf79a422bf",
+      "channel": "rc"
     }
   ]
 }
