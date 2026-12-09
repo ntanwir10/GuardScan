@@ -1,0 +1,141 @@
+{
+  "schemaVersion": "guardscan.promotion-decision.v1",
+  "rc": {
+    "version": "1.3.0-rc.3",
+    "tag": "v1.3.0-rc.3",
+    "commit": "aba52cbe92a8e96bb07a66b2687a3e1961344667",
+    "manifestSha256": "2c74be0081c34965f1849366e715b873335e43cda93694eac9993d15254e4fc9",
+    "publishedAt": "2026-12-08T00:43:34.001Z",
+    "eligibleAt": "2026-12-09T00:43:34.001Z",
+    "sourcePr": 95,
+    "sourcePrHead": "698999caa43d71fca8c940c89f927acf79a422bf",
+    "sourcePrBase": "4c2f8dd9ec4cb1a38e07d3ad733a512240811f61",
+    "sourcePrTree": "04193f16dcb551176ac20ce0863fdba74c20d32a"
+  },
+  "stable": {
+    "version": "1.3.0",
+    "tag": "v1.3.0",
+    "sourcePr": 95,
+    "sourcePrHead": "698999caa43d71fca8c940c89f927acf79a422bf",
+    "sourcePrBase": "4c2f8dd9ec4cb1a38e07d3ad733a512240811f61",
+    "sourcePrTree": "04193f16dcb551176ac20ce0863fdba74c20d32a"
+  },
+  "evaluatedAt": "2026-12-09T01:16:53.346Z",
+  "policy": {
+    "soakHours": 24,
+    "minimumSamplesPerChannel": 24,
+    "maximumCanaryAgeMinutes": 90,
+    "requiredChannels": [
+      "bun",
+      "github",
+      "homebrew",
+      "npm",
+      "pnpm",
+      "pypi",
+      "scoop",
+      "yarn"
+    ]
+  },
+  "canaries": {
+    "bun": {
+      "sampleCount": 50,
+      "passed": true,
+      "firstCheckedAt": "2026-12-08T00:44:25.224Z",
+      "lastCheckedAt": "2026-12-09T01:12:09.013Z",
+      "failures": 0,
+      "coversPublication": true,
+      "startsNearPublication": true,
+      "coversSoakWindow": true,
+      "coversSoak": true,
+      "fresh": true
+    },
+    "github": {
+      "sampleCount": 249,
+      "passed": true,
+      "firstCheckedAt": "2026-12-08T00:44:31.584Z",
+      "lastCheckedAt": "2026-12-09T01:12:27.519Z",
+      "failures": 0,
+      "coversPublication": true,
+      "startsNearPublication": true,
+      "coversSoakWindow": true,
+      "coversSoak": true,
+      "fresh": true
+    },
+    "homebrew": {
+      "sampleCount": 100,
+      "passed": true,
+      "firstCheckedAt": "2026-12-08T00:44:58.851Z",
+      "lastCheckedAt": "2026-12-09T01:12:41.192Z",
+      "failures": 0,
+      "coversPublication": true,
+      "startsNearPublication": true,
+      "coversSoakWindow": true,
+      "coversSoak": true,
+      "fresh": true
+    },
+    "npm": {
+      "sampleCount": 50,
+      "passed": true,
+      "firstCheckedAt": "2026-12-08T00:44:33.864Z",
+      "lastCheckedAt": "2026-12-09T01:12:06.789Z",
+      "failures": 0,
+      "coversPublication": true,
+      "startsNearPublication": true,
+      "coversSoakWindow": true,
+      "coversSoak": true,
+      "fresh": true
+    },
+    "pnpm": {
+      "sampleCount": 50,
+      "passed": true,
+      "firstCheckedAt": "2026-12-08T00:44:35.452Z",
+      "lastCheckedAt": "2026-12-09T01:12:07.265Z",
+      "failures": 0,
+      "coversPublication": true,
+      "startsNearPublication": true,
+      "coversSoakWindow": true,
+      "coversSoak": true,
+      "fresh": true
+    },
+    "pypi": {
+      "sampleCount": 250,
+      "passed": true,
+      "firstCheckedAt": "2026-12-08T00:44:45.719Z",
+      "lastCheckedAt": "2026-12-09T01:12:50.438Z",
+      "failures": 0,
+      "coversPublication": true,
+      "startsNearPublication": true,
+      "coversSoakWindow": true,
+      "coversSoak": true,
+      "fresh": true
+    },
+    "scoop": {
+      "sampleCount": 50,
+      "passed": true,
+      "firstCheckedAt": "2026-12-08T00:44:54.211Z",
+      "lastCheckedAt": "2026-12-09T01:12:25.023Z",
+      "failures": 0,
+      "coversPublication": true,
+      "startsNearPublication": true,
+      "coversSoakWindow": true,
+      "coversSoak": true,
+      "fresh": true
+    },
+    "yarn": {
+      "sampleCount": 100,
+      "passed": true,
+      "firstCheckedAt": "2026-12-08T00:44:28.433Z",
+      "lastCheckedAt": "2026-12-09T01:12:08.625Z",
+      "failures": 0,
+      "coversPublication": true,
+      "startsNearPublication": true,
+      "coversSoakWindow": true,
+      "coversSoak": true,
+      "fresh": true
+    }
+  },
+  "activeIncidents": [],
+  "result": "permitted",
+  "eligible": true,
+  "reasons": []
+}
