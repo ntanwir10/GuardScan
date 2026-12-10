@@ -168,10 +168,17 @@ jobs:
           const environment = api(`repos/${repo}/environments/pypi`);
           const reviewers = (environment.protection_rules || []).flatMap(rule => rule.reviewers || [])
             .filter(entry => entry.type === 'User').map(entry => entry.reviewer.login);
+          const assignees = reviewers.flatMap(login => ['-f', `assignees[]=${login}`]);
+          const deployments = [];
+          // Newest first: page until one is older than 30 days, when GitHub fails a job waiting on an environment.
+          for (let page = 1; ; page++) {
+            const batch = api(`repos/${repo}/deployments?environment=pypi&per_page=100&page=${page}`);
+            const recent = batch.filter(deployment => now - Date.parse(deployment.created_at) <= 30 * 86400000);
+            deployments.push(...recent);
+            if (batch.length < 100 || recent.length < batch.length) break;
+          }
           const waiting = [];
-          for (const deployment of api(`repos/${repo}/deployments?environment=pypi&per_page=100`)) {
-            // GitHub fails a job that waits on an environment for 30 days.
-            if (now - Date.parse(deployment.created_at) > 30 * 86400000) continue;
+          for (const deployment of deployments) {
             // Read the latest deployment status: one stuck run showed queued while pending_deployments returned [].
             const [status] = api(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`);
             if (status?.state !== 'waiting' || now - Date.parse(status.created_at) < 15 * 60000) continue;
@@ -207,10 +214,10 @@ jobs:
             'This issue closes on the first scheduled check that finds nothing waiting.',
           ].join('\n');
           if (open.length === 0) {
-            api('-X', 'POST', `repos/${repo}/issues`, '-f', `title=${title}`, '-f', `body=${body}`,
-              ...reviewers.flatMap(login => ['-f', `assignees[]=${login}`]));
+            api('-X', 'POST', `repos/${repo}/issues`, '-f', `title=${title}`, '-f', `body=${body}`, ...assignees);
           } else if ((open[0].body || '').replace(/\r\n/g, '\n') !== body) {
-            api('-X', 'PATCH', `repos/${repo}/issues/${open[0].number}`, '-f', `body=${body}`);
+            // The body mentions the reviewers, so a reviewer change lands here and re-assigns too.
+            api('-X', 'PATCH', `repos/${repo}/issues/${open[0].number}`, '-f', `body=${body}`, ...assignees);
           }
           NODE
 

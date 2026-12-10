@@ -837,14 +837,26 @@ describe('zero-touch release workflow contracts', () => {
     const since = minutesAgo(20);
     class Exit extends Error {}
     // Replays rc.3: the latest pypi deployment status said waiting while GitHub showed the run as queued.
-    const simulate = (latest: {state: string; created_at: string}, issues: unknown[]) => {
+    const simulate = (
+      latest: {state: string; created_at: string},
+      issues: unknown[],
+      {reviewer = 'ntanwir10', paged = false} = {},
+    ) => {
       const writes: string[][] = [];
+      const deploymentsPage = `repos/${repo}/deployments?environment=pypi&per_page=100&page=`;
+      const waitingDeployment = {id: 8355588275, created_at: minutesAgo(60)};
+      // Paged: 100 newer settled deployments push the waiting one to page 2, ahead of one past 30 days.
+      const filler = paged ? Array.from({length: 100}, (_, index) => ({id: index + 1, created_at: minutesAgo(30)})) : [];
       const responses: Record<string, unknown> = {
         [`repos/${repo}/environments/pypi`]: {id: 18757786589, protection_rules: [
           {type: 'branch_policy'},
-          {type: 'required_reviewers', reviewers: [{type: 'User', reviewer: {login: 'ntanwir10'}}]},
+          {type: 'required_reviewers', reviewers: [{type: 'User', reviewer: {login: reviewer}}]},
         ]},
-        [`repos/${repo}/deployments?environment=pypi&per_page=100`]: [{id: 8355588275, created_at: minutesAgo(60)}],
+        [`${deploymentsPage}1`]: paged ? filler : [waitingDeployment],
+        ...(paged ? {[`${deploymentsPage}2`]: [waitingDeployment, {id: 999, created_at: minutesAgo(31 * 1440)}]} : {}),
+        ...Object.fromEntries(filler.map(({id}) => [
+          `repos/${repo}/deployments/${id}/statuses?per_page=1`, [{state: 'success', created_at: minutesAgo(29)}],
+        ])),
         [`repos/${repo}/deployments/8355588275/statuses?per_page=1`]: [{...latest, log_url: `${runUrl}/job/146839293132`}],
         [`repos/${repo}/actions/runs/47874648719`]: {
           status: 'queued', path: '.github/workflows/release-train.yml', html_url: runUrl,
@@ -890,10 +902,15 @@ describe('zero-touch release workflow contracts', () => {
       + " -F 'environment_ids[]=18757786589' -f state=approved -f comment='1.3.0-rc.3 PyPI'"
     );
 
+    expect(simulate({state: 'waiting', created_at: since}, [], {paged: true})).toEqual(created);
     expect(simulate({state: 'waiting', created_at: since}, [bot(7, body)])).toEqual([]);
     expect(simulate({state: 'waiting', created_at: since}, [bot(7, 'old run')])).toEqual([
-      ['-X', 'PATCH', `repos/${repo}/issues/7`, '-f', `body=${body}`],
+      ['-X', 'PATCH', `repos/${repo}/issues/7`, '-f', `body=${body}`, '-f', 'assignees[]=ntanwir10'],
     ]);
+    expect(simulate({state: 'waiting', created_at: since}, [bot(7, body)], {reviewer: 'maintainer2'})).toEqual([[
+      '-X', 'PATCH', `repos/${repo}/issues/7`,
+      '-f', `body=${body.replace('@ntanwir10 ', '@maintainer2 ')}`, '-f', 'assignees[]=maintainer2',
+    ]]);
     const close = [['-X', 'PATCH', `repos/${repo}/issues/7`, '-f', 'state=closed']];
     expect(simulate({state: 'waiting', created_at: minutesAgo(5)}, [bot(7, body), stranger])).toEqual(close);
     expect(simulate({state: 'error', created_at: minutesAgo(1)}, [bot(7, body), stranger])).toEqual(close);
