@@ -2,21 +2,15 @@
 
 ## What is GuardScan?
 
-GuardScan is a privacy-first CLI tool that uses AI to automatically review your code for:
-
-- Code quality issues
-- Potential bugs
-- Security vulnerabilities
-- Performance problems
-- Best practice violations
+GuardScan is an offline security check for code written with AI agents. It catches leaked keys and risky AI agent config before you commit, then runs a fuller check in CI.
 
 ## Key Features
 
-- **Privacy-First**: Built-in scanners stay local; cloud AI receives context only when you configure and invoke it
-- **Multi-Provider**: Supports OpenAI, Claude, Gemini, OpenRouter, and local Ollama/LM Studio
-- **Offline-Capable**: Works without internet using local AI models
-- **Universal**: Works with any git-based repository
-- **Free Security Scans**: Built-in SAST-like security scanning
+- **Commit guard**: `guardscan hook install` scans only your staged changes for secrets, risky code on the added lines, and agent config such as `.mcp.json`, `.claude/settings.json` and `CLAUDE.md`.
+- **CI gate**: secrets, dependency vulnerabilities from OSV, Dockerfile and IaC checks in one SARIF or JSON report, with `--fail-on` and a GitHub Action.
+- **Offline**: scans run on your machine; `--offline` blocks every network-backed check, and dependency checks can reuse a saved snapshot.
+- **No account**: no sign-up and no GuardScan server; telemetry is off by default.
+- **Optional AI**: review with your own key for OpenAI, Claude, Gemini or OpenRouter, or a local Ollama or LM Studio model.
 
 ## Installation
 
@@ -27,7 +21,7 @@ npm install -g guardscan
 guardscan --version
 ```
 
-The npm install needs Node.js 22 or newer (as do pnpm, Yarn and Bun). Homebrew, Scoop, pipx and standalone binaries (Node.js bundled) are also available from 1.1.1. Windows users should use Scoop, pipx, npm or npx. To try it without installing, run `npx guardscan@latest <command>` (Node.js 22 or newer). See [Install, upgrade and uninstall](INSTALL.md) for every channel.
+The npm install needs Node.js 22 or newer (as do pnpm, Yarn and Bun). Homebrew, Scoop, pipx and standalone binaries bundle Node.js. Windows users should use Scoop, pipx, npm or npx. To try it without installing, run `npx guardscan@latest <command>` (Node.js 22 or newer). See [Install, upgrade and uninstall](INSTALL.md) for every channel.
 
 ### From Source
 
@@ -51,7 +45,17 @@ guardscan init
 This creates local configuration under `~/.guardscan/config.yml`.
 New non-interactive configurations default to offline mode with telemetry disabled.
 
-### 2. Configure AI Provider
+### 2. Guard your commits
+
+```bash
+guardscan hook install
+```
+
+Before every commit, GuardScan scans the staged changes for secrets, risky code on the added lines, and AI agent config. It blocks the commit on high-severity findings and saves the report to `.git/guardscan-pre-commit.json`. Run `guardscan security --staged` to do the same check by hand. See [Pre-Commit Security Check](#pre-commit-security-check) for the threshold options.
+
+### 3. Optional: configure an AI provider
+
+GuardScan works without AI. To add AI review:
 
 ```bash
 guardscan config
@@ -64,7 +68,7 @@ Choose your AI provider and enter API key:
 - **Gemini**: Get key from [makersuite.google.com](https://makersuite.google.com)
 - **Ollama** (Local): Install from [ollama.ai](https://ollama.ai)
 
-### 3. Run Your First Review
+### 4. Run a local review
 
 ```bash
 guardscan run
@@ -73,10 +77,10 @@ guardscan run
 This will:
 
 1. Count lines of code
-2. Analyze your codebase with the configured AI provider
+2. Run the local security and quality checks, then add AI review if a provider is configured
 3. Generate a detailed report
 
-### 4. Check Your Status
+### 5. Check Your Status
 
 ```bash
 guardscan status
@@ -239,6 +243,8 @@ For most repositories, run `guardscan hook install` instead of writing a hook by
     guardscan security --offline --no-cve --ci \
       --format sarif --output guardscan.sarif --fail-on high
 ```
+
+The GuardScan GitHub Action does the same and uploads the SARIF file to code scanning. See [GitHub Action](OFFLINE_AND_CI.md#github-action).
 
 ## Command Flags and Options
 
