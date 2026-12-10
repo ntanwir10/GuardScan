@@ -312,7 +312,10 @@ catalog publication PR; it does not turn pending provider work into success.
 With one owner and no independent code owner:
 
 - `pypi` environment: required reviewer is the owner. This is the documented
-  fallback for the missing independent code owner.
+  fallback for the missing independent code owner. When a release-train run has
+  waited on `pypi` for over 15 minutes, the scheduled train opens one issue,
+  "Release waiting for PyPI approval". It assigns the reviewer, gives the exact
+  approve command, and closes once nothing is waiting.
 - `testpypi` environment: create it, without reviewers.
 - `release-ledger` branch: protected so only the App writes.
 - `v*` tag ruleset: the App has the bypass.

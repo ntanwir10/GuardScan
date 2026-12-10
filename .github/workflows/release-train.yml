@@ -146,6 +146,74 @@ jobs:
             }
           '
 
+  pypi-approval-watch:
+    name: Raise one issue while a release waits for PyPI approval
+    if: github.event_name == 'schedule' && vars.RELEASE_AUTOMATION_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      deployments: read
+      issues: write
+    steps:
+      - name: Open, update, or close the PyPI approval issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node - <<'NODE'
+          const {execFileSync} = require('child_process');
+          const repo = process.env.GITHUB_REPOSITORY;
+          const title = 'Release waiting for PyPI approval';
+          const api = (...args) => JSON.parse(execFileSync('gh', ['api', ...args], {encoding: 'utf8'}));
+          const now = Date.now();
+          const environment = api(`repos/${repo}/environments/pypi`);
+          const reviewers = (environment.protection_rules || []).flatMap(rule => rule.reviewers || [])
+            .filter(entry => entry.type === 'User').map(entry => entry.reviewer.login);
+          const waiting = [];
+          for (const deployment of api(`repos/${repo}/deployments?environment=pypi&per_page=100`)) {
+            // GitHub fails a job that waits on an environment for 30 days.
+            if (now - Date.parse(deployment.created_at) > 30 * 86400000) continue;
+            // Read the latest deployment status: one stuck run showed queued while pending_deployments returned [].
+            const [status] = api(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`);
+            if (status?.state !== 'waiting' || now - Date.parse(status.created_at) < 15 * 60000) continue;
+            const runId = /\/actions\/runs\/([1-9][0-9]*)\//.exec(status.log_url || status.target_url || '')?.[1];
+            if (!runId) throw new Error(`waiting pypi deployment ${deployment.id} names no workflow run`);
+            if (waiting.some(item => item.runId === runId)) continue;
+            const run = api(`repos/${repo}/actions/runs/${runId}`);
+            if (run.status === 'completed' || run.path !== '.github/workflows/release-train.yml') continue;
+            const version = api(`repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`).artifacts
+              .map(artifact => /^release-payload-v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-rc\.(?:0|[1-9][0-9]*))?)$/
+                .exec(artifact.name)?.[1])
+              .find(Boolean) || '<version>';
+            waiting.push({runId, version, since: status.created_at, url: run.html_url});
+          }
+          const open = api(`repos/${repo}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100`)
+            .filter(issue => issue.title === title && issue.user?.login === 'github-actions[bot]' && !issue.pull_request);
+          if (waiting.length === 0) {
+            for (const issue of open) api('-X', 'PATCH', `repos/${repo}/issues/${issue.number}`, '-f', 'state=closed');
+            process.exit(0);
+          }
+          const body = [
+            `${reviewers.map(login => `@${login} `).join('')}These release-train runs are waiting for \`pypi\` environment approval.`,
+            ...waiting.flatMap(item => [
+              '',
+              `### Run ${item.runId} (${item.version})`,
+              `Waiting since ${item.since}: ${item.url}`,
+              '```bash',
+              `gh api -X POST repos/${repo}/actions/runs/${item.runId}/pending_deployments -F 'environment_ids[]=${environment.id}' -f state=approved -f comment='${item.version} PyPI'`,
+              '```',
+            ]),
+            '',
+            `If GitHub answers that no deployment is pending, the run is stuck: cancel it with \`gh run cancel <run-id> --repo ${repo}\` and dispatch the release action again.`,
+            'This issue closes on the first scheduled check that finds nothing waiting.',
+          ].join('\n');
+          if (open.length === 0) {
+            api('-X', 'POST', `repos/${repo}/issues`, '-f', `title=${title}`, '-f', `body=${body}`,
+              ...reviewers.flatMap(login => ['-f', `assignees[]=${login}`]));
+          } else if ((open[0].body || '').replace(/\r\n/g, '\n') !== body) {
+            api('-X', 'PATCH', `repos/${repo}/issues/${open[0].number}`, '-f', `body=${body}`);
+          }
+          NODE
+
   catalog-hint:
     name: Validate catalog dispatch hint and request reconciliation
     if: github.event_name == 'repository_dispatch' && vars.RELEASE_AUTOMATION_ENABLED == 'true'

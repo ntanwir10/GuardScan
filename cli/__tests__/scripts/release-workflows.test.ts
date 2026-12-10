@@ -2,6 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {spawnSync} from 'child_process';
+import vm from 'vm';
 import yaml from 'js-yaml';
 
 const repositoryRoot = path.resolve(__dirname, '../../..');
@@ -816,6 +817,87 @@ describe('zero-touch release workflow contracts', () => {
     expect(permissionKeys(appTokenStep('catalog-hint'))).toEqual([
       'permission-actions', 'permission-contents', 'permission-metadata',
     ]);
+  });
+
+  it('raises one PyPI approval issue while a release run waits on pypi and closes it when none waits', () => {
+    const watch = (yaml.load(workflowSource('release-train.yml')) as any).jobs['pypi-approval-watch'];
+    expect(watch.if).toBe("github.event_name == 'schedule' && vars.RELEASE_AUTOMATION_ENABLED == 'true'");
+    expect(watch.permissions).toEqual({actions: 'read', deployments: 'read', issues: 'write'});
+    expect(watch.steps[0].env).toEqual({GH_TOKEN: '${{ github.token }}'});
+    const script = (watch.steps[0].run as string).match(/node - <<'NODE'\n([\s\S]*?)\nNODE\n/)?.[1] as string;
+    expect(script).toContain("const title = 'Release waiting for PyPI approval';");
+    expect(script).toContain('deployments?environment=pypi&per_page=100');
+    expect(script).toContain('/statuses?per_page=1');
+    expect(script).toContain("status?.state !== 'waiting'");
+    expect(script).toContain('15 * 60000');
+
+    const repo = 'ntanwir10/GuardScan';
+    const runUrl = `https://github.com/${repo}/actions/runs/47874648719`;
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60000).toISOString();
+    const since = minutesAgo(20);
+    class Exit extends Error {}
+    // Replays rc.3: the latest pypi deployment status said waiting while GitHub showed the run as queued.
+    const simulate = (latest: {state: string; created_at: string}, issues: unknown[]) => {
+      const writes: string[][] = [];
+      const responses: Record<string, unknown> = {
+        [`repos/${repo}/environments/pypi`]: {id: 18757786589, protection_rules: [
+          {type: 'branch_policy'},
+          {type: 'required_reviewers', reviewers: [{type: 'User', reviewer: {login: 'ntanwir10'}}]},
+        ]},
+        [`repos/${repo}/deployments?environment=pypi&per_page=100`]: [{id: 8355588275, created_at: minutesAgo(60)}],
+        [`repos/${repo}/deployments/8355588275/statuses?per_page=1`]: [{...latest, log_url: `${runUrl}/job/146839293132`}],
+        [`repos/${repo}/actions/runs/47874648719`]: {
+          status: 'queued', path: '.github/workflows/release-train.yml', html_url: runUrl,
+        },
+        [`repos/${repo}/actions/runs/47874648719/artifacts?per_page=100`]: {artifacts: [
+          {name: 'release-npm-v1.3.0-rc.3'}, {name: 'release-payload-v1.3.0-rc.3'},
+        ]},
+        [`repos/${repo}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100`]: issues,
+      };
+      const execFileSync = (command: string, args: string[]) => {
+        expect(command).toBe('gh');
+        if (args.includes('-X')) {
+          writes.push(args.slice(1));
+          return '{}';
+        }
+        if (!(args[1] in responses)) throw new Error(`unexpected gh call: ${args.join(' ')}`);
+        return JSON.stringify(responses[args[1]]);
+      };
+      try {
+        vm.runInNewContext(script, {
+          require: (name: string) => (name === 'child_process' ? {execFileSync} : undefined),
+          process: {env: {GITHUB_REPOSITORY: repo}, exit: () => { throw new Exit(); }},
+        });
+      } catch (error) {
+        if (!(error instanceof Exit)) throw error;
+      }
+      return writes;
+    };
+    const bot = (number: number, body: string) => ({
+      number, body, title: 'Release waiting for PyPI approval', user: {login: 'github-actions[bot]'},
+    });
+    const stranger = {number: 9, body: '', title: 'Release waiting for PyPI approval', user: {login: 'someone'}};
+
+    const created = simulate({state: 'waiting', created_at: since}, [stranger]);
+    expect(created).toHaveLength(1);
+    expect(created[0].slice(0, 5)).toEqual(['-X', 'POST', `repos/${repo}/issues`, '-f', 'title=Release waiting for PyPI approval']);
+    expect(created[0].slice(7)).toEqual(['-f', 'assignees[]=ntanwir10']);
+    const body = created[0][6].replace(/^body=/, '');
+    expect(body).toContain('@ntanwir10 ');
+    expect(body).toContain(`### Run 47874648719 (1.3.0-rc.3)\nWaiting since ${since}: ${runUrl}\n`);
+    expect(body).toContain(
+      `gh api -X POST repos/${repo}/actions/runs/47874648719/pending_deployments`
+      + " -F 'environment_ids[]=18757786589' -f state=approved -f comment='1.3.0-rc.3 PyPI'"
+    );
+
+    expect(simulate({state: 'waiting', created_at: since}, [bot(7, body)])).toEqual([]);
+    expect(simulate({state: 'waiting', created_at: since}, [bot(7, 'old run')])).toEqual([
+      ['-X', 'PATCH', `repos/${repo}/issues/7`, '-f', `body=${body}`],
+    ]);
+    const close = [['-X', 'PATCH', `repos/${repo}/issues/7`, '-f', 'state=closed']];
+    expect(simulate({state: 'waiting', created_at: minutesAgo(5)}, [bot(7, body), stranger])).toEqual(close);
+    expect(simulate({state: 'error', created_at: minutesAgo(1)}, [bot(7, body), stranger])).toEqual(close);
+    expect(simulate({state: 'success', created_at: minutesAgo(1)}, [])).toEqual([]);
   });
 
   it('preflights the draft before readiness mutation and strictly authorizes it before candidate tagging', () => {
