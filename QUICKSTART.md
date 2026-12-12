@@ -8,7 +8,7 @@ A one-page cheat sheet. For the full walkthrough see [Getting Started](docs/GETT
 npm install -g guardscan          # Node.js 22+
 guardscan init
 guardscan hook install            # scan staged changes before every commit
-guardscan security --staged       # or run the staged scan by hand
+guardscan security --staged --ci  # or run the same check by hand
 ```
 
 The hook checks staged secrets, the lines you add, and AI agent config such as `.mcp.json` and `CLAUDE.md`. It blocks at `high`; use `guardscan hook install --fail-on medium` to block medium findings too.

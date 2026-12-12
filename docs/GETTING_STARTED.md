@@ -7,7 +7,7 @@ GuardScan is an offline security check for code written with AI agents. It catch
 ## Key Features
 
 - **Commit guard**: `guardscan hook install` scans only your staged changes for secrets, risky code on the added lines, and agent config such as `.mcp.json`, `.claude/settings.json` and `CLAUDE.md`.
-- **CI gate**: secrets, dependency vulnerabilities from OSV, Dockerfile and IaC checks in one SARIF or JSON report, with `--fail-on` and a GitHub Action.
+- **CI gate**: secrets, Dockerfile and IaC checks in one SARIF or JSON report, with `--fail-on` and a GitHub Action. Add `--cve` to check dependency versions against OSV.
 - **Offline**: scans run on your machine; `--offline` blocks every network-backed check, and dependency checks can reuse a saved snapshot.
 - **No account**: no sign-up and no GuardScan server; telemetry is off by default.
 - **Optional AI**: review with your own key for OpenAI, Claude, Gemini or OpenRouter, or a local Ollama or LM Studio model.
@@ -51,7 +51,7 @@ New non-interactive configurations default to offline mode with telemetry disabl
 guardscan hook install
 ```
 
-Before every commit, GuardScan scans the staged changes for secrets, risky code on the added lines, and AI agent config. It blocks the commit on high-severity findings and saves the report to `.git/guardscan-pre-commit.json`. Run `guardscan security --staged` to do the same check by hand. See [Pre-Commit Security Check](#pre-commit-security-check) for the threshold options.
+Before every commit, GuardScan scans the staged changes for secrets, risky code on the added lines, and AI agent config. It blocks the commit on high-severity findings and saves the report to `.git/guardscan-pre-commit.json`. Run `guardscan security --staged --ci` to do the same check, with the same blocking policy, by hand. See [Pre-Commit Security Check](#pre-commit-security-check) for the threshold options.
 
 ### 3. Optional: configure an AI provider
 

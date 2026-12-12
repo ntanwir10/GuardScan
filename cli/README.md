@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/badge/node-%3E%3D22.0.0-brightgreen)](https://nodejs.org)
 
-GuardScan is an offline security check for code written with AI agents. Its pre-commit hook scans only what you stage: secrets, risky code on the lines you add, and the config and instruction files your agents read, such as `.mcp.json`, `.claude/settings.json`, `CLAUDE.md`, `AGENTS.md` and `.cursorrules`. In CI it runs the full check, adds dependency vulnerabilities from OSV, Dockerfiles and IaC, and writes SARIF for GitHub code scanning.
+GuardScan is an offline security check for code written with AI agents. Its pre-commit hook scans only what you stage: secrets, risky code on the lines you add, and the config and instruction files your agents read, such as `.mcp.json`, `.claude/settings.json`, `CLAUDE.md`, `AGENTS.md` and `.cursorrules`. In CI it runs the full check, including Dockerfiles and IaC, and writes SARIF for GitHub code scanning. Add `--cve` to also check dependency versions against OSV.
 
 It is free and open source (MIT). There is no account and no GuardScan server. Scans run on your machine, and `--offline` blocks every network-backed check.
 
@@ -20,7 +20,7 @@ guardscan hook install        # scan staged changes before every commit
 git commit                    # GuardScan runs first and blocks high-severity findings
 ```
 
-To check staged changes without the hook, run `guardscan security --staged`. To try GuardScan without installing it, run `npx guardscan@latest <command>`.
+To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`. To try GuardScan without installing it, run `npx guardscan@latest <command>`.
 
 A blocked commit prints a summary like this (GuardScan 1.3.0 on a demo repository with a planted AWS key and an MCP server started with `curl | sh`):
 
@@ -44,11 +44,13 @@ The full report, with each file and line, is saved to `.git/guardscan-pre-commit
 | Secrets | hook, `security`, `scan` | 19 named patterns (cloud, Git hosting, payment and AI provider keys, private keys, JWTs, database URLs) plus an entropy check. Full scans also read git history. |
 | AI agent config | hook, `security`, `scan` | 13 rules for MCP configs, Claude and Gemini settings, and instruction files such as `CLAUDE.md`, `AGENTS.md` and `.cursorrules`: download-and-run commands, wildcard permissions, inline secrets, plain-HTTP servers, hidden or override instructions. |
 | Code patterns | hook (added lines only), `security`, `scan` | SQL string building, `eval`, command injection and other OWASP-style patterns. |
-| Malware markers | `security`, `scan` | Reverse shells, eval of decoded payloads, download-and-execute, cryptominer markers. |
+| Malware markers | hook, `security`, `scan` | Reverse shells, eval of decoded payloads, download-and-execute, cryptominer markers. |
 | Dependency vulnerabilities | `vuln`, `scan --cve` | Exact versions from lockfiles, checked against OSV, with CISA KEV status, for npm, PyPI, Go, RubyGems, Cargo and Maven. Works offline from a saved snapshot. |
 | Dependency insights | `scan` | Install scripts, undeclared or unused packages, and dependency changes against a base commit. |
 | Dockerfile and IaC | `security`, `scan` | Dockerfiles, docker-compose, Terraform, CloudFormation and Kubernetes manifests. |
 | Licenses and SBOM | `scan --licenses`, `sbom` | License allow and deny lists; SBOMs in SPDX 2.3 or CycloneDX 1.7. |
+
+In the hook, the secret, agent-config and malware checks read each staged file in full, and the code-pattern checks look only at the lines the commit adds.
 
 Coding agents can run the same scans: `guardscan mcp` serves read-only, offline `scan`, `security`, `list_rules` and `explain_rule` tools over MCP (stdio).
 
