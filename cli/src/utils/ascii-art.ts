@@ -64,16 +64,16 @@ export function displayWelcomeBanner(): void {
 ║  ╚██████╔╝╚██████╔╝██║  ██║██║  ██║██████╔╝    ███████║╚██████╗██║  ██║██║ ╚████║     ║
 ║   ╚═════╝  ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═════╝      ╚══════╝ ╚═════╝╚═╝  ╚═╝╚═╝  ╚═══╝    ║
 ║                                                                                       ║
-║              Privacy-First AI Code Review & Security                                  ║
+║              Catch leaked keys and risky agent config before you commit               ║
 ║                                                                                       ║
 ╚═══════════════════════════════════════════════════════════════════════════════════════╝
 `)
   );
-  console.log(chalk.gray("           🛡️  Comprehensive Security Scanning\n"));
+  console.log(chalk.gray("           🛡️  Secrets, agent config and dependency checks\n"));
   console.log(
-    chalk.gray("           🤖  AI-Enhanced Code Review (Optional)\n")
+    chalk.gray("           🤖  Optional AI review with your own model\n")
   );
-  console.log(chalk.gray("           🔒  Your Code Stays Local & Private\n"));
+  console.log(chalk.gray("           🔒  Runs offline, no account\n"));
 }
 
 /**

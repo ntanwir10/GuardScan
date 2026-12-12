@@ -2,15 +2,20 @@
 
 A one-page cheat sheet. For the full walkthrough see [Getting Started](docs/GETTING_STARTED.md); for install options see [Install, upgrade and uninstall](docs/INSTALL.md).
 
-## Install and first scan
+## Install and guard your commits
 
 ```bash
-npm install -g guardscan   # Node.js 22+
+npm install -g guardscan          # Node.js 22+
 guardscan init
-guardscan security --offline --no-cve
+guardscan hook install            # scan staged changes before every commit
+guardscan security --staged --ci  # or run the same check by hand
 ```
 
-Homebrew, Scoop, pipx and standalone binaries (Node.js bundled) are also available from 1.1.1. Windows users should use Scoop, pipx, npm or npx. To try it without installing, run `npx guardscan@latest <command>` (Node.js 22 or newer); see [docs/INSTALL.md](docs/INSTALL.md).
+The hook checks staged secrets, the lines you add, and AI agent config such as `.mcp.json` and `CLAUDE.md`. It blocks at `high`; use `guardscan hook install --fail-on medium` to block medium findings too.
+
+For a full local scan of the repository, run `guardscan security --offline --no-cve`. On an existing codebase it can report many heuristic findings, so review them before you gate CI on them.
+
+Homebrew, Scoop, pipx and standalone binaries bundle Node.js. Windows users should use Scoop, pipx, npm or npx. To try it without installing, run `npx guardscan@latest <command>` (Node.js 22 or newer); see [docs/INSTALL.md](docs/INSTALL.md).
 
 ## Optional: add AI review (bring your own key)
 
