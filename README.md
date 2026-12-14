@@ -21,11 +21,11 @@ guardscan hook install        # scan staged changes before every commit
 git commit                    # GuardScan runs first and blocks high-severity findings
 ```
 
-To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`, and add the hook's `--fail-on` value if you set one (`guardscan hook status` shows it). To try GuardScan without installing it, run `npx guardscan@latest <command>`.
+To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`, and add the hook's `--fail-on` value if you set one (`guardscan hook status` shows it). A manual run saves `guardscan-security.json` in the current directory; pass `--output` or add it to `.gitignore`. To try GuardScan without installing it, run `npx guardscan@latest <command>`.
 
 ## What a blocked commit looks like
 
-This is the real output of GuardScan 1.3.0 on a small demo repository with a planted AWS key, an MCP server started with `curl | sh`, SQL built from strings, and `eval`:
+This is the real output of GuardScan on a small demo repository with a planted AWS key, an MCP server started with `curl | sh`, SQL built from strings, and `eval`:
 
 ```text
 🛡️  GuardScan Security Scan
@@ -35,7 +35,7 @@ Repository: demo
 ✓ Report saved: .git/guardscan-pre-commit.json
 
 🔒 Security Summary
-  Scope: staged changes (secrets, lint, code patterns)
+  Scope: staged changes (secrets, agent config, malware, lint, code patterns)
   critical: 1
   high: 1
   medium: 2
@@ -62,10 +62,10 @@ The hook blocks at `high` by default. Use `guardscan hook install --fail-on medi
 | Secrets | hook, `security`, `scan` | 19 named patterns (AWS, Google Cloud, Azure, GitHub, Slack, Stripe, OpenAI, Anthropic, Twilio, SendGrid, Mailchimp, private keys, JWTs, database URLs, generic API keys) plus an entropy check. Full scans also read the newest 100 commits of git history. |
 | AI agent config | hook, `security`, `scan` | 13 rules for MCP configs, Claude and Gemini settings, and instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `SKILL.md`, `.cursor/rules`, Copilot instructions): download-and-run commands, wildcard permissions, inline secrets, plain-HTTP servers, hidden or override instructions, and instructions to send data out. |
 | Code patterns | hook (added lines only), `security`, `scan` | SQL string building, `eval`, command injection and other OWASP-style patterns. |
-| Malware markers | hook, `security`, `scan` | Reverse shells, eval of decoded payloads, download-and-execute, install scripts that download code, cryptominer markers. |
+| Malware markers | hook, `security`, `scan` | In code and config files: reverse shells, eval of decoded payloads, download-and-execute, install scripts that download code, cryptominer markers. |
 | Dependency vulnerabilities | `vuln`, `scan --cve` | Exact versions from lockfiles, checked against OSV, with CISA KEV status. npm, PyPI, Go, RubyGems, Cargo and Maven. Works offline from a saved snapshot. |
 | Dependency insights | `scan` | Install scripts, undeclared or unused packages, and dependency changes against a base commit. |
-| Dockerfile and IaC | `security`, `scan` | Dockerfiles, docker-compose, Terraform, CloudFormation and Kubernetes manifests. |
+| Dockerfile and IaC | `security`, `scan` | Dockerfiles, docker-compose, Terraform and Kubernetes manifests. |
 | Licenses and SBOM | `scan --licenses`, `sbom` | License allow and deny lists; SBOMs in SPDX 2.3 or CycloneDX 1.7. |
 
 In the hook, the secret, agent-config and malware checks read each staged file in full, and the code-pattern checks look only at the lines the commit adds.

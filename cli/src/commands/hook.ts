@@ -191,7 +191,7 @@ export function hookStatus(cwd: string = process.cwd()): void {
 export function createHookCommand(): Command {
   const command = new Command('hook').description('Install, remove, or check the GuardScan Git pre-commit hook');
   command.command('install')
-    .description('Scan staged changes for secrets, lint, and code patterns before each commit')
+    .description('Scan staged changes for secrets, agent config, malware, lint, and code patterns before each commit')
     .addOption(new Option(
       '--fail-on <severity>',
       'Block commits on findings at or above this severity (default: high); reinstalling without it restores high'
