@@ -47,7 +47,7 @@ The full report, with each file and line, is saved to `guardscan-pre-commit.json
 | Malware markers | hook, `security`, `scan` | In code and config files: reverse shells, eval of decoded payloads, download-and-execute, cryptominer markers. |
 | Dependency vulnerabilities | `vuln`, `scan --cve` | Exact versions from lockfiles, checked against OSV, with CISA KEV status, for npm, PyPI, Go, RubyGems, Cargo and Maven. Works offline from a saved snapshot. |
 | Dependency insights | `scan` | Install scripts, undeclared or unused packages, and dependency changes against a base commit. |
-| Dockerfile and IaC | `security`, `scan` | Dockerfiles, docker-compose, Terraform, CloudFormation and Kubernetes manifests. |
+| Dockerfile and IaC | `security`, `scan` | Dockerfiles, docker-compose, Terraform and Kubernetes manifests. |
 | Licenses and SBOM | `scan --licenses`, `sbom` | License allow and deny lists; SBOMs in SPDX 2.3 or CycloneDX 1.7. |
 
 In the hook, the secret, agent-config and malware checks read each staged file in full, and the code-pattern checks look only at the lines the commit adds.
