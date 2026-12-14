@@ -20,7 +20,7 @@ guardscan hook install        # scan staged changes before every commit
 git commit                    # GuardScan runs first and blocks high-severity findings
 ```
 
-To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`. To try GuardScan without installing it, run `npx guardscan@latest <command>`.
+To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`, and add the hook's `--fail-on` value if you set one (`guardscan hook status` shows it). To try GuardScan without installing it, run `npx guardscan@latest <command>`.
 
 A blocked commit prints a summary like this (GuardScan 1.3.0 on a demo repository with a planted AWS key and an MCP server started with `curl | sh`):
 
@@ -41,7 +41,7 @@ The full report, with each file and line, is saved to `.git/guardscan-pre-commit
 
 | Check | Runs in | What it looks for |
 |---|---|---|
-| Secrets | hook, `security`, `scan` | 19 named patterns (cloud, Git hosting, payment and AI provider keys, private keys, JWTs, database URLs) plus an entropy check. Full scans also read git history. |
+| Secrets | hook, `security`, `scan` | 19 named patterns (cloud, Git hosting, payment and AI provider keys, private keys, JWTs, database URLs) plus an entropy check. Full scans also read the newest 100 commits of git history. |
 | AI agent config | hook, `security`, `scan` | 13 rules for MCP configs, Claude and Gemini settings, and instruction files such as `CLAUDE.md`, `AGENTS.md` and `.cursorrules`: download-and-run commands, wildcard permissions, inline secrets, plain-HTTP servers, hidden or override instructions. |
 | Code patterns | hook (added lines only), `security`, `scan` | SQL string building, `eval`, command injection and other OWASP-style patterns. |
 | Malware markers | hook, `security`, `scan` | Reverse shells, eval of decoded payloads, download-and-execute, cryptominer markers. |

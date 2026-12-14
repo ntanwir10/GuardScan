@@ -11,7 +11,7 @@ guardscan hook install            # scan staged changes before every commit
 guardscan security --staged --ci  # or run the same check by hand
 ```
 
-The hook checks staged secrets, the lines you add, and AI agent config such as `.mcp.json` and `CLAUDE.md`. It blocks at `high`; use `guardscan hook install --fail-on medium` to block medium findings too.
+The hook checks staged secrets, the lines you add, and AI agent config such as `.mcp.json` and `CLAUDE.md`. It blocks at `high`; use `guardscan hook install --fail-on medium` to block medium findings too, and pass the same `--fail-on medium` when you run the check by hand.
 
 For a full local scan of the repository, run `guardscan security --offline --no-cve`. On an existing codebase it can report many heuristic findings, so review them before you gate CI on them.
 

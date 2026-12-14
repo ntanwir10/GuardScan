@@ -21,7 +21,7 @@ guardscan hook install        # scan staged changes before every commit
 git commit                    # GuardScan runs first and blocks high-severity findings
 ```
 
-To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`. To try GuardScan without installing it, run `npx guardscan@latest <command>`.
+To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`, and add the hook's `--fail-on` value if you set one (`guardscan hook status` shows it). To try GuardScan without installing it, run `npx guardscan@latest <command>`.
 
 ## What a blocked commit looks like
 
@@ -59,7 +59,7 @@ The hook blocks at `high` by default. Use `guardscan hook install --fail-on medi
 
 | Check | Runs in | What it looks for |
 |---|---|---|
-| Secrets | hook, `security`, `scan` | 19 named patterns (AWS, Google Cloud, Azure, GitHub, Slack, Stripe, OpenAI, Anthropic, Twilio, SendGrid, Mailchimp, private keys, JWTs, database URLs, generic API keys) plus an entropy check. Full scans also read git history. |
+| Secrets | hook, `security`, `scan` | 19 named patterns (AWS, Google Cloud, Azure, GitHub, Slack, Stripe, OpenAI, Anthropic, Twilio, SendGrid, Mailchimp, private keys, JWTs, database URLs, generic API keys) plus an entropy check. Full scans also read the newest 100 commits of git history. |
 | AI agent config | hook, `security`, `scan` | 13 rules for MCP configs, Claude and Gemini settings, and instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `SKILL.md`, `.cursor/rules`, Copilot instructions): download-and-run commands, wildcard permissions, inline secrets, plain-HTTP servers, hidden or override instructions, and instructions to send data out. |
 | Code patterns | hook (added lines only), `security`, `scan` | SQL string building, `eval`, command injection and other OWASP-style patterns. |
 | Malware markers | hook, `security`, `scan` | Reverse shells, eval of decoded payloads, download-and-execute, install scripts that download code, cryptominer markers. |
@@ -91,7 +91,9 @@ npm, pnpm, Yarn and Bun need Node.js 22 or newer. Homebrew, Scoop, pipx and the 
 
 ```bash
 npm install -g guardscan                 # or: pnpm add -g, yarn global add, bun add -g
-brew tap ntanwir10/tap && brew trust --formula ntanwir10/tap/guardscan && brew install ntanwir10/tap/guardscan
+brew tap ntanwir10/tap
+brew trust --formula ntanwir10/tap/guardscan   # skip if your Homebrew has no `brew trust`
+brew install ntanwir10/tap/guardscan
 scoop bucket add guardscan https://github.com/ntanwir10/homebrew-tap && scoop install guardscan
 pipx install guardscan-cli
 ```
