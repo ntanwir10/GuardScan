@@ -122,7 +122,7 @@ async function main(): Promise<void> {
   program
     .name("guardscan")
     .description(
-      "GuardScan - Privacy-first AI Code Review CLI with comprehensive security scanning"
+      "GuardScan - Offline security checks for commits and CI: secrets, AI agent config, dependencies, Dockerfiles and IaC"
     )
     .version(packageJson.version)
     .option("--update", "Update GuardScan (alias for the update command)")
@@ -180,7 +180,7 @@ async function main(): Promise<void> {
     .option("--format <format>", "Report format (markdown, html, json, sarif)")
     .option("-o, --output <path>", "Output file path")
     .option("--fail-on <severity>", "Fail when findings meet severity (critical, high, medium, low, info)")
-    .option("--baseline-ref <ref>", "Compare committed secrets at a trusted Git ref and HEAD")
+    .option("--baseline-ref <ref>", "Compare committed secrets and dependencies at a trusted Git ref")
     .option("--baseline-file <path>", "Compare working-tree secrets with a trusted saved baseline outside the checkout")
     .option("--write-baseline <path>", "Capture a redacted working-tree secrets baseline outside the checkout")
     .option("--suppressions", "Apply reviewed working-tree suppressions in local scans")
@@ -499,7 +499,7 @@ async function main(): Promise<void> {
     args.includes("--help") ||
     args.includes("-h")
   ) {
-    displayLogo("Privacy-First AI Code Review & Security Scanning");
+    displayLogo("Catch leaked keys and risky agent config before you commit");
   }
 
   const topLevelName = (action: Command): string => {

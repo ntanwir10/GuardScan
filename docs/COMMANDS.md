@@ -7,8 +7,8 @@ Generated from `guardscan --help` of the built CLI (GuardScan 1.1.x). Run `guard
 ```text
 Usage: guardscan [options] [command]
 
-GuardScan - Privacy-first AI Code Review CLI with comprehensive security
-scanning
+GuardScan - Offline security checks for commits and CI: secrets, AI agent
+config, dependencies, Dockerfiles and IaC
 
 Options:
   -V, --version               output the version number
