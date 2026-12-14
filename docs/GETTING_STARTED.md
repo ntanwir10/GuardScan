@@ -51,7 +51,7 @@ New non-interactive configurations default to offline mode with telemetry disabl
 guardscan hook install
 ```
 
-Before every commit, GuardScan scans the staged changes for secrets, risky code on the added lines, and AI agent config. It blocks the commit on high-severity findings and saves the report to `.git/guardscan-pre-commit.json`. Run `guardscan security --staged --ci` to do the same check, with the same blocking policy, by hand; if you installed the hook with `--fail-on`, pass the same value (`guardscan hook status` shows it). See [Pre-Commit Security Check](#pre-commit-security-check) for the threshold options.
+Before every commit, GuardScan scans the staged changes for secrets, risky code on the added lines, and AI agent config. It blocks the commit on high-severity findings and saves the report to `guardscan-pre-commit.json` in the Git directory (`.git/` in a normal checkout). Run `guardscan security --staged --ci` to do the same check, with the same blocking policy, by hand; if you installed the hook with `--fail-on`, pass the same value (`guardscan hook status` shows it). A manual run saves `guardscan-security.json` in the current directory; pass `--output` or add it to `.gitignore`. See [Pre-Commit Security Check](#pre-commit-security-check) for the threshold options.
 
 ### 3. Optional: configure an AI provider
 
@@ -230,7 +230,7 @@ case $? in
 esac
 ```
 
-For most repositories, run `guardscan hook install` instead of writing a hook by hand. It adds a fail-closed block that scans only the staged changes (`guardscan security --staged --ci`) and keeps any existing shell hook. It checks staged files in full for secrets, AI agent config and malware markers, and the lines the commit adds for lint and code patterns. By default high and critical findings and merge-conflict markers block the commit; install it with `guardscan hook install --fail-on medium` to block medium findings, such as most code patterns and agent-config rules, too. Installing again without `--fail-on` restores the default. The hook above scans the whole working tree with every heuristic scanner. See [`guardscan hook`](COMMANDS.md#guardscan-hook).
+For most repositories, run `guardscan hook install` instead of writing a hook by hand. It adds a fail-closed block that scans only the staged changes (`guardscan security --staged --ci`) and keeps any existing shell hook. It checks staged files in full for secrets and AI agent config, staged code and config files for malware markers, and the lines the commit adds for lint and code patterns. By default high and critical findings and merge-conflict markers block the commit; install it with `guardscan hook install --fail-on medium` to block medium findings, such as most code patterns and agent-config rules, too. Installing again without `--fail-on` restores the default. The hook above scans the whole working tree with every heuristic scanner. See [`guardscan hook`](COMMANDS.md#guardscan-hook).
 
 ### CI/CD Integration
 

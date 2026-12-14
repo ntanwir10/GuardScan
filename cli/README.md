@@ -20,7 +20,7 @@ guardscan hook install        # scan staged changes before every commit
 git commit                    # GuardScan runs first and blocks high-severity findings
 ```
 
-To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`, and add the hook's `--fail-on` value if you set one (`guardscan hook status` shows it). To try GuardScan without installing it, run `npx guardscan@latest <command>`.
+To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`, and add the hook's `--fail-on` value if you set one (`guardscan hook status` shows it). A manual run saves `guardscan-security.json` in the current directory; pass `--output` or add it to `.gitignore`. To try GuardScan without installing it, run `npx guardscan@latest <command>`.
 
 A blocked commit prints a summary like this (GuardScan on a demo repository with a planted AWS key and an MCP server started with `curl | sh`):
 
@@ -35,7 +35,7 @@ A blocked commit prints a summary like this (GuardScan on a demo repository with
     - 2 finding(s) at or above high severity
 ```
 
-The full report, with each file and line, is saved to `.git/guardscan-pre-commit.json`. The hook blocks at `high` by default; `guardscan hook install --fail-on medium` blocks medium findings too, which includes most agent-config rules.
+The full report, with each file and line, is saved to `guardscan-pre-commit.json` in the Git directory (`.git/` in a normal checkout). The hook blocks at `high` by default; `guardscan hook install --fail-on medium` blocks medium findings too, which includes most agent-config rules.
 
 ## What it checks
 
@@ -44,7 +44,7 @@ The full report, with each file and line, is saved to `.git/guardscan-pre-commit
 | Secrets | hook, `security`, `scan` | 19 named patterns (cloud, Git hosting, payment and AI provider keys, private keys, JWTs, database URLs) plus an entropy check. Full scans also read the newest 100 commits of git history. |
 | AI agent config | hook, `security`, `scan` | 13 rules for MCP configs, Claude and Gemini settings, and instruction files such as `CLAUDE.md`, `AGENTS.md` and `.cursorrules`: download-and-run commands, wildcard permissions, inline secrets, plain-HTTP servers, hidden or override instructions. |
 | Code patterns | hook (added lines only), `security`, `scan` | SQL string building, `eval`, command injection and other OWASP-style patterns. |
-| Malware markers | hook, `security`, `scan` | Reverse shells, eval of decoded payloads, download-and-execute, cryptominer markers. |
+| Malware markers | hook, `security`, `scan` | In code and config files: reverse shells, eval of decoded payloads, download-and-execute, cryptominer markers. |
 | Dependency vulnerabilities | `vuln`, `scan --cve` | Exact versions from lockfiles, checked against OSV, with CISA KEV status, for npm, PyPI, Go, RubyGems, Cargo and Maven. Works offline from a saved snapshot. |
 | Dependency insights | `scan` | Install scripts, undeclared or unused packages, and dependency changes against a base commit. |
 | Dockerfile and IaC | `security`, `scan` | Dockerfiles, docker-compose, Terraform, CloudFormation and Kubernetes manifests. |
