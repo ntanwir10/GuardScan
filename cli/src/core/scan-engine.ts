@@ -119,7 +119,7 @@ export interface ScanEngineOptions {
   licensePolicy?: import('./license-policy').LicensePolicy;
   includeVulnerabilities?: boolean;
   includeGitHistory?: boolean;
-  /** Scan only blobs staged in the Git index: secrets, plus lint and code patterns on added lines. The working tree is never read. */
+  /** Scan only blobs staged in the Git index: secrets, agent config and malware, plus lint and code patterns on added lines. The working tree is never read. */
   staged?: boolean;
   /** Configured project license (`projectLicense`); overrides manifest detection for license checks. */
   projectLicense?: string;

@@ -8,7 +8,7 @@ import { scanHygieneText } from './hygiene-scanner';
 import { lintStagedText, StagedLintFinding } from './staged-lint';
 import { Finding } from '../utils/reporter';
 
-export const STAGED_SCOPE = 'staged changes (secrets, lint, code patterns)';
+export const STAGED_SCOPE = 'staged changes (secrets, agent config, malware, lint, code patterns)';
 
 /** Git's own binary heuristic: a NUL byte in the first 8000 bytes. */
 const BINARY_SNIFF_BYTES = 8000;
@@ -107,8 +107,8 @@ function stagedEntries(root: string): StagedEntry[] {
 }
 
 /**
- * Scan the blobs staged for the next commit: whole blobs for secrets, and the lines this
- * commit adds for lint and code patterns. The working tree is never read.
+ * Scan the blobs staged for the next commit: whole blobs for secrets, agent config and malware,
+ * and the lines this commit adds for lint and code patterns. The working tree is never read.
  */
 export function scanStagedChanges(root: string): StagedScanResult {
   const excluded: StagedExclusion[] = [];

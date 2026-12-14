@@ -34,7 +34,7 @@ guardscan status                Show provider, repository and local status
 guardscan reset                 Clear local context and cache
 guardscan update                Update through the owning package manager (--check, --dry-run, --auto)
 guardscan uninstall             Uninstall through the owning package manager; keeps local data
-guardscan security              Local heuristic security checks (--staged: staged secrets, lint and code patterns)
+guardscan security              Local heuristic security checks (--staged: staged secrets, agent config, malware, lint and code patterns)
 guardscan hook                  Install, remove or check the pre-commit staged scan
 guardscan mcp                   Serve offline scan, security and rule tools to MCP clients over stdio
 guardscan scan                  Security, quality and SBOM scan in parallel

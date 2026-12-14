@@ -25,7 +25,7 @@ To run the same check and blocking policy without the hook, run `guardscan secur
 
 ## What a blocked commit looks like
 
-This is the real output of GuardScan 1.3.0 on a small demo repository with a planted AWS key, an MCP server started with `curl | sh`, SQL built from strings, and `eval`:
+This is the real output of GuardScan on a small demo repository with a planted AWS key, an MCP server started with `curl | sh`, SQL built from strings, and `eval`:
 
 ```text
 🛡️  GuardScan Security Scan
@@ -35,7 +35,7 @@ Repository: demo
 ✓ Report saved: .git/guardscan-pre-commit.json
 
 🔒 Security Summary
-  Scope: staged changes (secrets, lint, code patterns)
+  Scope: staged changes (secrets, agent config, malware, lint, code patterns)
   critical: 1
   high: 1
   medium: 2

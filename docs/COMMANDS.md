@@ -211,7 +211,8 @@ Run local heuristic security checks
 Options:
   -f, --files <patterns...>  Specific files or patterns to scan
   --staged                   Scan only content staged for the next commit, for
-                             secrets, lint, and code patterns
+                             secrets, agent config, malware, lint, and code
+                             patterns
   --suppressions             Apply reviewed working-tree suppressions in local scans
   --suppressions-ref <ref>   Read reviewed suppressions from a trusted Git ref
   --license-policy           Apply the working-tree license allow and deny lists in local scans
@@ -256,7 +257,7 @@ Either kind is still scanned when the scanned repository's Git index holds a fil
 
 Files that `.gitignore` excludes one by one are still read, so the secrets check still finds a local `.env` or `config.local.yaml`. A secret inside an ignored directory is not found: for example, `vercel env pull` writes `.vercel/.env.development.local`, which is skipped when `.vercel/` is ignored. Only `.gitignore` files at or below the scanned directory count; `.git/info/exclude` and global excludes do not. The directory being scanned is never skipped, even when it is itself a worktree or ignored by a parent repository.
 
-`--staged` scans only what the next commit would contain. It reads each staged blob from the Git index by object ID and never reads the working tree, so a partially staged file is judged by its staged version. It also runs the agent-config, instruction-file, and malware hygiene checks on each staged blob (the payment checks need the whole dependency inventory and stay off). Git history is not scanned. Results report the scope as "staged changes (secrets, lint, code patterns)".
+`--staged` scans only what the next commit would contain. It reads each staged blob from the Git index by object ID and never reads the working tree, so a partially staged file is judged by its staged version. It also runs the agent-config, instruction-file, and malware hygiene checks on each staged blob (the payment checks need the whole dependency inventory and stay off). Git history is not scanned. Results report the scope as "staged changes (secrets, agent config, malware, lint, code patterns)".
 
 - Secrets are checked in the whole staged blob.
 - Lint and code-pattern rules check only the lines the commit adds: every line of a new file, and the added lines of a modified file. An issue already in a touched file is not reported. When Git shows no text diff for a modified file (it was binary before, or `.gitattributes` sets `-diff`), every line is checked.
@@ -319,8 +320,8 @@ Options:
   -h, --help      display help for command
 
 Commands:
-  install [options]  Scan staged changes for secrets, lint, and code patterns
-                     before each commit
+  install [options]  Scan staged changes for secrets, agent config, malware,
+                     lint, and code patterns before each commit
   uninstall          Remove only GuardScan's block from the pre-commit hook
   status             Show the pre-commit hook path, whether GuardScan is
                      installed, and its threshold
@@ -330,7 +331,8 @@ Commands:
 ```text
 Usage: guardscan hook install [options]
 
-Scan staged changes for secrets, lint, and code patterns before each commit
+Scan staged changes for secrets, agent config, malware, lint, and code patterns
+before each commit
 
 Options:
   --fail-on <severity>  Block commits on findings at or above this severity

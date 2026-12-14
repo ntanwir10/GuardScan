@@ -193,7 +193,7 @@ async function main(): Promise<void> {
     .command("security")
     .description("Run local heuristic security checks")
     .option("-f, --files <patterns...>", "Specific files or patterns to scan")
-    .option("--staged", "Scan only content staged for the next commit, for secrets, lint, and code patterns")
+    .option("--staged", "Scan only content staged for the next commit, for secrets, agent config, malware, lint, and code patterns")
     .option("--suppressions", "Apply reviewed working-tree suppressions in local scans")
     .option("--suppressions-ref <ref>", "Read reviewed suppressions from a trusted Git ref")
     .option("--rules", "Scan repository rules from .guardscan/rules")

@@ -22,11 +22,11 @@ git commit                    # GuardScan runs first and blocks high-severity fi
 
 To run the same check and blocking policy without the hook, run `guardscan security --staged --ci`, and add the hook's `--fail-on` value if you set one (`guardscan hook status` shows it). To try GuardScan without installing it, run `npx guardscan@latest <command>`.
 
-A blocked commit prints a summary like this (GuardScan 1.3.0 on a demo repository with a planted AWS key and an MCP server started with `curl | sh`):
+A blocked commit prints a summary like this (GuardScan on a demo repository with a planted AWS key and an MCP server started with `curl | sh`):
 
 ```text
 🔒 Security Summary
-  Scope: staged changes (secrets, lint, code patterns)
+  Scope: staged changes (secrets, agent config, malware, lint, code patterns)
   critical: 1
   high: 1
   medium: 2
