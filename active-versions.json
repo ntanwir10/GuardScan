@@ -2,10 +2,10 @@
   "schemaVersion": "guardscan.active-trains.v1",
   "trains": [
     {
-      "version": "1.3.1-rc.1",
+      "version": "1.3.1",
       "releasePr": 109,
       "sourcePrHead": "4dc1520b4464db7420c7630f7b5496748ddc26de",
-      "channel": "rc"
+      "channel": "stable"
     }
   ]
 }
