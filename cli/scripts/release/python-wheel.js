@@ -80,7 +80,7 @@ function buildWheel(source, executableFile, platform, outputDir, timestamp) {
       'Metadata-Version: 2.4',
       'Name: guardscan-cli',
       `Version: ${pythonVersion}`,
-      'Summary: Privacy-first code review and security scanning CLI',
+      'Summary: Catch leaked keys and risky AI agent config before you commit',
       'License-Expression: MIT',
       'Requires-Python: >=3.9',
       '',
