@@ -5,6 +5,13 @@ All notable changes to GuardScan will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1](https://github.com/ntanwir10/GuardScan/compare/v1.3.0...v1.3.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **cli:** name agent-config and malware checks in the staged scan scope ([#108](https://github.com/ntanwir10/GuardScan/issues/108)) ([e77efc6](https://github.com/ntanwir10/GuardScan/commit/e77efc69faa31c789e8f865a561ec32424d1c0b0))
+
 ## [1.3.0](https://github.com/ntanwir10/GuardScan/compare/v1.2.0...v1.3.0) (2026-12-07)
 
 
