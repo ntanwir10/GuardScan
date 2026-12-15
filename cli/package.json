@@ -1,7 +1,7 @@
 {
   "name": "guardscan",
   "version": "1.3.1",
-  "description": "GuardScan - Privacy-first AI Code Review CLI with comprehensive security scanning",
+  "description": "Catch leaked keys and risky AI agent config before you commit. Offline security checks for commits and CI: secrets, agent and MCP config, OSV dependencies, IaC, SARIF.",
   "main": "dist/index.js",
   "bin": {
     "guardscan": "dist/index.js"
