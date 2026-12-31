@@ -95,6 +95,65 @@ describe('SecretsDetector', () => {
       });
     });
 
+    describe('service tokens', () => {
+      // Built at run time so no literal token sits in this file.
+      const random = (length: number, alphabet = 'k7Qz2WmX9vRb4TnYc8LpGd5HsJf3EaUt') =>
+        Array.from({length}, (_, i) => alphabet[(i * 7 + (i >> 3)) % alphabet.length]).join('');
+      const hex = (length: number) => random(length, '0123456789abcdef');
+      const tokens: [string, string][] = [
+        ['GitHub Fine-Grained Token', 'github_' + 'pat_' + random(22) + '_' + random(59)],
+        ['GitHub Fine-Grained Token', 'github_' + 'pat_' + random(30) + '_' + random(51)],
+        ['GitLab Token', 'gl' + 'pat-' + random(20)],
+        ['GitLab Token', 'gl' + 'pat-' + random(40) + '.' + hex(9)],
+        ['GitLab Token', 'gl' + 'pat-' + random(40) + '.01.' + hex(9)],
+        ['GitLab Token', 'gl' + 'ptt-' + hex(40)],
+        ['npm Access Token', 'npm' + '_' + random(36)],
+        ['PyPI API Token', 'pypi-' + 'AgEIcHlwaS5vcmc' + random(80)],
+        ['DigitalOcean Token', 'dop' + '_v1_' + hex(64)],
+        ['Supabase Access Token', 'sbp' + '_' + hex(40)],
+        ['Supabase Access Token', 'sbp' + '_' + random(40).toLowerCase()],
+        ['Hugging Face Token', 'hf' + '_' + random(34)],
+        ['Groq API Key', 'gsk' + '_' + random(52)],
+        ['OpenRouter API Key', 'sk-' + 'or-v1-' + hex(64)],
+        ['Replicate API Token', 'r8' + '_' + random(37)],
+        ['Replicate API Token', 'r8' + '_' + random(18) + '-' + random(9) + '_' + random(8)],
+        ['Perplexity API Key', 'pplx' + '-' + random(48)],
+        ['xAI API Key', 'xai' + '-' + random(80)],
+        ['xAI API Key', 'xai' + '-' + random(40) + '_' + random(39)],
+        ['Linear API Key', 'lin' + '_api_' + random(40)],
+        ['Slack Webhook URL', 'https://hooks.slack' + '.com/services/T01ABCDEFGH/B01ABCDEFGH/' + random(24)],
+        ['Discord Webhook URL', 'https://discord' + '.com/api/webhooks/123456789012345678/' + random(68)],
+      ];
+      const scan = (text: string) => new SecretsDetector().scanContent('notes.md', text);
+
+      it.each(tokens)('detects a %s in prose, code and history diffs, masked and blocking', (type, token) => {
+        for (const text of [`Use ${token} to connect.`, `The key is ${token}.`, `const c = create("${token}");`, `API_VALUE=${token}`, `-${token}`]) {
+          const hit = scan(text).find(finding => finding.type === type)!;
+          expect(hit).toBeDefined();
+          expect(['critical', 'high']).toContain(hit.severity);
+          expect(JSON.stringify(hit)).not.toContain(token);
+          expect(secretDigestsFor(hit)).toEqual([crypto.createHash('sha256').update(token).digest('hex')]);
+        }
+      });
+
+      it('ignores placeholders and short values', () => {
+        const types = scan([
+          'gl' + 'pat-' + 'x'.repeat(20),
+          'gl' + 'pat-your_personal_access_token', 'r8' + '_REPLACE_WITH_YOUR_REPLICATE_API_TOKEN_HERE',
+          'https://hooks.slack' + '.com/services/T00000000/B00000000/' + 'X'.repeat(24),
+          'npm' + '_' + random(20), 'hf' + '_hub_download_with_retry', 'npm_config_registry_and_other_settings',
+        ].join('\n')).map(finding => finding.type);
+        expect(types.filter(type => tokens.some(([known]) => known === type))).toEqual([]);
+      });
+
+      it('stays linear on a hostile long line', () => {
+        const hostile = tokens.map(([, token]) => token.slice(0, -1).repeat(3000)).join('!') + 'gl' + 'pat-' + 'a'.repeat(200_000);
+        const start = Date.now();
+        scan(hostile);
+        expect(Date.now() - start).toBeLessThan(3000);
+      });
+    });
+
     it('should detect private keys', async () => {
       const testFile = path.join(testDir, 'key.pem');
       fs.writeFileSync(testFile, '-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQ...\n-----END RSA PRIVATE KEY-----');

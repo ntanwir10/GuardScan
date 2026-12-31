@@ -33,15 +33,17 @@ A blocked commit prints a summary like this (GuardScan on a demo repository with
   Coverage: complete
   Policy: policy-failed
     - 2 finding(s) at or above high severity
+      critical  app.js:3  Secret Detection: AWS Access Key
+      high      .mcp.json:1  Agent Config Hygiene: Download Piped to Shell
 ```
 
-The full report, with each file and line, is saved to `guardscan-pre-commit.json` in the Git directory (`.git/` in a normal checkout). The hook blocks at `high` by default; `guardscan hook install --fail-on medium` blocks medium findings too, which includes most agent-config rules.
+The summary lists up to 10 blocking locations. The full report is saved to `guardscan-pre-commit.json` in the Git directory (`.git/` in a normal checkout). The hook blocks at `high` by default; `guardscan hook install --fail-on medium` blocks medium findings too, which includes most agent-config rules.
 
 ## What it checks
 
 | Check | Runs in | What it looks for |
 |---|---|---|
-| Secrets | hook, `security`, `scan` | 19 named patterns (cloud, Git hosting, payment and AI provider keys, private keys, JWTs, database URLs) plus an entropy check. Full scans also read the newest 100 commits of git history. |
+| Secrets | hook, `security`, `scan` | 34 named patterns (cloud, Git hosting, package registry, payment and AI provider keys, Slack and Discord webhooks, private keys, JWTs, database URLs) plus an entropy check. Full scans also read the newest 100 commits of git history. |
 | AI agent config | hook, `security`, `scan` | 13 rules for MCP configs, Claude and Gemini settings, and instruction files such as `CLAUDE.md`, `AGENTS.md` and `.cursorrules`: download-and-run commands, wildcard permissions, inline secrets, plain-HTTP servers, hidden or override instructions. |
 | Code patterns | hook (added lines only), `security`, `scan` | SQL string building, `eval`, command injection and other OWASP-style patterns. |
 | Malware markers | hook, `security`, `scan` | In code and config files: reverse shells, eval of decoded payloads, download-and-execute, cryptominer markers. |

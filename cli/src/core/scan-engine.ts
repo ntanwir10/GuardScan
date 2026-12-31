@@ -877,6 +877,15 @@ export function toSecretScanFinding(secret: SecretFinding, repoPath: string): Sc
   return finding;
 }
 
+/** Unsuppressed findings that a `--fail-on` threshold counts. */
+export function findingsAtOrAbove(findings: readonly Finding[], failOn: ScanSeverity): Finding[] {
+  const threshold = SEVERITY_RANK[failOn];
+  if (threshold === undefined) {
+    throw new Error(`Invalid --fail-on severity: ${failOn}. Use critical, high, medium, low, or info.`);
+  }
+  return findings.filter(finding => !finding.suppression && SEVERITY_RANK[finding.severity] >= threshold);
+}
+
 export function evaluateScanPolicy(
   scan: readonly Finding[] | ScanEngineResult,
   policy: ScanPolicy = {}
@@ -893,13 +902,7 @@ export function evaluateScanPolicy(
   if (suppressionError) {operationalReasons.push(suppressionError.message);}
 
   if (failOn) {
-    const threshold = SEVERITY_RANK[failOn];
-    if (threshold === undefined) {
-      throw new Error(`Invalid --fail-on severity: ${failOn}. Use critical, high, medium, low, or info.`);
-    }
-    const matching = findings.filter(
-      finding => SEVERITY_RANK[finding.severity] >= threshold
-    );
+    const matching = findingsAtOrAbove(findings, failOn);
     if (matching.length > 0) {
       policyReasons.push(`${matching.length} finding(s) at or above ${failOn} severity`);
     }

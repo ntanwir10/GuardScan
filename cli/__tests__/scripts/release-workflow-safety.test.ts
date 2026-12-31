@@ -216,7 +216,8 @@ describe('release workflow safety', () => {
     const run = (mode: string) => {
       for (const name of ['count', 'npm-preflight-output']) fs.rmSync(path.join(root, name), {force: true});
       return spawnSync('bash', ['-euo', 'pipefail', '-c',
-        'RUNNER_TEMP="$PWD"; npm() { sh ./bin/npm "$@"; }; sleep() { :; };\n' + script], {
+        // Three attempts, not 90: a run killed at the timeout can leave its loop writing into the next run's files.
+        'RUNNER_TEMP="$PWD"; npm() { sh ./bin/npm "$@"; }; sleep() { :; }; seq() { printf "1\\n2\\n3\\n"; };\n' + script], {
         cwd: root, encoding: 'utf8', timeout: 10000,
         env: {...process.env, PATH: bin + path.delimiter + process.env.PATH,
           RUNNER_TEMP: root, GITHUB_WORKSPACE: root, NPM_MODE: mode, RELEASE_INPUT_CHANNEL: 'stable',
@@ -225,8 +226,8 @@ describe('release workflow safety', () => {
     };
     try {
       expect(run('matching').status).toBe(0);
-      expect(run('missing').status).not.toBe(0);
-      expect(run('drift').status).not.toBe(0);
+      expect(run('missing').status).toBe(1);
+      expect(run('drift').status).toBe(1);
       expect(run('propagate').status).toBe(0);
       expect(Number(fs.readFileSync(path.join(root, 'count'), 'utf8'))).toBeGreaterThan(1);
     } finally {

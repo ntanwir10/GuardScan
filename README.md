@@ -42,9 +42,11 @@ Repository: demo
   Coverage: complete
   Policy: policy-failed
     - 2 finding(s) at or above high severity
+      critical  app.js:3  Secret Detection: AWS Access Key
+      high      .mcp.json:1  Agent Config Hygiene: Download Piped to Shell
 ```
 
-The report lists each finding with its file and line:
+The summary lists up to 10 locations that block the commit, most severe first. The report also has the findings that don't block:
 
 | Severity | Finding | Location |
 |---|---|---|
@@ -59,7 +61,7 @@ The hook blocks at `high` by default. Use `guardscan hook install --fail-on medi
 
 | Check | Runs in | What it looks for |
 |---|---|---|
-| Secrets | hook, `security`, `scan` | 19 named patterns (AWS, Google Cloud, Azure, GitHub, Slack, Stripe, OpenAI, Anthropic, Twilio, SendGrid, Mailchimp, private keys, JWTs, database URLs, generic API keys) plus an entropy check. Full scans also read the newest 100 commits of git history. |
+| Secrets | hook, `security`, `scan` | 34 named patterns (AWS, Google Cloud, Azure, DigitalOcean, Supabase, GitHub, GitLab, npm, PyPI, Slack, Discord, Linear, Stripe, OpenAI, Anthropic, OpenRouter, Groq, xAI, Perplexity, Replicate, Hugging Face, Twilio, SendGrid, Mailchimp, private keys, JWTs, database URLs, generic API keys) plus an entropy check. Full scans also read the newest 100 commits of git history. |
 | AI agent config | hook, `security`, `scan` | 13 rules for MCP configs, Claude and Gemini settings, and instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.windsurfrules`, `SKILL.md`, `.cursor/rules`, Copilot instructions): download-and-run commands, wildcard permissions, inline secrets, plain-HTTP servers, hidden or override instructions, and instructions to send data out. |
 | Code patterns | hook (added lines only), `security`, `scan` | SQL string building, `eval`, command injection and other OWASP-style patterns. |
 | Malware markers | hook, `security`, `scan` | In code and config files: reverse shells, eval of decoded payloads, download-and-execute, install scripts that download code, cryptominer markers. |

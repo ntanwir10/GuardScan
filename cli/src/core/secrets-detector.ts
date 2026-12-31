@@ -36,6 +36,38 @@ export interface SecretFinding {
   recommendation: string;
 }
 
+// Tokens with a distinctive prefix. Group 1 is the random part. Lengths are minimums, so a longer future format still matches.
+const SERVICE_TOKEN_PATTERNS: readonly {
+  pattern: RegExp; type: string; severity: SecretFinding['severity']; recommendation: string;
+}[] = [
+  {pattern: /\bgithub_pat_(\w{82,})/g, type: 'GitHub Fine-Grained Token', severity: 'critical', recommendation: 'Revoke the GitHub token and create a new one'},
+  // Newer GitLab tokens end in `.<checksum>` or `.01.<checksum>`; the whole token is its identity.
+  {pattern: /\bgl(?:pat|dt|rt|ptt)-([\w-]{20,})(?:\.(?:[0-9a-z]{2}\.)?[0-9a-z]{9}\b)?/g, type: 'GitLab Token', severity: 'critical', recommendation: 'Revoke the GitLab token and create a new one'},
+  {pattern: /\bnpm_([A-Za-z0-9]{36,})/g, type: 'npm Access Token', severity: 'critical', recommendation: 'Revoke the npm token and create a new one'},
+  {pattern: /\bpypi-Ag(?:EIcHlwaS5vcmc|ENdGVzdC5weXBpLm9yZw)([\w-]{50,})/g, type: 'PyPI API Token', severity: 'critical', recommendation: 'Revoke the PyPI token and create a new one'},
+  {pattern: /\bdo[opr]_v1_([a-f0-9]{64,})/g, type: 'DigitalOcean Token', severity: 'critical', recommendation: 'Revoke the DigitalOcean token and create a new one'},
+  {pattern: /\bsbp_([a-z0-9]{40,})/g, type: 'Supabase Access Token', severity: 'critical', recommendation: 'Revoke the Supabase token and create a new one'},
+  {pattern: /\bhf_([A-Za-z0-9]{34,})/g, type: 'Hugging Face Token', severity: 'critical', recommendation: 'Revoke the Hugging Face token and create a new one'},
+  {pattern: /\bgsk_([A-Za-z0-9]{52,})/g, type: 'Groq API Key', severity: 'critical', recommendation: 'Revoke the Groq API key and create a new one'},
+  {pattern: /\bsk-or-v1-([a-f0-9]{64,})/g, type: 'OpenRouter API Key', severity: 'critical', recommendation: 'Revoke the OpenRouter API key and create a new one'},
+  {pattern: /\br8_([\w-]{37,})/g, type: 'Replicate API Token', severity: 'critical', recommendation: 'Revoke the Replicate token and create a new one'},
+  {pattern: /\bpplx-([A-Za-z0-9]{48,})/g, type: 'Perplexity API Key', severity: 'critical', recommendation: 'Revoke the Perplexity API key and create a new one'},
+  {pattern: /\bxai-(\w{80,})/g, type: 'xAI API Key', severity: 'critical', recommendation: 'Revoke the xAI API key and create a new one'},
+  {pattern: /\blin_api_([A-Za-z0-9]{40,})/g, type: 'Linear API Key', severity: 'high', recommendation: 'Revoke the Linear API key and create a new one'},
+  {
+    pattern: /\bhttps:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]{6,}\/B[A-Z0-9]{6,}\/([A-Za-z0-9]{20,})/g,
+    type: 'Slack Webhook URL', severity: 'high', recommendation: 'Remove the Slack webhook and create a new one',
+  },
+  {
+    pattern: /\bhttps:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d{1,2}\/)?webhooks\/\d{17,20}\/([\w-]{60,})/g,
+    type: 'Discord Webhook URL', severity: 'high', recommendation: 'Delete the Discord webhook and create a new one',
+  },
+];
+// Documentation placeholders such as `glpat-xxxxxxxxxxxxxxxxxxxx` repeat characters; random tokens stay above 3.
+const MIN_SERVICE_TOKEN_ENTROPY = 3;
+// Readable placeholders such as `glpat-your_personal_access_token`: one letter case, no digits.
+const PLACEHOLDER_WORDS = /^(?:[a-z_-]+|[A-Z_-]+)$/;
+
 // Keep credential digests out of the public SecretFinding shape and all serializers.
 const secretDigests = new WeakMap<SecretFinding, Set<string>>();
 
@@ -223,6 +255,7 @@ export class SecretsDetector {
   private scanLine(file: string, line: string, lineNum: number): SecretFinding[] {
     return [
       ...this.checkPatterns(file, line, lineNum),
+      ...this.checkServiceTokens(file, line, lineNum),
       ...this.checkEntropy(file, line, lineNum),
     ];
   }
@@ -457,6 +490,15 @@ export class SecretsDetector {
     }
 
     return findings;
+  }
+
+  private checkServiceTokens(file: string, line: string, lineNum: number): SecretFinding[] {
+    return SERVICE_TOKEN_PATTERNS.flatMap(({pattern, type, severity, recommendation}) =>
+      [...line.matchAll(pattern)]
+        .filter(match => this.calculateEntropy(match[1]) >= MIN_SERVICE_TOKEN_ENTROPY && !PLACEHOLDER_WORDS.test(match[1]))
+        .map(match => this.secretFinding({
+          type, file, line: lineNum, entropy: this.calculateEntropy(match[0]), severity, recommendation,
+        }, match[0])));
   }
 
   /**
