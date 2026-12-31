@@ -15,6 +15,7 @@ import { loadReviewedSuppressions, ReviewedSuppressionOptions, reviewScanSuppres
 import { resolveCustomRuleMode } from '../core/rule-engine';
 import {
   evaluateScanPolicy,
+  findingsAtOrAbove,
   ScanOutputFormat,
   ScanPolicy,
   ScanPolicyResult,
@@ -171,7 +172,7 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
     }
 
     console.log(chalk.green(`✓ Report saved: ${reportPath}`));
-    displaySecuritySummary(scanResult, policyResult);
+    displaySecuritySummary(scanResult, policyResult, policy.failOn);
     applyExitCode(policyResult.exitCode);
 
     await createTelemetryRecorder(config).record({
@@ -233,7 +234,35 @@ export function securityReview(
   };
 }
 
-function displaySecuritySummary(scanResult: ScanEngineResult, policy: ScanPolicyResult): void {
+const MAX_LISTED_LOCATIONS = 10;
+
+/** Repository text can hold control or bidi characters that would rewrite the terminal output. */
+function printable(text: string): string {
+  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0)!.toString(16)}}`);
+}
+
+/** Where the findings that break the policy are, most severe first. Never prints descriptions, which can quote source. */
+export function blockingFindingLines(findings: readonly Finding[], failOn: ScanPolicy['failOn']): string[] {
+  if (!failOn) {return [];}
+  const blocking = findingsAtOrAbove(findings, failOn);
+  const locations = new Map<string, {severity: Finding['severity']; categories: Set<string>}>();
+  for (const severity of ['critical', 'high', 'medium', 'low', 'info'] as const) {
+    for (const finding of blocking.filter(candidate => candidate.severity === severity)) {
+      const location = printable(finding.line ? `${finding.file}:${finding.line}` : finding.file);
+      const listed = locations.get(location) ?? {severity, categories: new Set<string>()};
+      listed.categories.add(printable(finding.category));
+      locations.set(location, listed);
+    }
+  }
+  const lines = [...locations].slice(0, MAX_LISTED_LOCATIONS).map(([location, {severity, categories}]) =>
+    `${severity.padEnd(8)}  ${location}  ${[...categories].join(', ')}`);
+  const hidden = locations.size - lines.length;
+  return hidden > 0 ? [...lines, `...and ${hidden} more location(s) in the report`] : lines;
+}
+
+function displaySecuritySummary(
+  scanResult: ScanEngineResult, policy: ScanPolicyResult, failOn: ScanPolicy['failOn']
+): void {
   const findings = scanResult.findings;
   console.log(chalk.white.bold('\n🔒 Security Summary'));
   for (const line of [...stagedScopeLines(scanResult), ...suppressionReportLines(scanResult.suppressions)]) {
@@ -252,6 +281,9 @@ function displaySecuritySummary(scanResult: ScanEngineResult, policy: ScanPolicy
   console.log(`  Policy: ${policy.outcome}`);
   for (const reason of policy.reasons) {
     console.log(chalk.red(`    - ${reason}`));
+  }
+  for (const line of blockingFindingLines(findings, failOn)) {
+    console.log(`      ${line}`);
   }
 }
 
