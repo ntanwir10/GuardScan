@@ -102,6 +102,7 @@ describe('SecretsDetector', () => {
       const hex = (length: number) => random(length, '0123456789abcdef');
       const tokens: [string, string][] = [
         ['GitHub Fine-Grained Token', 'github_' + 'pat_' + random(22) + '_' + random(59)],
+        ['GitHub Fine-Grained Token', 'github_' + 'pat_' + random(30) + '_' + random(51)],
         ['GitLab Token', 'gl' + 'pat-' + random(20)],
         ['GitLab Token', 'gl' + 'pat-' + random(40) + '.01.' + random(7)],
         ['GitLab Token', 'gl' + 'ptt-' + hex(40)],
@@ -109,12 +110,15 @@ describe('SecretsDetector', () => {
         ['PyPI API Token', 'pypi-' + 'AgEIcHlwaS5vcmc' + random(80)],
         ['DigitalOcean Token', 'dop' + '_v1_' + hex(64)],
         ['Supabase Access Token', 'sbp' + '_' + hex(40)],
+        ['Supabase Access Token', 'sbp' + '_' + random(40).toLowerCase()],
         ['Hugging Face Token', 'hf' + '_' + random(34)],
         ['Groq API Key', 'gsk' + '_' + random(52)],
         ['OpenRouter API Key', 'sk-' + 'or-v1-' + hex(64)],
         ['Replicate API Token', 'r8' + '_' + random(37)],
+        ['Replicate API Token', 'r8' + '_' + random(18) + '-' + random(9) + '_' + random(8)],
         ['Perplexity API Key', 'pplx' + '-' + random(48)],
         ['xAI API Key', 'xai' + '-' + random(80)],
+        ['xAI API Key', 'xai' + '-' + random(40) + '_' + random(39)],
         ['Linear API Key', 'lin' + '_api_' + random(40)],
         ['Slack Webhook URL', 'https://hooks.slack' + '.com/services/T01ABCDEFGH/B01ABCDEFGH/' + random(24)],
         ['Discord Webhook URL', 'https://discord' + '.com/api/webhooks/123456789012345678/' + random(68)],
@@ -134,6 +138,7 @@ describe('SecretsDetector', () => {
       it('ignores placeholders and short values', () => {
         const types = scan([
           'gl' + 'pat-' + 'x'.repeat(20),
+          'gl' + 'pat-your_personal_access_token', 'r8' + '_REPLACE_WITH_YOUR_REPLICATE_API_TOKEN_HERE',
           'https://hooks.slack' + '.com/services/T00000000/B00000000/' + 'X'.repeat(24),
           'npm' + '_' + random(20), 'hf' + '_hub_download_with_retry', 'npm_config_registry_and_other_settings',
         ].join('\n')).map(finding => finding.type);
