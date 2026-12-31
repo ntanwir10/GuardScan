@@ -104,7 +104,8 @@ describe('SecretsDetector', () => {
         ['GitHub Fine-Grained Token', 'github_' + 'pat_' + random(22) + '_' + random(59)],
         ['GitHub Fine-Grained Token', 'github_' + 'pat_' + random(30) + '_' + random(51)],
         ['GitLab Token', 'gl' + 'pat-' + random(20)],
-        ['GitLab Token', 'gl' + 'pat-' + random(40) + '.01.' + random(7)],
+        ['GitLab Token', 'gl' + 'pat-' + random(40) + '.' + hex(9)],
+        ['GitLab Token', 'gl' + 'pat-' + random(40) + '.01.' + hex(9)],
         ['GitLab Token', 'gl' + 'ptt-' + hex(40)],
         ['npm Access Token', 'npm' + '_' + random(36)],
         ['PyPI API Token', 'pypi-' + 'AgEIcHlwaS5vcmc' + random(80)],
@@ -126,12 +127,12 @@ describe('SecretsDetector', () => {
       const scan = (text: string) => new SecretsDetector().scanContent('notes.md', text);
 
       it.each(tokens)('detects a %s in prose, code and history diffs, masked and blocking', (type, token) => {
-        for (const text of [`Use ${token} to connect.`, `const c = create("${token}");`, `API_VALUE=${token}`, `-${token}`]) {
+        for (const text of [`Use ${token} to connect.`, `The key is ${token}.`, `const c = create("${token}");`, `API_VALUE=${token}`, `-${token}`]) {
           const hit = scan(text).find(finding => finding.type === type)!;
           expect(hit).toBeDefined();
           expect(['critical', 'high']).toContain(hit.severity);
           expect(JSON.stringify(hit)).not.toContain(token);
-          expect(secretDigestsFor(hit)).toHaveLength(1);
+          expect(secretDigestsFor(hit)).toEqual([crypto.createHash('sha256').update(token).digest('hex')]);
         }
       });
 

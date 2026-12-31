@@ -41,7 +41,8 @@ const SERVICE_TOKEN_PATTERNS: readonly {
   pattern: RegExp; type: string; severity: SecretFinding['severity']; recommendation: string;
 }[] = [
   {pattern: /\bgithub_pat_(\w{82,})/g, type: 'GitHub Fine-Grained Token', severity: 'critical', recommendation: 'Revoke the GitHub token and create a new one'},
-  {pattern: /\bgl(?:pat|dt|rt|ptt)-([\w-]{20,})/g, type: 'GitLab Token', severity: 'critical', recommendation: 'Revoke the GitLab token and create a new one'},
+  // Newer GitLab tokens end in `.<checksum>` or `.01.<checksum>`; the whole token is its identity.
+  {pattern: /\bgl(?:pat|dt|rt|ptt)-([\w-]{20,})(?:\.(?:[0-9a-z]{2}\.)?[0-9a-z]{9}\b)?/g, type: 'GitLab Token', severity: 'critical', recommendation: 'Revoke the GitLab token and create a new one'},
   {pattern: /\bnpm_([A-Za-z0-9]{36,})/g, type: 'npm Access Token', severity: 'critical', recommendation: 'Revoke the npm token and create a new one'},
   {pattern: /\bpypi-Ag(?:EIcHlwaS5vcmc|ENdGVzdC5weXBpLm9yZw)([\w-]{50,})/g, type: 'PyPI API Token', severity: 'critical', recommendation: 'Revoke the PyPI token and create a new one'},
   {pattern: /\bdo[opr]_v1_([a-f0-9]{64,})/g, type: 'DigitalOcean Token', severity: 'critical', recommendation: 'Revoke the DigitalOcean token and create a new one'},

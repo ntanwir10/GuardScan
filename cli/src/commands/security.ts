@@ -238,7 +238,8 @@ const MAX_LISTED_LOCATIONS = 10;
 
 /** Repository text can hold control or bidi characters that would rewrite the terminal output. */
 function printable(text: string): string {
-  return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, char => `\\u{${char.codePointAt(0)!.toString(16)}}`);
+  return text.replace(/[\\\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, char =>
+    char === '\\' ? '\\\\' : `\\u{${char.codePointAt(0)!.toString(16)}}`);
 }
 
 /** Where the findings that break the policy are, most severe first. Never prints descriptions, which can quote source. */
@@ -248,14 +249,14 @@ export function blockingFindingLines(findings: readonly Finding[], failOn: ScanP
   const locations = new Map<string, {severity: Finding['severity']; categories: Set<string>}>();
   for (const severity of ['critical', 'high', 'medium', 'low', 'info'] as const) {
     for (const finding of blocking.filter(candidate => candidate.severity === severity)) {
-      const location = printable(finding.line ? `${finding.file}:${finding.line}` : finding.file);
+      const location = finding.line ? `${finding.file}:${finding.line}` : finding.file;
       const listed = locations.get(location) ?? {severity, categories: new Set<string>()};
       listed.categories.add(printable(finding.category));
       locations.set(location, listed);
     }
   }
   const lines = [...locations].slice(0, MAX_LISTED_LOCATIONS).map(([location, {severity, categories}]) =>
-    `${severity.padEnd(8)}  ${location}  ${[...categories].join(', ')}`);
+    `${severity.padEnd(8)}  ${printable(location)}  ${[...categories].join(', ')}`);
   const hidden = locations.size - lines.length;
   return hidden > 0 ? [...lines, `...and ${hidden} more location(s) in the report`] : lines;
 }

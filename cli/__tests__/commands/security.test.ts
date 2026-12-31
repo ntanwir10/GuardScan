@@ -116,6 +116,11 @@ describe('blocking finding locations', () => {
     expect(lines[10]).toBe('...and 4 more location(s) in the report');
   });
 
+  it('keeps files apart when one name spells out the escape of another', () => {
+    const lines = blockingFindingLines([finding({file: 'a\nb.js'}), finding({file: 'a\\u{a}b.js'})], 'high');
+    expect(new Set(lines).size).toBe(2);
+  });
+
   it('escapes control and bidi characters and never prints the description', () => {
     const [line] = blockingFindingLines([finding({file: 'a\u001b[2J\n\u009b\u202eb.js', description: 'SECRET'})], 'high');
     expect(line).toContain('a\\u{1b}[2J\\u{a}\\u{9b}\\u{202e}b.js:3');
