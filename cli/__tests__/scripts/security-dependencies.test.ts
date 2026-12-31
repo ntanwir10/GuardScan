@@ -31,17 +31,17 @@ function resolveLockedDependency(from: string, dependency: string): string | und
 describe('security-sensitive development dependency graph', () => {
   it('keeps Handlebars patched and removes the vulnerable nested sprintf-js chain', () => {
     expect(manifest.overrides['@istanbuljs/load-nyc-config@1.1.0']).toEqual({
-      'js-yaml': '4.3.2',
+      'js-yaml': '4.3.3',
     });
     expect(lock.packages['node_modules/handlebars']?.version).toBe('4.7.10');
 
     const loaderPath = 'node_modules/@istanbuljs/load-nyc-config';
     const yamlPath = resolveLockedDependency(loaderPath, 'js-yaml');
     expect(yamlPath).toBe('node_modules/js-yaml');
-    expect(lock.packages[yamlPath!]?.version).toBe('4.3.2');
+    expect(lock.packages[yamlPath!]?.version).toBe('4.3.3');
     const loaderRequire = createRequire(require.resolve('@istanbuljs/load-nyc-config'));
     const installedYaml = loaderRequire('js-yaml/package.json') as {version: string};
-    expect(installedYaml.version).toBe('4.3.2');
+    expect(installedYaml.version).toBe('4.3.3');
     expect(path.relative(cliRoot, loaderRequire.resolve('js-yaml/package.json'))
       .split(path.sep).join('/')).toBe(`${yamlPath}/package.json`);
     const argparsePath = resolveLockedDependency(yamlPath!, 'argparse');
@@ -118,7 +118,7 @@ describe('security-sensitive development dependency graph', () => {
         cwd: cliRoot, encoding: 'utf8',
       });
       expect(version.status).toBe(0);
-      expect(version.stdout.trim()).toBe('4.3.2');
+      expect(version.stdout.trim()).toBe('4.3.3');
 
       const parsed = spawnSync(process.execPath, [cli, '--to-json', input], {
         cwd: cliRoot, encoding: 'utf8',
