@@ -73,18 +73,18 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@renovatebot/pep440": "3.0.20",
     "ae-cvss-calculator": "1.0.13",
-    "axios": "^1.6.2",
+    "axios": "^1.22.0",
     "chalk": "^4.1.2",
     "cli-progress": "^3.12.0",
     "commander": "^11.1.0",
     "glob-parent": "^6.0.2",
     "ignore": "^5.3.0",
     "inquirer": "^8.2.5",
-    "js-yaml": "^4.1.1",
+    "js-yaml": "^4.3.3",
     "marked": "^11.0.0",
     "openai": "^6.9.0",
     "ora": "^5.4.1",
-    "semver": "^7.7.3",
+    "semver": "^7.8.6",
     "smol-toml": "1.9.1",
     "tinyglobby": "^0.2.17",
     "typescript": "^5.3.3",
@@ -127,9 +127,10 @@
     "brace-expansion@<1.1.21": "1.1.21",
     "qs": "6.16.1",
     "@istanbuljs/load-nyc-config@1.1.0": {
-      "js-yaml": "4.3.2"
+      "js-yaml": "4.3.3"
     },
-    "glob": "14.0.7",
-    "minimatch": "11.0.10"
+    "glob": "15.0.14",
+    "minimatch": "11.0.26",
+    "semver@^7.0.0": "$semver"
   }
 }
