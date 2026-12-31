@@ -121,6 +121,12 @@ describe('blocking finding locations', () => {
     expect(new Set(lines).size).toBe(2);
   });
 
+  it('does not merge a file named like a location with that location', () => {
+    expect(blockingFindingLines([
+      finding({file: 'Dockerfile.prod', line: 3}), finding({file: 'Dockerfile.prod:3', line: undefined}),
+    ], 'high')).toHaveLength(2);
+  });
+
   it('escapes control and bidi characters and never prints the description', () => {
     const [line] = blockingFindingLines([finding({file: 'a\u001b[2J\n\u009b\u202eb.js', description: 'SECRET'})], 'high');
     expect(line).toContain('a\\u{1b}[2J\\u{a}\\u{9b}\\u{202e}b.js:3');

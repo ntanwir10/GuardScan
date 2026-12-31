@@ -246,17 +246,18 @@ function printable(text: string): string {
 export function blockingFindingLines(findings: readonly Finding[], failOn: ScanPolicy['failOn']): string[] {
   if (!failOn) {return [];}
   const blocking = findingsAtOrAbove(findings, failOn);
-  const locations = new Map<string, {severity: Finding['severity']; categories: Set<string>}>();
+  const locations = new Map<string, {severity: Finding['severity']; location: string; categories: Set<string>}>();
   for (const severity of ['critical', 'high', 'medium', 'low', 'info'] as const) {
     for (const finding of blocking.filter(candidate => candidate.severity === severity)) {
-      const location = finding.line ? `${finding.file}:${finding.line}` : finding.file;
-      const listed = locations.get(location) ?? {severity, categories: new Set<string>()};
+      const location = printable(finding.line ? `${finding.file}:${finding.line}` : finding.file);
+      const key = JSON.stringify([finding.file, finding.line || 0]);
+      const listed = locations.get(key) ?? {severity, location, categories: new Set<string>()};
       listed.categories.add(printable(finding.category));
-      locations.set(location, listed);
+      locations.set(key, listed);
     }
   }
-  const lines = [...locations].slice(0, MAX_LISTED_LOCATIONS).map(([location, {severity, categories}]) =>
-    `${severity.padEnd(8)}  ${printable(location)}  ${[...categories].join(', ')}`);
+  const lines = [...locations.values()].slice(0, MAX_LISTED_LOCATIONS).map(({severity, location, categories}) =>
+    `${severity.padEnd(8)}  ${location}  ${[...categories].join(', ')}`);
   const hidden = locations.size - lines.length;
   return hidden > 0 ? [...lines, `...and ${hidden} more location(s) in the report`] : lines;
 }
