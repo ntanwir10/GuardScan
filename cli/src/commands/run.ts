@@ -423,6 +423,9 @@ export async function runStaticAnalysis(
   }
 
   // Build summary
+  const optionalLine = (scanner: 'api' | 'compliance', label: string): string =>
+    scannerCoverage.scanners.some(item => item.name === scanner && item.status === 'skipped')
+      ? `⏭️ ${label} (opt in with optionalChecks.${scanner} in the config)` : `✅ ${label}`;
   const summary = `Comprehensive static analysis completed.
 
 Found ${findings.length} total issues:
@@ -436,8 +439,8 @@ ${executionPolicy.includeCve ? '✅' : '⏭️'} Dependency vulnerability scanni
 ✅ Secrets detection (files + git history)
 ✅ OWASP Top 10 security checks
 ✅ Docker & IaC security
-✅ API security analysis
-✅ Compliance checking (HIPAA, PCI-DSS, GDPR, SOC2)
+${optionalLine('api', 'API security analysis')}
+${optionalLine('compliance', 'Compliance checking (HIPAA, PCI-DSS, GDPR, SOC2)')}
 ✅ License compliance
 ✅ Code complexity analysis
 ✅ Code smell detection

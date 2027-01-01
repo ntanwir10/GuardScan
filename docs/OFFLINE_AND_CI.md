@@ -250,7 +250,7 @@ The Action is available from v1.2.0. Pin it to a release tag, or to a full commi
 | `upload-sarif` | `true` | Upload with `github/codeql-action/upload-sarif`; the job needs `security-events: write` |
 | `working-directory` | `.` | Directory to scan. GuardScan scans the git repository that contains it |
 
-On a pull request the Action compares with the commit GitHub merged it into, and fetches that commit if the checkout is shallow. If it cannot, for example because a private repository was checked out with `persist-credentials: false`, it prints a warning and counts every finding. The SARIF file always lists every finding, with `baselineState` set to `new` or `unchanged`. `new-only` does not apply when `baseline-ref` is set.
+On a pull request the Action compares with the commit GitHub merged it into, and fetches that commit if the checkout is shallow. If it cannot, for example because a private repository was checked out with `persist-credentials: false`, it prints a warning and counts every finding. The SARIF file always lists every finding. When the comparison ran, each one has `baselineState` set to `new` or `unchanged`. `new-only` does not apply when `baseline-ref` is set.
 
 Inputs reach the scripts only through environment variables, `command`, `fail-on` and the booleans are checked against allowlists, and every third-party action inside it is pinned by commit SHA. The SARIF is uploaded even when the scan fails the build, and the step then fails the job with the scan's exit code.
 

@@ -258,7 +258,7 @@ describe('SecretsDetector', () => {
       expect(mockedExecFileSync.mock.calls.filter(([, args]) => args?.[0] === 'show')).toHaveLength(100);
       expect(mockedExecFileSync).toHaveBeenCalledWith(
         'git',
-        ['show', '--end-of-options', commits[0]],
+        ['show', '--src-prefix=a/', '--dst-prefix=b/', '--end-of-options', commits[0]],
         expect.objectContaining({maxBuffer: SECURITY_CONSTANTS.GIT_HISTORY_DIFF_MAX_BYTES})
       );
       expect(onSkippedInput).not.toHaveBeenCalled();

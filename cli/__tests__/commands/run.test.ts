@@ -71,6 +71,27 @@ describe('guardscan run vulnerability settings', () => {
   });
 });
 
+it('does not claim that disabled optional checks ran', async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'run-optional-'));
+  try {
+    const summary = async (enabled: boolean) => (await runStaticAnalysis(
+      { path: repo, name: 'x', repoId: 'x', isGit: false },
+      { totalLines: 0, codeLines: 0, commentLines: 0, blankLines: 0, fileCount: 0, fileBreakdown: [], skippedFiles: [] },
+      undefined,
+      { offline: true, runProjectCode: false, isolateProjectNetwork: false, includeCve: false, allowPartial: true },
+      { includeApi: enabled, includeCompliance: enabled },
+    )).summary;
+    const off = await summary(false);
+    expect(off).toContain('⏭️ API security analysis (opt in with optionalChecks.api in the config)');
+    expect(off).toContain('⏭️ Compliance checking');
+    const on = await summary(true);
+    expect(on).toContain('✅ API security analysis\n');
+    expect(on).toContain('✅ Compliance checking');
+  } finally {
+    fs.rmSync(repo, {recursive: true, force: true});
+  }
+}, 60_000);
+
 describe('guardscan run --allow-partial', () => {
   const policy = (allowPartial: boolean) => ({
     offline: true, runProjectCode: false, isolateProjectNetwork: false, includeCve: false, allowPartial,

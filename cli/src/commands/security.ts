@@ -8,7 +8,7 @@ import { CodebaseIndexer } from '../core/codebase-indexer';
 import { configManager, Config } from '../core/config';
 import { licenseScanner } from '../core/license-scanner';
 import { LOCCounter, locCounter } from '../core/loc-counter';
-import { compareWithBaseCommit, markNewFindings, resolveComparisonBase } from '../core/new-findings';
+import { baseFilesFor, compareWithBaseCommit, markNewFindings, resolveComparisonBase } from '../core/new-findings';
 import { optionalCheckLines, resolveOptionalChecks } from '../core/optional-checks';
 import { collectPackageInventory } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
@@ -133,8 +133,11 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
       fullTestSeverity: options.fullTestSeverity === true,
     };
     const unreviewed = await scanEngine.runSecurityScan(scanOptions);
-    const comparison = comparisonBase && await compareWithBaseCommit(repoInfo.path, comparisonBase, unreviewed, async baseRoot => {
-      const baseFiles = await new LOCCounter(baseRoot).count(options.files);
+    const comparison = comparisonBase && await compareWithBaseCommit(repoInfo.path, comparisonBase, unreviewed, async (baseRoot, renames) => {
+      // The --files patterns can be absolute or name a renamed file, so select the same files by their base names.
+      const baseFiles = options.files
+        ? {fileBreakdown: baseFilesFor(baseRoot, locResult.fileBreakdown, renames), skippedFiles: []}
+        : await new LOCCounter(baseRoot).count();
       const baseInventory = inventory ? collectPackageInventory(baseRoot) : undefined;
       const result = await scanEngine.runSecurityScan({
         ...scanOptions,

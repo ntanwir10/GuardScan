@@ -245,3 +245,55 @@ it.each(['security', 'scan'])('%s counts only vulnerable packages the change add
   expect({status: added.status, states: states(added.report)})
     .toEqual({status: 1, states: {'CVE-2099-0001': 'unchanged', 'CVE-2099-0002': 'new'}});
 }, 60_000);
+
+it('applies --files to the base by name, for absolute patterns and renamed files', () => {
+  const body = `${'// filler\n'.repeat(20)}${EVAL}`;
+  write('old.js', body);
+  write('other.js', EVAL);
+  const base = commit('base');
+  git(repo, 'mv', 'old.js', 'new.js');
+  commit('rename');
+  for (const pattern of ['new.js', path.join(repo, 'new.js'), path.join(repo, 'other.js')]) {
+    const result = run(['security', '--ci', '--new-since', base, '--files', pattern]);
+    expect({pattern, status: result.status, added: added(result.report)}).toEqual({pattern, status: 0, added: []});
+    expect(result.report.summary.high).toBeGreaterThan(0);
+  }
+  write('new.js', `${body}const again = ${EVAL}`);
+  expect(run(['security', '--ci', '--new-since', base, '--files', path.join(repo, 'new.js')]).status).toBe(1);
+}, 60_000);
+
+it('tells an unchanged private key inside a string from a rotated one', () => {
+  const label = ['RSA', 'PRIVATE KEY-----'].join(' ');
+  const source = (fill: string, note: string): string =>
+    `// ${note}\nexport const pem = \`-----BEGIN ${label}\n${`${fill.repeat(64)}\n`.repeat(3)}-----END ${label}\`;\n`;
+  write('key.js', source('A', 'one'));
+  const base = commit('base');
+  const states = (): (string | undefined)[] => run(['security', '--new-since', base]).report.security.findings
+    .filter(finding => finding.file === 'key.js' && finding.ruleId === 'guardscan.secret.private-key').map(finding => finding.baselineState);
+  write('key.js', `\n${source('A', 'two')}`);
+  expect(states()).toEqual(['unchanged']);
+  write('key.js', source('B', 'one'));
+  expect(states()).toEqual(['new']);
+}, 60_000);
+
+it('does not report untouched files as added by the oldest commit of a shallow clone', () => {
+  const account = JSON.stringify({type: 'service_account', project_id: 'fixture', client_email: 'a@example.test'}, null, 2);
+  write('account.json', account);
+  const base = commit('base');
+  write('README.md', 'change\n');
+  const clean = commit('docs');
+  write('dist/account.json', account);
+  const leaked = commit('add a credential in a directory the tree scan skips');
+  git(repo, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+  for (const [head, status] of [[clean, 0], [leaked, 1]] as const) {
+    const clone = path.join(scratch, `clone-${status}`);
+    fs.mkdirSync(clone);
+    git(clone, 'init', '-q');
+    git(clone, 'remote', 'add', 'origin', pathToFileURL(repo).href);
+    for (const sha of [head, base]) {git(clone, 'fetch', '-q', '--depth=1', 'origin', sha);}
+    git(clone, 'checkout', '-q', head);
+    const result = run(['security', '--ci', '--new-since', base], clone);
+    expect(result.report.security.findings.some(finding => finding.file.startsWith('commit:') && finding.severity === 'critical')).toBe(true);
+    expect({head, status: result.status}).toEqual({head, status});
+  }
+}, 60_000);

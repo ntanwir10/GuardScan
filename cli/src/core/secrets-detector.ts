@@ -224,7 +224,7 @@ export class SecretsDetector {
       for (const commit of commits) {
         try {
           // Get diff for commit
-          const diff = execFileSync('git', ['show', '--end-of-options', commit], {
+          const diff = execFileSync('git', ['show', '--src-prefix=a/', '--dst-prefix=b/', '--end-of-options', commit], {
             cwd: repoPath,
             encoding: 'utf-8',
             maxBuffer: SECURITY_CONSTANTS.GIT_HISTORY_DIFF_MAX_BYTES,
