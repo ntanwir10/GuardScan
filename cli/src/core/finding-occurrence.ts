@@ -23,6 +23,12 @@ export function setSecretOccurrenceSource(finding: ScanFinding, digests: readonl
   });
 }
 
+/** Digests of the credentials behind a secret finding. Internal: never serialize them. */
+export function secretCredentialDigests(finding: Finding): readonly string[] {
+  const source = sources.get(finding);
+  return source?.kind === 'secret' ? [...source.credentials.values()].map(credential => credential.digest) : [];
+}
+
 export function copyOccurrenceSource(from: Finding, to: Finding): void {
   const source = sources.get(from);
   if (!source) {return;}

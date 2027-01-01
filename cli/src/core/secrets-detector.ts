@@ -34,6 +34,30 @@ export interface SecretFinding {
   entropy: number;
   severity: 'critical' | 'high' | 'medium';
   recommendation: string;
+  /** For Git history: the file in the commit, and whether the commit adds the line (not context or a removal). */
+  history?: {path?: string; added: boolean};
+}
+
+/** The file and kind of each line of `git show` output. */
+function historyLines(diff: string): {path?: string; added: boolean}[] {
+  let path: string | undefined;
+  let hunk = false;
+  let combined = false;
+  return diff.split('\n').map(line => {
+    // Every line inside a hunk has a marker in front, so file content cannot pass for one of these headers.
+    if (line.startsWith('diff ')) {
+      hunk = false;
+      combined = !line.startsWith('diff --git ');
+      path = undefined;
+    } else if (!hunk && /^(?:---|\+\+\+) /.test(line)) {
+      const name = line.slice(4).replace(/^"(.*)"$/, '$1').trim();
+      if (name !== '/dev/null') {path = name.replace(/^[ab]\//, '');}
+    } else if (line.startsWith('@@')) {
+      hunk = true;
+    }
+    // A merge diff has one marker per parent; treat all its lines as added instead of guessing.
+    return {path, added: !hunk || combined || line.startsWith('+')};
+  });
 }
 
 // Tokens with a distinctive prefix. Group 1 is the random part. Lengths are minimums, so a longer future format still matches.
@@ -198,7 +222,11 @@ export class SecretsDetector {
           });
 
           const commitFindings = this.scanContent(`commit:${commit.substring(0, 8)}`, diff, true);
-          findings.push(...commitFindings);
+          const lines = commitFindings.length > 0 ? historyLines(diff) : [];
+          for (const finding of commitFindings) {
+            finding.history = lines[finding.line - 1];
+            findings.push(finding);
+          }
         } catch {
           onSkippedInput();
         }

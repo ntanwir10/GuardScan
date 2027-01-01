@@ -20,8 +20,8 @@ const HEX_HASH = /^[a-f0-9]{64}$/;
 export type BaselineFindingState = 'new' | 'unchanged' | 'updated';
 
 export interface BaselineSummary {
-  mode: 'ref' | 'file' | 'capture';
-  scope: 'committed-secrets' | 'working-tree-secrets';
+  mode: 'ref' | 'file' | 'capture' | 'new-since';
+  scope: 'committed-secrets' | 'working-tree-secrets' | 'all-findings';
   status: 'complete' | 'incomplete';
   baseCommit?: string;
   headCommit?: string;
@@ -36,6 +36,7 @@ export interface ScanBaseline {
 }
 
 interface BaselineOptions {
+  newSince?: string;
   baselineRef?: string;
   baselineFile?: string;
   writeBaseline?: string;
@@ -48,8 +49,14 @@ function baselineError(message: string): GuardScanError {
 }
 
 export function validateBaselineOptions(options: BaselineOptions): void {
+  if (options.newSince !== undefined && options.runProjectCode) {
+    throw new GuardScanError('--new-since requires static analysis. Remove --run-project-code.', 'NEW_SINCE_UNAVAILABLE');
+  }
   const selected = [options.baselineRef, options.baselineFile, options.writeBaseline].filter(value => value !== undefined);
   if (selected.length === 0) {return;}
+  if (options.newSince !== undefined) {
+    throw new GuardScanError('Use either --new-since or a secrets baseline option.', 'NEW_SINCE_UNAVAILABLE');
+  }
   if (selected.length !== 1 || selected[0] === '') {
     throw baselineError('Choose exactly one of --baseline-ref, --baseline-file, and --write-baseline with a value.');
   }
@@ -291,6 +298,10 @@ export async function runScanBaseline(
 
 export function describeBaseline(summary: BaselineSummary): string {
   const {status, scope, counts, mode} = summary;
+  if (mode === 'new-since' && counts) {
+    return `Since ${summary.baseCommit?.slice(0, 8)}: ${counts.new} new, ${counts.unchanged} already there, ` +
+      `${counts.absent} resolved. Only new findings count toward the policy`;
+  }
   if (!counts) {return `Secrets baseline ${mode === 'capture' ? 'capture' : 'comparison'} (${scope}) ${status}`;}
   return `Secrets baseline (${scope}) found ${counts.new} new, ${counts.unchanged} unchanged, ` +
     `${counts.updated} updated, and ${counts.absent} absent occurrence(s)`;

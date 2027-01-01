@@ -146,6 +146,13 @@ Options:
   --skip-perf                Skip performance testing
   --skip-mutation            Skip mutation testing
   --skip-ai                  Skip AI code review
+  --api                      Also run the broad API heuristics
+  --compliance               Also run the GDPR, HIPAA, PCI-DSS and SOC 2
+                             pattern hints
+  --new-since <ref>          Apply the exit-code policy only to findings added
+                             since a Git ref
+  --full-test-severity       Keep full severity for heuristic findings in test
+                             and example files
   --rules                    Scan repository rules from .guardscan/rules
   --no-rules                 Disable configured custom rules
   --require-rules            Run custom rules and fail on incomplete rule coverage
@@ -217,6 +224,13 @@ Options:
   --suppressions-ref <ref>   Read reviewed suppressions from a trusted Git ref
   --license-policy           Apply the working-tree license allow and deny lists in local scans
   --license-policy-ref <ref> Read the license allow and deny lists from a trusted Git ref
+  --api                      Also run the broad API heuristics
+  --compliance               Also run the GDPR, HIPAA, PCI-DSS and SOC 2
+                             pattern hints
+  --new-since <ref>          Apply the exit-code policy only to findings added
+                             since a Git ref
+  --full-test-severity       Keep full severity for heuristic findings in test
+                             and example files
   --rules                    Scan repository rules from .guardscan/rules
   --no-rules                 Disable configured custom rules
   --require-rules            Run custom rules and fail on incomplete rule coverage
@@ -245,6 +259,12 @@ Options:
   -h, --help                 display help for command
 ```
 
+Three defaults keep full scans (`security` and `scan`) readable:
+
+- **The API and compliance checks are opt-in.** They are broad heuristics, so they run only with `--api` and `--compliance`, or with `optionalChecks.api: true` and `optionalChecks.compliance: true` in the GuardScan config. The summary names the ones that did not run. `guardscan run` follows the config.
+- **Heuristic findings in test and example files are at most `low`.** This covers code patterns, OWASP, API, compliance, Dockerfile and IaC findings, and the generic-key and entropy guesses of the secrets check. Recognised credential formats, malware markers, agent-config rules, vulnerable dependencies and custom rules keep their severity everywhere. A lowered finding keeps its first severity in `metadata.originalSeverity`. Test and example files are those in directories such as `test`, `__tests__`, `spec`, `e2e`, `fixtures`, `examples` and `samples`, and files named like `a.test.ts`, `a_test.go` or `test_a.py`. Use `--full-test-severity` to turn this off. It does not apply to `--staged`.
+- **`--new-since <ref>` gates only what a change adds.** [New findings only](OFFLINE_AND_CI.md#new-findings-only)
+
 The security checks in `security` and `scan`, and the dependency inventory that `sbom` also uses, skip two kinds of subdirectory below the directory being scanned (`scan`'s smell and metric checks skip neither):
 
 - **Nested Git repositories.** A directory holding a `.git` directory (a nested clone) or a `.git` file (a worktree or an initialized submodule). Its files belong to another repository, so run GuardScan inside it to scan it.
@@ -263,7 +283,7 @@ Files that `.gitignore` excludes one by one are still read, so the secrets check
 - Lint and code-pattern rules check only the lines the commit adds: every line of a new file, and the added lines of a modified file. An issue already in a touched file is not reported. When Git shows no text diff for a modified file (it was binary before, or `.gitattributes` sets `-diff`), every line is checked.
 - Symlinks, submodules, binary blobs (a NUL byte in the first 8000 bytes), and blobs larger than 2 MiB are not scanned, for secrets or line checks. Each one is listed as excluded in the console summary, the Markdown summary, and the `secrets` scanner's `metadata.excluded` in JSON. Exclusions do not fail the run.
 - An index with unmerged paths, a directory outside a Git work tree, or a Git failure exits `2`.
-- `--staged` cannot be combined with `--files`, `--licenses`, `--cve`, `--ai-fix`, or `--interactive`.
+- `--staged` cannot be combined with `--files`, `--licenses`, `--cve`, `--ai-fix`, `--interactive`, `--rules`, `--require-rules`, `--api`, `--compliance`, or `--new-since`.
 
 When findings meet the `--fail-on` threshold, with or without `--staged`, the summary lists up to 10 of their locations as `severity  file:line  finding`, most severe first. The report has the rest. The list never includes matched values, and control characters in file names are escaped.
 

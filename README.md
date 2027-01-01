@@ -85,7 +85,7 @@ Coding agents can run the same scans: `guardscan mcp` serves read-only, offline 
     fail-on: high
 ```
 
-By default the Action runs `guardscan security`, uploads the SARIF file to GitHub code scanning, and fails the job at the threshold you set. The job needs `security-events: write`. The Action does not check dependency vulnerabilities; add a `guardscan vuln` step for that. All inputs and a complete workflow are in [Offline mode and CI](docs/OFFLINE_AND_CI.md#github-action).
+By default the Action runs `guardscan security`, uploads the SARIF file to GitHub code scanning, and fails the job at the threshold you set. On pull requests only the findings the pull request adds count. The job needs `security-events: write`. The Action does not check dependency vulnerabilities; add a `guardscan vuln` step for that. All inputs and a complete workflow are in [Offline mode and CI](docs/OFFLINE_AND_CI.md#github-action).
 
 ## Install
 
@@ -118,11 +118,11 @@ See [docs/COMMANDS.md](docs/COMMANDS.md) for these and the other commands.
 
 ## Limits
 
-- Whole-repository scans (`security`, `scan`) use heuristic pattern checks. On an existing codebase they can report many findings, including false positives in tests, docs and example code. The staged scan in the hook is the most precise path. Review the findings and record suppressions before you gate CI on `high`.
+- Whole-repository scans (`security`, `scan`) use heuristic pattern checks. On an existing codebase they can report many findings, including false positives. Guesses in test and example files are capped at low severity, and `--new-since <ref>` fails only on findings a change adds. The staged scan in the hook is the most precise path. Review the findings and record suppressions before you gate CI on `high`.
 - Secret detection uses patterns and entropy. It does not check whether a key is live.
 - Code checks match patterns line by line. They do not follow data through the program.
 - GuardScan scans source checkouts, not container images or running clusters.
-- The GDPR, HIPAA, PCI-DSS and SOC 2 labels mark pattern hints, not a compliance assessment.
+- The API checks (`--api`) and the GDPR, HIPAA, PCI-DSS and SOC 2 checks (`--compliance`) are off by default. They are pattern hints, not a compliance assessment.
 
 ## How it compares
 

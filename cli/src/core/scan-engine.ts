@@ -27,6 +27,7 @@ import { AWS_ACCESS_KEY_PATTERN, SecretFinding, secretDigestsFor, secretsDetecto
 import { resolveProjectLicense } from './project-license';
 import { resolveStagedWorkTree, scanStagedChanges, STAGED_SCOPE } from './staged-secrets';
 import { CustomRuleMode, RuleDiagnostic, RuleEngine } from './rule-engine';
+import { lowerTestSeverity } from './test-paths';
 
 export type ScanSeverity = Finding['severity'];
 export type ScanOutputFormat = 'json' | 'sarif';
@@ -119,6 +120,12 @@ export interface ScanEngineOptions {
   licensePolicy?: import('./license-policy').LicensePolicy;
   includeVulnerabilities?: boolean;
   includeGitHistory?: boolean;
+  /** False leaves the API heuristics out. Commands pass it, so these run only on request. */
+  includeApi?: boolean;
+  /** False leaves the compliance heuristics out. Commands pass it, so these run only on request. */
+  includeCompliance?: boolean;
+  /** Report heuristic findings in test and example files at their full severity instead of at most `low`. */
+  fullTestSeverity?: boolean;
   /** Scan only blobs staged in the Git index: secrets, agent config and malware, plus lint and code patterns on added lines. The working tree is never read. */
   staged?: boolean;
   /** Configured project license (`projectLicense`); overrides manifest detection for license checks. */
@@ -190,6 +197,8 @@ export interface ScanPolicy {
   failOn?: ScanSeverity;
   maxFindings?: number;
   allowPartial?: boolean;
+  /** Count only findings marked new by `--new-since`. */
+  newOnly?: boolean;
 }
 
 export interface ScanPolicyResult {
@@ -294,7 +303,8 @@ export class ScanEngine {
     const executions = await runBounded(
       tasks,
       concurrency,
-      task => this.runScanner(task, repoPath, options.onProgress)
+      // Staged scans keep full severity: that gate looks only at what the commit adds.
+      task => this.runScanner(task, repoPath, options.onProgress, !options.staged && options.fullTestSeverity !== true)
     );
     const scannerResults = executions.map(execution => execution.result);
     const findings = mergeAndSortFindings(
@@ -498,7 +508,8 @@ export class ScanEngine {
       },
       {
         scanner: 'api',
-        required: true,
+        required: options.includeApi !== false,
+        ...(options.includeApi === false ? {skipReason: 'disabled' as const} : {}),
         run: async () => {
           let skippedInputs = 0;
           let firstSkipped: string | undefined;
@@ -516,7 +527,8 @@ export class ScanEngine {
       },
       {
         scanner: 'compliance',
-        required: true,
+        required: options.includeCompliance !== false,
+        ...(options.includeCompliance === false ? {skipReason: 'disabled' as const} : {}),
         run: async () => {
           let skippedInputs = 0;
           const complianceReports = await complianceChecker.check(
@@ -720,7 +732,8 @@ export class ScanEngine {
   private async runScanner(
     task: ScannerTask,
     repoRoot: string,
-    onProgress?: (scanner: ScannerRunResult) => void
+    onProgress?: (scanner: ScannerRunResult) => void,
+    lowerTests = false
   ): Promise<{result: ScannerRunResult; ruleSetVersion?: string}> {
     const scannerStartedAt = Date.now();
     const required = task.required !== false;
@@ -744,7 +757,8 @@ export class ScanEngine {
       try {
         const output = await task.run();
         const rawFindings = Array.isArray(output) ? output : output.findings;
-        const findings = normalizeAndDedupeFindings(rawFindings, task.scanner, repoRoot);
+        const normalized = normalizeAndDedupeFindings(rawFindings, task.scanner, repoRoot);
+        const findings = lowerTests ? lowerTestSeverity(task.scanner, normalized) : normalized;
         const partialError = Array.isArray(output) ? undefined : output.error;
         const metadata = Array.isArray(output) ? undefined : output.metadata;
         ruleSetVersion = Array.isArray(output) ? undefined : output.ruleSetVersion;
@@ -872,18 +886,24 @@ export function toSecretScanFinding(secret: SecretFinding, repoPath: string): Sc
     ruleId: `guardscan.secret.${sanitizeRuleId(secret.type)}`,
     fingerprint,
     scanners: ['secrets'],
+    ...(secret.history ? {metadata: {historyFile: secret.history.path, historyLineAdded: secret.history.added}} : {}),
   };
   setSecretOccurrenceSource(finding, secretDigestsFor(secret));
   return finding;
 }
 
-/** Unsuppressed findings that a `--fail-on` threshold counts. */
-export function findingsAtOrAbove(findings: readonly Finding[], failOn: ScanSeverity): Finding[] {
+/** Findings a policy counts: not suppressed and, with `newOnly`, not already in the base commit. */
+function countedFindings(findings: readonly Finding[], newOnly?: boolean): Finding[] {
+  return findings.filter(finding => !finding.suppression && !(newOnly && finding.baselineState === 'unchanged'));
+}
+
+/** Counted findings that a `--fail-on` threshold matches. */
+export function findingsAtOrAbove(findings: readonly Finding[], failOn: ScanSeverity, newOnly?: boolean): Finding[] {
   const threshold = SEVERITY_RANK[failOn];
   if (threshold === undefined) {
     throw new Error(`Invalid --fail-on severity: ${failOn}. Use critical, high, medium, low, or info.`);
   }
-  return findings.filter(finding => !finding.suppression && SEVERITY_RANK[finding.severity] >= threshold);
+  return countedFindings(findings, newOnly).filter(finding => SEVERITY_RANK[finding.severity] >= threshold);
 }
 
 export function evaluateScanPolicy(
@@ -893,7 +913,7 @@ export function evaluateScanPolicy(
   const allFindings: readonly Finding[] = Array.isArray(scan)
     ? scan as readonly Finding[]
     : (scan as ScanEngineResult).findings;
-  const findings = allFindings.filter(finding => !finding.suppression);
+  const findings = countedFindings(allFindings, policy.newOnly);
   const scanResult = Array.isArray(scan) ? undefined : scan as ScanEngineResult;
   const policyReasons: string[] = [];
   const operationalReasons: string[] = [];
@@ -904,7 +924,7 @@ export function evaluateScanPolicy(
   if (failOn) {
     const matching = findingsAtOrAbove(findings, failOn);
     if (matching.length > 0) {
-      policyReasons.push(`${matching.length} finding(s) at or above ${failOn} severity`);
+      policyReasons.push(`${matching.length} ${policy.newOnly ? 'new ' : ''}finding(s) at or above ${failOn} severity`);
     }
   }
 
@@ -913,7 +933,7 @@ export function evaluateScanPolicy(
       throw new Error('Invalid max findings policy. Use a non-negative integer.');
     }
     if (findings.length > policy.maxFindings) {
-      policyReasons.push(`${findings.length} finding(s) exceeds maximum ${policy.maxFindings}`);
+      policyReasons.push(`${findings.length} ${policy.newOnly ? 'new ' : ''}finding(s) exceeds maximum ${policy.maxFindings}`);
     }
   }
 
@@ -1235,7 +1255,9 @@ function toSarif(
 function buildSarifRules(findings: readonly ScanFinding[]): Record<string, unknown>[] {
   const rules = new Map<string, ScanFinding>();
   for (const finding of findings) {
-    if (!rules.has(finding.ruleId)) {
+    // One rule can have lowered findings in tests, so its default level comes from the most severe one.
+    const known = rules.get(finding.ruleId);
+    if (!known || SEVERITY_RANK[finding.severity] > SEVERITY_RANK[known.severity]) {
       rules.set(finding.ruleId, finding);
     }
   }

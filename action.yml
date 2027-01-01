@@ -23,6 +23,18 @@ inputs:
     description: Git ref to compare against, passed to "scan --baseline-ref". Only with command scan, and requires GuardScan 1.2.0 or later.
     required: false
     default: ""
+  new-only:
+    description: On pull_request events, fail only on findings the pull request adds. Other events always count every finding. One of true or false.
+    required: false
+    default: "true"
+  api:
+    description: Also run the broad API heuristics. One of true or false.
+    required: false
+    default: "false"
+  compliance:
+    description: Also run the GDPR, HIPAA, PCI-DSS and SOC 2 pattern hints. One of true or false.
+    required: false
+    default: "false"
   sarif-file:
     description: SARIF output path, relative to the workspace.
     required: false
@@ -51,6 +63,9 @@ runs:
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_OFFLINE: ${{ inputs.offline }}
         INPUT_BASELINE_REF: ${{ inputs.baseline-ref }}
+        INPUT_NEW_ONLY: ${{ inputs.new-only }}
+        INPUT_API: ${{ inputs.api }}
+        INPUT_COMPLIANCE: ${{ inputs.compliance }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
         INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
@@ -60,6 +75,9 @@ runs:
         case "$INPUT_COMMAND" in security|scan) ;; *) fail "command must be security or scan" ;; esac
         case "$INPUT_FAIL_ON" in critical|high|medium|low|info) ;; *) fail "fail-on must be critical, high, medium, low or info" ;; esac
         case "$INPUT_OFFLINE" in true|false) ;; *) fail "offline must be true or false" ;; esac
+        case "$INPUT_NEW_ONLY" in true|false) ;; *) fail "new-only must be true or false" ;; esac
+        case "$INPUT_API" in true|false) ;; *) fail "api must be true or false" ;; esac
+        case "$INPUT_COMPLIANCE" in true|false) ;; *) fail "compliance must be true or false" ;; esac
         case "$INPUT_UPLOAD_SARIF" in true|false) ;; *) fail "upload-sarif must be true or false" ;; esac
         if [ -n "$INPUT_BASELINE_REF" ]; then
           [ "$INPUT_COMMAND" = scan ] || fail "baseline-ref requires command scan"
@@ -87,6 +105,33 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       run: guardscan --no-telemetry init
 
+    - name: Find the pull request base
+      id: base
+      if: github.event_name == 'pull_request' && inputs.new-only == 'true' && inputs.baseline-ref == ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INPUT_COMMAND: ${{ inputs.command }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: |
+        set -uo pipefail
+        # Without a base to compare with, every finding counts, as on other events.
+        all() { echo "::warning::GuardScan counts every finding on this pull request: $1"; exit 0; }
+        guardscan "$INPUT_COMMAND" --help | grep -q -- '--new-since' || all "the installed GuardScan has no --new-since option"
+        base="$PR_BASE_SHA"
+        # The default checkout is GitHub's test merge. Its first parent is the exact base it was merged with, and the
+        # raw commit names it even in a shallow clone.
+        head="$(git rev-parse HEAD 2>/dev/null)" || all "the working directory is not a git checkout"
+        if [ "$head" = "$GITHUB_SHA" ]; then
+          parents="$(git cat-file commit HEAD | sed -n -e '/^$/q' -e 's/^parent //p')"
+          if [ "$(printf '%s\n' "$parents" | wc -l)" -eq 2 ]; then base="$(printf '%s\n' "$parents" | head -n 1)"; fi
+        fi
+        [[ "$base" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || all "the base commit is unknown"
+        if ! git cat-file -e "$base^{tree}" 2>/dev/null; then
+          git fetch --quiet --no-tags --depth=1 origin "$base" || all "the base commit could not be fetched"
+        fi
+        echo "sha=$base" >> "$GITHUB_OUTPUT"
+
     - name: Run GuardScan
       id: scan
       shell: bash
@@ -96,12 +141,18 @@ runs:
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_OFFLINE: ${{ inputs.offline }}
         INPUT_BASELINE_REF: ${{ inputs.baseline-ref }}
+        INPUT_API: ${{ inputs.api }}
+        INPUT_COMPLIANCE: ${{ inputs.compliance }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
+        NEW_SINCE: ${{ steps.base.outputs.sha }}
       run: |
         set -uo pipefail
         args=("$INPUT_COMMAND" --ci --format sarif --output "$GITHUB_WORKSPACE/$INPUT_SARIF_FILE" --fail-on "$INPUT_FAIL_ON")
         if [ "$INPUT_OFFLINE" = true ]; then args+=(--offline --no-cve); fi
         if [ -n "$INPUT_BASELINE_REF" ]; then args+=(--baseline-ref "$INPUT_BASELINE_REF"); fi
+        if [ -n "$NEW_SINCE" ]; then args+=(--new-since "$NEW_SINCE"); fi
+        if [ "$INPUT_API" = true ]; then args+=(--api); fi
+        if [ "$INPUT_COMPLIANCE" = true ]; then args+=(--compliance); fi
         guardscan "${args[@]}"
         code=$?
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"

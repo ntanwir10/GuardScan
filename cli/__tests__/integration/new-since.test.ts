@@ -1,0 +1,184 @@
+// Runs the built CLI to check `--new-since`, the opt-in scanners and the severity of findings in test files.
+import { execFileSync, spawnSync } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import Ajv from 'ajv';
+import addFormats from 'ajv-formats';
+import type { GuardScanResultEnvelope } from '../../src/core/scan-engine';
+
+const cli = path.resolve(__dirname, '../../dist/index.js');
+const validateJson = addFormats(new Ajv({strict: true}))
+  .compile(require(path.resolve(__dirname, '../../schemas/guardscan.scan.v1.schema.json')));
+const keys = ['4X86', '5Y97'].map(middle => ['AK', 'IA', 'ZQ7M', middle, 'KTP2', 'VJ9N'].join(''));
+const EVAL = 'ev' + 'al(input);\n';
+let scratch: string;
+let repo: string;
+
+beforeEach(() => {
+  scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-new-since-')));
+  repo = path.join(scratch, 'repo');
+  fs.mkdirSync(repo);
+  git(repo, 'init', '-q', '-b', 'main');
+});
+
+afterEach(() => fs.rmSync(scratch, {recursive: true, force: true}));
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=', ...args], {cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']}).trim();
+}
+
+function write(file: string, content: string): void {
+  fs.mkdirSync(path.dirname(path.join(repo, file)), {recursive: true});
+  fs.writeFileSync(path.join(repo, file), content);
+}
+
+function commit(message: string): string {
+  git(repo, 'add', '-f', '.');
+  git(repo, 'commit', '-qm', message);
+  return git(repo, 'rev-parse', 'HEAD');
+}
+
+function run(args: string[], cwd = repo): {status: number | null; text: string; report: GuardScanResultEnvelope} {
+  const output = path.join(scratch, 'report.json');
+  fs.rmSync(output, {force: true});
+  const child = spawnSync(process.execPath, [cli, ...args, '--offline', '--no-cve', '--format', 'json', '--output', output], {
+    cwd, encoding: 'utf8', timeout: 30_000,
+    env: {...process.env, GUARDSCAN_HOME: path.join(scratch, 'state'), GUARDSCAN_NO_TELEMETRY: 'true'},
+  });
+  const report = fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, 'utf8')) as GuardScanResultEnvelope : undefined;
+  if (report) {expect({valid: validateJson(report), errors: validateJson.errors}).toEqual({valid: true, errors: null});}
+  return {status: child.status, text: child.stdout + child.stderr, report: report!};
+}
+
+const added = (report: GuardScanResultEnvelope): string[] => [...new Set(report.security.findings
+  .filter(finding => finding.baselineState === 'new').map(finding => `${finding.file}:${finding.line}`))].sort();
+const temporaryCopies = (): string[] => fs.readdirSync(os.tmpdir()).filter(name => name.startsWith('guardscan-base-'));
+
+it.each(['security', 'scan'])('%s fails only on findings added since the base commit', command => {
+  write('.gitignore', 'ignored/\n');
+  write('old.js', EVAL);
+  write('ignored/tracked.js', EVAL);
+  write('moved.js', `// long enough to be detected as a rename\n${'// filler\n'.repeat(20)}${EVAL}`);
+  write('key.env', `AWS=${keys[0]}\n`);
+  const base = commit('base');
+  write('old.js', `\n\n// shifted\n${EVAL}`);
+  git(repo, 'mv', 'moved.js', 'renamed.js');
+  commit('no new problem');
+
+  expect(run([command, '--ci']).status).toBe(1);
+  const clean = run([command, '--ci', '--new-since', base]);
+  expect({status: clean.status, added: added(clean.report)}).toEqual({status: 0, added: []});
+  expect(clean.report.baseline).toMatchObject({mode: 'new-since', scope: 'all-findings', baseCommit: base, counts: {new: 0}});
+  expect(clean.report.summary.high).toBeGreaterThan(0);
+
+  write('old.js', `\n\n// shifted\n${EVAL}const other = ${EVAL}`);
+  write('key.env', `AWS=${keys[1]}\n`);
+  commit('two new problems');
+  const dirty = run([command, '--ci', '--new-since', base]);
+  expect(dirty.status).toBe(1);
+  expect(added(dirty.report).filter(location => !location.startsWith('commit:'))).toEqual(['key.env:1', 'old.js:5']);
+  // The rotated key is in a commit this change adds, so history reports it too.
+  expect(added(dirty.report).some(location => location.startsWith('commit:'))).toBe(true);
+  expect(dirty.report.policy.reasons.join()).toMatch(/new finding\(s\) at or above high/);
+}, 120_000);
+
+it('compares with the merge base, so work merged to the base branch meanwhile is not reported', () => {
+  write('a.js', EVAL);
+  commit('base');
+  git(repo, 'checkout', '-qb', 'feature');
+  write('b.js', 'export const b = 1;\n');
+  commit('feature');
+  git(repo, 'checkout', '-q', 'main');
+  write('a.js', 'export const fixed = 1;\n');
+  commit('fix on main');
+  git(repo, 'checkout', '-q', 'feature');
+  const result = run(['security', '--ci', '--new-since', 'main']);
+  expect({status: result.status, added: added(result.report)}).toEqual({status: 0, added: []});
+}, 60_000);
+
+it('works from a shallow clone and from a subdirectory', () => {
+  write('app/a.js', EVAL);
+  write('app/key.env', `AWS=${keys[0]}\n`);
+  const base = commit('base');
+  write('app/b.js', 'export const b = 1;\n');
+  const head = commit('head');
+  const clone = path.join(scratch, 'clone');
+  fs.mkdirSync(clone);
+  git(repo, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+  git(clone, 'init', '-q');
+  git(clone, 'remote', 'add', 'origin', pathToFileURL(repo).href);
+  for (const sha of [head, base]) {git(clone, 'fetch', '-q', '--depth=1', 'origin', sha);}
+  git(clone, 'checkout', '-q', head);
+  for (const directory of [clone, path.join(clone, 'app')]) {
+    const result = run(['security', '--ci', '--new-since', base], directory);
+    expect({status: result.status, added: added(result.report)}).toEqual({status: 0, added: []});
+  }
+}, 60_000);
+
+it('stops with exit 2 when there is no base to compare with, and removes its copy', () => {
+  write('a.js', EVAL);
+  const base = commit('base');
+  const before = temporaryCopies();
+  run(['security', '--new-since', base]);
+  const missing = run(['security', '--ci', '--new-since', 'no-such-ref']);
+  expect(missing.status).toBe(2);
+  expect(missing.report).toBeUndefined();
+  expect(missing.text).toContain('Fetch the base ref');
+  expect(run(['security', '--staged', '--new-since', base]).status).toBe(2);
+  expect(run(['scan', '--baseline-ref', base, '--new-since', base]).status).toBe(2);
+  expect(temporaryCopies()).toEqual(before);
+}, 60_000);
+
+it('runs the API and compliance checks only on request and says when they did not run', () => {
+  write('config.ts', 'const password = "secret-value";\nconsole.log("password", password);\n');
+  const statuses = (report: GuardScanResultEnvelope): (string | undefined)[] => ['api', 'compliance']
+    .map(name => report.security.scanners.find(scanner => scanner.scanner === name)?.status);
+  const normal = run(['security']);
+  expect(statuses(normal.report)).toEqual(['skipped', 'skipped']);
+  expect(normal.report.security.status).toBe('complete');
+  expect(normal.text).toContain('Not run: API checks (--api), compliance hints (--compliance)');
+  const full = run(['security', '--api', '--compliance']);
+  expect(statuses(full.report)).toEqual(['succeeded', 'succeeded']);
+  expect(full.text).not.toContain('Not run:');
+  expect(statuses(run(['scan', '--compliance']).report)).toEqual(['skipped', 'succeeded']);
+}, 60_000);
+
+it('lowers heuristic findings in tests, but never a recognised key', () => {
+  write('tests/a.test.js', EVAL);
+  expect(run(['security', '--ci']).status).toBe(0);
+  expect(run(['security', '--ci', '--full-test-severity']).status).toBe(1);
+  write('tests/a.test.js', `const key = "${keys[0]}";\n`);
+  expect(run(['security', '--ci']).status).toBe(1);
+}, 60_000);
+
+it('ignores old secrets beside a changed line in history, and lowers guesses in test files there', () => {
+  const guess = ['qX7', 'vN2pL9', 'sRt4WzB8', 'kYh3MdF6', 'cJg5TnA1'].join('');
+  const marker = ['-----BEGIN RSA', 'PRIVATE KEY-----'].join(' ');
+  write('src/key.js', `export const a = 1;\nexport const pem = "${marker}";\n`);
+  const base = commit('base');
+  write('src/key.js', `export const a = 2;\nexport const pem = "${marker}";\n`);
+  write('tests/a.test.js', `export const value = "${guess}";\n`);
+  commit('edit beside the key, and a guess in a test');
+  const {status, report} = run(['security', '--ci', '--new-since', base]);
+  const history = report.security.findings.filter(finding => finding.file.startsWith('commit:') && finding.metadata?.historyFile === 'src/key.js');
+  expect(history.map(finding => [finding.baselineState, finding.metadata?.historyLineAdded]))
+    .toEqual(expect.arrayContaining([['unchanged', false]]));
+  const guesses = report.security.findings.filter(finding => finding.metadata?.historyFile === 'tests/a.test.js');
+  expect(guesses.length).toBeGreaterThan(0);
+  expect(guesses.every(finding => finding.severity === 'low')).toBe(true);
+  expect(status).toBe(0);
+}, 60_000);
+
+it('does not let added content pass for a diff header', () => {
+  write('a.txt', 'one\n');
+  const base = commit('base');
+  write('a.txt', `one\n++ b/tests/fake.test.js\nAWS=${keys[0]}\n`);
+  commit('header-like line');
+  const {report} = run(['security', '--new-since', base]);
+  expect(report.security.findings.filter(finding => finding.file.startsWith('commit:')).map(finding => finding.metadata?.historyFile))
+    .toEqual(expect.arrayContaining(['a.txt']));
+  expect(report.security.findings.some(finding => finding.metadata?.historyFile === 'tests/fake.test.js')).toBe(false);
+}, 60_000);

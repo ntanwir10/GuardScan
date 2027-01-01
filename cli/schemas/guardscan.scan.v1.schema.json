@@ -75,8 +75,8 @@
       "additionalProperties": false,
       "required": ["mode", "scope", "status"],
       "properties": {
-        "mode": { "enum": ["ref", "file", "capture"] },
-        "scope": { "enum": ["committed-secrets", "working-tree-secrets"] },
+        "mode": { "enum": ["ref", "file", "capture", "new-since"] },
+        "scope": { "enum": ["committed-secrets", "working-tree-secrets", "all-findings"] },
         "status": { "enum": ["complete", "incomplete"] },
         "baseCommit": { "type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$" },
         "headCommit": { "type": "string", "pattern": "^[a-f0-9]{40}([a-f0-9]{24})?$" },

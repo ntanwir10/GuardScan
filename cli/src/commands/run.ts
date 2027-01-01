@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { configManager } from '../core/config';
 import type { Config } from '../core/config';
+import { resolveOptionalChecks } from '../core/optional-checks';
 import { repositoryManager, RepositoryInfo } from '../core/repository';
 import { locCounter, LOCResult } from '../core/loc-counter';
 import {
@@ -41,6 +42,8 @@ type RunVulnerabilitySettings = Pick<
   | 'vulnerabilityEndpoint'
   | 'vulnerabilitySnapshotMaxAgeDays'
   | 'vulnerabilityEnrichKnownExploited'
+  | 'includeApi'
+  | 'includeCompliance'
 >;
 
 export function vulnerabilitySettingsForRun(
@@ -145,7 +148,7 @@ export async function runCommand(options: RunOptions): Promise<void> {
       locResult,
       options.files,
       executionPolicy,
-      vulnerabilitySettingsForRun(config)
+      {...vulnerabilitySettingsForRun(config), ...resolveOptionalChecks({}, config.optionalChecks)}
     );
     perfTracker.end('static-analysis');
     logger.debug('Static analysis completed', { findingsCount: reviewResult.findings.length });
