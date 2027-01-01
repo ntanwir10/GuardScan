@@ -7,15 +7,19 @@ import { AICache } from '../core/ai-cache';
 import { CodebaseIndexer } from '../core/codebase-indexer';
 import { configManager, Config } from '../core/config';
 import { licenseScanner } from '../core/license-scanner';
-import { locCounter } from '../core/loc-counter';
+import { LOCCounter, locCounter } from '../core/loc-counter';
+import { baseFilesFor, compareWithBaseCommit, markNewFindings, resolveComparisonBase } from '../core/new-findings';
+import { optionalCheckLines, resolveOptionalChecks } from '../core/optional-checks';
 import { collectPackageInventory } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
 import { loadLicensePolicy, LicensePolicyOptions } from '../core/license-policy';
 import { loadReviewedSuppressions, ReviewedSuppressionOptions, reviewScanSuppressions, suppressionReportLines } from '../core/reviewed-suppressions';
 import { resolveCustomRuleMode } from '../core/rule-engine';
+import { describeBaseline, ScanBaseline } from '../core/scan-baseline';
 import {
   evaluateScanPolicy,
   findingsAtOrAbove,
+  ScanEngineOptions,
   ScanOutputFormat,
   ScanPolicy,
   ScanPolicyResult,
@@ -56,6 +60,10 @@ interface SecurityOptions extends ReviewedSuppressionOptions, LicensePolicyOptio
   maxFindings?: string;
   rules?: boolean;
   requireRules?: boolean;
+  api?: boolean;
+  compliance?: boolean;
+  newSince?: string;
+  fullTestSeverity?: boolean;
 }
 
 export async function securityCommand(options: SecurityOptions): Promise<void> {
@@ -97,7 +105,8 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
       : undefined;
 
     console.log(chalk.gray(`Repository: ${repoInfo.name}\n`));
-    const scanResult = reviewScanSuppressions(await scanEngine.runSecurityScan({
+    const comparisonBase = options.newSince === undefined ? undefined : resolveComparisonBase(repoInfo.path, options.newSince);
+    const scanOptions: ScanEngineOptions = {
       repoPath: repoInfo.path,
       files: locResult.fileBreakdown,
       fileSelection: options.files ? 'explicit' : 'discovered',
@@ -120,7 +129,30 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
       packageInventory: inventory,
       licenseReport,
       projectLicense: config.projectLicense,
-    }), reviewedPolicy);
+      ...resolveOptionalChecks(options, config.optionalChecks),
+      fullTestSeverity: options.fullTestSeverity === true,
+    };
+    const unreviewed = await scanEngine.runSecurityScan(scanOptions);
+    const comparison = comparisonBase && await compareWithBaseCommit(repoInfo.path, comparisonBase, unreviewed, async (baseRoot, renames) => {
+      // The --files patterns can be absolute or name a renamed file, so select the same files by their base names.
+      const baseFiles = options.files
+        ? {fileBreakdown: baseFilesFor(baseRoot, locResult.fileBreakdown, renames), skippedFiles: []}
+        : await new LOCCounter(baseRoot).count();
+      const baseInventory = inventory ? collectPackageInventory(baseRoot) : undefined;
+      const result = await scanEngine.runSecurityScan({
+        ...scanOptions,
+        repoPath: baseRoot,
+        files: baseFiles.fileBreakdown,
+        skippedFiles: baseFiles.skippedFiles,
+        includeGitHistory: false,
+        reportOutputPath: undefined,
+        includeVulnerabilities: false,
+        packageInventory: baseInventory,
+        licenseReport: undefined,
+      });
+      return {result, inventory: baseInventory};
+    });
+    const scanResult = markNewFindings(reviewScanSuppressions(unreviewed, reviewedPolicy), comparison);
 
     let ai: Record<string, unknown> = {
       status: 'skipped',
@@ -140,13 +172,14 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
       failOn: options.failOn || (options.ci ? 'high' : undefined),
       maxFindings: parseMaxFindings(options.maxFindings),
       allowPartial,
+      ...(comparison ? {newOnly: true} : {}),
     };
     const policyResult = evaluateScanPolicy(scanResult, policy);
     const outputFormat = resolveOutputFormat(options.format, options.ci);
     let reportPath: string;
     if (outputFormat === 'markdown' || outputFormat === 'html') {
       reportPath = await reporter.saveReport(
-        securityReview(scanResult, policyResult, repoInfo, locResult, Date.now() - startedAt),
+        securityReview(scanResult, policyResult, repoInfo, locResult, Date.now() - startedAt, comparison),
         outputFormat,
         options.output,
         'security',
@@ -167,12 +200,13 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
           ai,
           policy,
           policyResult,
+          baseline: comparison,
         }
       );
     }
 
     console.log(chalk.green(`✓ Report saved: ${reportPath}`));
-    displaySecuritySummary(scanResult, policyResult, policy.failOn);
+    displaySecuritySummary(scanResult, policyResult, policy, comparison);
     applyExitCode(policyResult.exitCode);
 
     await createTelemetryRecorder(config).record({
@@ -191,7 +225,8 @@ export function securityReview(
   policy: ScanPolicyResult,
   repoInfo: ReturnType<typeof repositoryManager.getRepoInfo>,
   locStats: Awaited<ReturnType<typeof locCounter.count>>,
-  durationMs: number
+  durationMs: number,
+  comparison?: ScanBaseline
 ): ReviewResult {
   const findings = scanResult.findings;
   const counts = countSeverities(findings);
@@ -200,6 +235,8 @@ export function securityReview(
       `Security scan found ${findings.length} issue(s).`,
       ...stagedScopeLines(scanResult),
       ...suppressionReportLines(scanResult.suppressions),
+      ...(comparison ? [describeBaseline(comparison.summary)] : []),
+      ...optionalCheckLines(scanResult),
       ...Object.entries(counts).map(([severity, count]) => `${severity}: ${count}`),
       `Coverage: ${scanResult.status}`,
       `Policy: ${policy.outcome}`,
@@ -243,9 +280,9 @@ function printable(text: string): string {
 }
 
 /** Where the findings that break the policy are, most severe first. Never prints descriptions, which can quote source. */
-export function blockingFindingLines(findings: readonly Finding[], failOn: ScanPolicy['failOn']): string[] {
+export function blockingFindingLines(findings: readonly Finding[], failOn: ScanPolicy['failOn'], newOnly?: boolean): string[] {
   if (!failOn) {return [];}
-  const blocking = findingsAtOrAbove(findings, failOn);
+  const blocking = findingsAtOrAbove(findings, failOn, newOnly);
   const locations = new Map<string, {severity: Finding['severity']; location: string; categories: Set<string>}>();
   for (const severity of ['critical', 'high', 'medium', 'low', 'info'] as const) {
     for (const finding of blocking.filter(candidate => candidate.severity === severity)) {
@@ -263,11 +300,14 @@ export function blockingFindingLines(findings: readonly Finding[], failOn: ScanP
 }
 
 function displaySecuritySummary(
-  scanResult: ScanEngineResult, policy: ScanPolicyResult, failOn: ScanPolicy['failOn']
+  scanResult: ScanEngineResult, policyResult: ScanPolicyResult, policy: ScanPolicy, comparison?: ScanBaseline
 ): void {
   const findings = scanResult.findings;
   console.log(chalk.white.bold('\n🔒 Security Summary'));
-  for (const line of [...stagedScopeLines(scanResult), ...suppressionReportLines(scanResult.suppressions)]) {
+  for (const line of [
+    ...stagedScopeLines(scanResult), ...suppressionReportLines(scanResult.suppressions), ...optionalCheckLines(scanResult),
+    ...(comparison ? [describeBaseline(comparison.summary)] : []),
+  ]) {
     console.log(`  ${line}`);
   }
   const counts = countSeverities(findings);
@@ -280,11 +320,11 @@ function displaySecuritySummary(
     console.log(chalk.green('  No security findings'));
   }
   console.log(`  Coverage: ${scanResult.status}`);
-  console.log(`  Policy: ${policy.outcome}`);
-  for (const reason of policy.reasons) {
+  console.log(`  Policy: ${policyResult.outcome}`);
+  for (const reason of policyResult.reasons) {
     console.log(chalk.red(`    - ${reason}`));
   }
-  for (const line of blockingFindingLines(findings, failOn)) {
+  for (const line of blockingFindingLines(findings, policy.failOn, policy.newOnly)) {
     console.log(`      ${line}`);
   }
 }
@@ -310,6 +350,9 @@ function assertStagedOptions(options: SecurityOptions): void {
     ['--interactive', options.interactive === true],
     ['--rules', options.rules === true],
     ['--require-rules', options.requireRules === true],
+    ['--api', options.api === true],
+    ['--compliance', options.compliance === true],
+    ['--new-since', options.newSince !== undefined],
   ] as const).filter(([, used]) => used).map(([flag]) => flag);
   if (conflicts.length > 0) {
     throw new GuardScanError(

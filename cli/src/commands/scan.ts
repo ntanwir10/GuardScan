@@ -11,7 +11,9 @@ import {
 import { projectLicenseNotice, resolveProjectLicense } from '../core/project-license';
 import { licenseScanner, LicenseReport } from '../core/license-scanner';
 import { linterIntegration } from '../core/linter-integration';
-import { locCounter } from '../core/loc-counter';
+import { LOCCounter, locCounter } from '../core/loc-counter';
+import { compareWithBaseCommit, markNewFindings, resolveComparisonBase } from '../core/new-findings';
+import { optionalCheckLines, resolveOptionalChecks } from '../core/optional-checks';
 import { collectPackageInventory, PackageInventory, PackageInventoryError } from '../core/package-inventory';
 import { repositoryManager } from '../core/repository';
 import { loadLicensePolicy, LicensePolicyOptions } from '../core/license-policy';
@@ -23,6 +25,7 @@ import { detectServices, ServiceDetection } from '../core/service-catalog';
 import {
   annotateBaselineFindings,
   evaluateScanPolicy,
+  ScanEngineOptions,
   ScanEngineResult,
   ScanExecutionError,
   ScanExecutionStatus,
@@ -65,6 +68,10 @@ interface ScanOptions extends ReviewedSuppressionOptions, LicensePolicyOptions {
   baselineRef?: string;
   baselineFile?: string;
   writeBaseline?: string;
+  api?: boolean;
+  compliance?: boolean;
+  newSince?: string;
+  fullTestSeverity?: boolean;
 }
 
 type CheckStatus = 'succeeded' | 'failed' | 'skipped';
@@ -135,6 +142,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       config.cache?.enabled !== false;
     const includeVulnerabilities = executionPolicy.includeCve;
     const inventory = collectPackageInventory(repoInfo.path);
+    const comparisonBase = options.newSince === undefined ? undefined : resolveComparisonBase(repoInfo.path, options.newSince);
     const locResult = await locCounter.count();
 
     const executionNotices = [chalk.gray(`Repository: ${repoInfo.name}`)];
@@ -168,7 +176,7 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       ? compareDependenciesToRef(repoInfo.path, options.baselineRef, inventory) : undefined;
     const insightsPromise = includeDependencyInsights ? analyzeDependencyInsights(inventory) : undefined;
 
-    const securityPromise = scanEngine.runSecurityScan({
+    const scanOptions: ScanEngineOptions = {
       repoPath: repoInfo.path,
       files: locResult.fileBreakdown,
       fileSelection: 'discovered',
@@ -193,7 +201,10 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       dependencyInsights: insightsPromise,
       customRules: resolveCustomRuleMode(options, config.customRules),
       dependencyChanges,
-    });
+      ...resolveOptionalChecks(options, config.optionalChecks),
+      fullTestSeverity: options.fullTestSeverity === true,
+    };
+    const securityPromise = scanEngine.runSecurityScan(scanOptions);
     const qualityPromise = runQualityAnalysis(repoInfo.path, options, executionPolicy);
     const sbomPromise = createSbomSection(licenseReportPromise, inventory, repoInfo.name, insightsPromise);
 
@@ -202,14 +213,32 @@ export async function scanCommand(options: ScanOptions): Promise<void> {
       qualityPromise,
       sbomPromise,
     ]);
-    const baseline = await runScanBaseline(options, repoInfo.path, unreviewedSecurity);
-    const securityResult = reviewScanSuppressions(unreviewedSecurity, reviewedPolicy);
+    const comparison = comparisonBase && await compareWithBaseCommit(repoInfo.path, comparisonBase, unreviewedSecurity, async baseRoot => {
+      const baseFiles = await new LOCCounter(baseRoot).count();
+      const baseInventory = collectPackageInventory(baseRoot);
+      const result = await scanEngine.runSecurityScan({
+        ...scanOptions,
+        repoPath: baseRoot,
+        files: baseFiles.fileBreakdown,
+        skippedFiles: baseFiles.skippedFiles,
+        includeGitHistory: false,
+        reportOutputPath: undefined,
+        includeVulnerabilities: false,
+        packageInventory: baseInventory,
+        licenseReport: undefined,
+        dependencyInsights: undefined,
+      });
+      return {result, inventory: baseInventory};
+    });
+    const baseline = comparison ?? await runScanBaseline(options, repoInfo.path, unreviewedSecurity);
+    const securityResult = markNewFindings(reviewScanSuppressions(unreviewedSecurity, reviewedPolicy), comparison);
 
     const ai = aiState(options.skipAi === true, config.provider);
     const policy: ScanPolicy = {
       failOn: options.failOn || (options.ci ? 'high' : undefined),
       maxFindings: parseMaxFindings(options.maxFindings),
       allowPartial,
+      ...(comparison ? {newOnly: true} : {}),
     };
     const { result: policyResult, executionStatus, errors } = evaluateComprehensivePolicy(
       securityResult,
@@ -457,6 +486,7 @@ export function evaluateComprehensivePolicy(
   const findingPolicy = evaluateScanPolicy(security.findings, {
     failOn: policy.failOn,
     maxFindings: policy.maxFindings,
+    newOnly: policy.newOnly,
   });
   const coveragePolicy = evaluateScanPolicy(security, {
     allowPartial: policy.allowPartial,
@@ -568,6 +598,7 @@ function comprehensiveReview(
     `Policy: ${policy.outcome}`,
     ...(baseline ? [describeBaseline(baseline.summary)] : []),
     ...suppressionReportLines(security.suppressions),
+    ...optionalCheckLines(security),
   ].join('\n') + dependencyInsightsMarkdown(sbom) +
     (dependencyChanges ? dependencyChangesMarkdown(dependencyChanges) : '');
   return {
@@ -638,7 +669,7 @@ function displaySummary(
   console.log([
     ...(baseline ? [`  ${describeBaseline(baseline.summary)}`] : []),
     ...(dependencyChanges ? [`  ${describeDependencyChanges(dependencyChanges)}`] : []),
-    ...suppressionReportLines(security.suppressions).map(line => `  ${line}`),
+    ...[...suppressionReportLines(security.suppressions), ...optionalCheckLines(security)].map(line => `  ${line}`),
     chalk.gray(`  Duration: ${(durationMs / 1000).toFixed(1)}s`),
   ].join('\n'));
 }

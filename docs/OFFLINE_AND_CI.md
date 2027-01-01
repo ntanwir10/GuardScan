@@ -42,9 +42,29 @@ An offline CVE scan requires a fresh snapshot matching the repository's dependen
 | `--fail-on <severity>` | Fail at or above `critical`, `high`, `medium`, `low` (`info` too for `scan` and `security`) |
 | `--max-findings <n>` | `scan` and `security`: fail when the finding count exceeds `n` |
 | `--max-vulnerabilities <n>` | `vuln`: fail when the vulnerability count exceeds `n` |
+| `--new-since <ref>` | `scan` and `security`: count only findings added since a Git ref |
 | `--allow-partial` | Accept incomplete scanner or CVE coverage instead of exiting `2` |
 
 Exit codes are `0` (passed), `1` (policy violated) and `2` (a required scanner or coverage step failed). The full [exit-code table](COMMANDS.md#exit-codes) is in the command reference.
+
+### New findings only
+
+On an existing codebase, gate a change on the problems it adds:
+
+```bash
+guardscan security --ci --fail-on high --new-since origin/main
+```
+
+GuardScan copies the files of the base commit from Git to a private temporary directory, scans them with the same options, and deletes the copy. The base is the merge base of the ref and `HEAD`, or the ref itself when a shallow clone does not show one. `--fail-on` and `--max-findings` then count only new findings. The report still lists every finding, marked `new` or `unchanged`, and JSON has the totals in `baseline`.
+
+- A finding is unchanged when its rule, file, description and source line are the same as in the base. Moving a line or renaming a file keeps it unchanged. Editing the line makes it new.
+- A vulnerable dependency is unchanged when the base has the same package version in the same lockfile, even if the advisory is newer.
+- A changed credential is always new. Findings in Git history are new only for lines added by commits that the base does not contain.
+- A finding that the base scan could not see counts as new, so a gap makes the gate stricter. Install-script findings can depend on an installed `node_modules`, which the base copy does not have.
+- A ref that is not available locally exits `2`. Fetch it first.
+- The scan runs twice, so it takes about twice as long.
+
+`--new-since` cannot be combined with `--staged`, `--run-project-code`, or the secrets baseline options.
 
 ## SARIF
 
@@ -223,9 +243,14 @@ The Action is available from v1.2.0. Pin it to a release tag, or to a full commi
 | `fail-on` | `high` | `critical`, `high`, `medium`, `low` or `info` |
 | `offline` | `false` | `true` adds `--offline --no-cve` |
 | `baseline-ref` | empty | Passed to `scan --baseline-ref` only when set. Requires `command: scan` and GuardScan 1.2.0 or later (the flag is not in 1.1.x) |
+| `new-only` | `true` | On `pull_request` events, fail only on findings the pull request adds. Other events count every finding |
+| `api` | `false` | `true` adds `--api` |
+| `compliance` | `false` | `true` adds `--compliance` |
 | `sarif-file` | `guardscan.sarif` | SARIF path relative to the workspace |
 | `upload-sarif` | `true` | Upload with `github/codeql-action/upload-sarif`; the job needs `security-events: write` |
 | `working-directory` | `.` | Directory to scan. GuardScan scans the git repository that contains it |
+
+On a pull request the Action compares with the commit GitHub merged it into, and fetches that commit if the checkout is shallow. If it cannot, for example because a private repository was checked out with `persist-credentials: false`, it prints a warning and counts every finding. The SARIF file always lists every finding. When the comparison ran, each one has `baselineState` set to `new` or `unchanged`. `new-only` does not apply when `baseline-ref` is set.
 
 Inputs reach the scripts only through environment variables, `command`, `fail-on` and the booleans are checked against allowlists, and every third-party action inside it is pinned by commit SHA. The SARIF is uploaded even when the scan fails the build, and the step then fails the job with the scan's exit code.
 

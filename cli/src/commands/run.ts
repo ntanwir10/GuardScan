@@ -3,6 +3,7 @@ import chalk from 'chalk';
 import ora from 'ora';
 import { configManager } from '../core/config';
 import type { Config } from '../core/config';
+import { resolveOptionalChecks } from '../core/optional-checks';
 import { repositoryManager, RepositoryInfo } from '../core/repository';
 import { locCounter, LOCResult } from '../core/loc-counter';
 import {
@@ -41,6 +42,8 @@ type RunVulnerabilitySettings = Pick<
   | 'vulnerabilityEndpoint'
   | 'vulnerabilitySnapshotMaxAgeDays'
   | 'vulnerabilityEnrichKnownExploited'
+  | 'includeApi'
+  | 'includeCompliance'
 >;
 
 export function vulnerabilitySettingsForRun(
@@ -145,7 +148,7 @@ export async function runCommand(options: RunOptions): Promise<void> {
       locResult,
       options.files,
       executionPolicy,
-      vulnerabilitySettingsForRun(config)
+      {...vulnerabilitySettingsForRun(config), ...resolveOptionalChecks({}, config.optionalChecks)}
     );
     perfTracker.end('static-analysis');
     logger.debug('Static analysis completed', { findingsCount: reviewResult.findings.length });
@@ -420,6 +423,9 @@ export async function runStaticAnalysis(
   }
 
   // Build summary
+  const optionalLine = (scanner: 'api' | 'compliance', label: string): string =>
+    scannerCoverage.scanners.some(item => item.name === scanner && item.status === 'skipped')
+      ? `⏭️ ${label} (opt in with optionalChecks.${scanner} in the config)` : `✅ ${label}`;
   const summary = `Comprehensive static analysis completed.
 
 Found ${findings.length} total issues:
@@ -433,8 +439,8 @@ ${executionPolicy.includeCve ? '✅' : '⏭️'} Dependency vulnerability scanni
 ✅ Secrets detection (files + git history)
 ✅ OWASP Top 10 security checks
 ✅ Docker & IaC security
-✅ API security analysis
-✅ Compliance checking (HIPAA, PCI-DSS, GDPR, SOC2)
+${optionalLine('api', 'API security analysis')}
+${optionalLine('compliance', 'Compliance checking (HIPAA, PCI-DSS, GDPR, SOC2)')}
 ✅ License compliance
 ✅ Code complexity analysis
 ✅ Code smell detection

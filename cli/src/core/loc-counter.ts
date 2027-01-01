@@ -103,8 +103,9 @@ export interface FileStats {
 export class LOCCounter {
   private ignoreMatcher: ReturnType<typeof ignore>;
 
-  constructor() {
-    this.ignoreMatcher = gitignoreMatcher(process.cwd());
+  /** Counts below `root`, by default the directory the command runs in. */
+  constructor(private readonly root?: string) {
+    this.ignoreMatcher = gitignoreMatcher(this.root ?? process.cwd());
     this.loadIgnorePatterns();
   }
 
@@ -131,7 +132,7 @@ export class LOCCounter {
     this.ignoreMatcher.add(defaultIgnores);
 
     // Load .gitignore if exists
-    const gitignorePath = path.join(process.cwd(), '.gitignore');
+    const gitignorePath = path.join(this.root ?? process.cwd(), '.gitignore');
     if (fs.existsSync(gitignorePath)) {
       const content = fs.readFileSync(gitignorePath, 'utf-8');
       const patterns = content.split('\n').filter(line => line.trim() && !line.startsWith('#'));
@@ -184,7 +185,7 @@ export class LOCCounter {
       '**/*.{js,jsx,ts,tsx,py,java,go,rs,c,cpp,h,hpp,cs,rb,php,swift,kt,scala,sh,bash}',
     ];
 
-    const cwd = process.cwd();
+    const cwd = this.root ?? process.cwd();
     const globPatterns = (patterns || defaultPatterns).map(pattern => normalizeGlobPatternForPlatform(pattern));
     const expandedPatterns = globPatterns.flatMap(expandGlobPattern);
     const virtualEnvironmentRoots = discoverVirtualEnvironmentRoots(cwd, globPatterns, expandedPatterns);
@@ -217,7 +218,7 @@ export class LOCCounter {
    */
   private countFile(filePath: string): FileStats | null {
     try {
-      const content = fs.readFileSync(filePath, 'utf-8');
+      const content = fs.readFileSync(path.resolve(this.root ?? process.cwd(), filePath), 'utf-8');
       const lines = content.split('\n');
       const language = this.detectLanguage(filePath);
 

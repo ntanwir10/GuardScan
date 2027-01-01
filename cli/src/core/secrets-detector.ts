@@ -34,6 +34,40 @@ export interface SecretFinding {
   entropy: number;
   severity: 'critical' | 'high' | 'medium';
   recommendation: string;
+  /** For Git history: the file in the commit, and whether the commit adds the line (not context or a removal). */
+  history?: {path?: string; added: boolean};
+}
+
+/** The file and kind of each line of `git show` output. */
+function historyLines(diff: string): {path?: string; added: boolean}[] {
+  let path: string | undefined;
+  let hunk = false;
+  let combined = false;
+  return diff.split('\n').map(line => {
+    // Every line inside a hunk has a marker in front, so file content cannot pass for one of these headers.
+    if (line.startsWith('diff ')) {
+      hunk = false;
+      combined = !line.startsWith('diff --git ');
+      path = undefined;
+    } else if (!hunk && /^(?:---|\+\+\+) /.test(line)) {
+      // Git ends a name that contains a space with a tab. Any other whitespace belongs to the name.
+      const name = line.slice(4).replace(/\t$/, '').replace(/^"(.*)"$/, '$1');
+      if (name !== '/dev/null') {path = name.replace(/^[ab]\//, '');}
+    } else if (line.startsWith('@@')) {
+      hunk = true;
+    }
+    // A merge diff has one marker per parent; treat all its lines as added instead of guessing.
+    return {path, added: !hunk || combined || line.startsWith('+')};
+  });
+}
+
+/** A rotated key can keep its BEGIN line, so look for an added line in the rest of the block within the hunk. */
+function privateKeyBodyAdded(text: string[], lines: {added: boolean}[], begin: number): boolean {
+  for (let index = begin; index < text.length && /^[-+ \\]/.test(text[index]); index++) {
+    if (lines[index].added && /^\+[ \t]*[A-Za-z0-9+/=]+[ \t]*\r?$/.test(text[index])) {return true;}
+    if (!text[index].startsWith('-') && text[index].includes('-----END ')) {return false;}
+  }
+  return false;
 }
 
 // Tokens with a distinctive prefix. Group 1 is the random part. Lengths are minimums, so a longer future format still matches.
@@ -191,14 +225,20 @@ export class SecretsDetector {
       for (const commit of commits) {
         try {
           // Get diff for commit
-          const diff = execFileSync('git', ['show', '--end-of-options', commit], {
+          const diff = execFileSync('git', ['show', '--src-prefix=a/', '--dst-prefix=b/', '--end-of-options', commit], {
             cwd: repoPath,
             encoding: 'utf-8',
             maxBuffer: SECURITY_CONSTANTS.GIT_HISTORY_DIFF_MAX_BYTES,
           });
 
           const commitFindings = this.scanContent(`commit:${commit.substring(0, 8)}`, diff, true);
-          findings.push(...commitFindings);
+          const lines = commitFindings.length > 0 ? historyLines(diff) : [];
+          for (const finding of commitFindings) {
+            const history = lines[finding.line - 1];
+            finding.history = finding.type === 'Private Key' && history && !history.added
+              ? {...history, added: privateKeyBodyAdded(diff.split('\n'), lines, finding.line)} : history;
+            findings.push(finding);
+          }
         } catch {
           onSkippedInput();
         }

@@ -1,5 +1,6 @@
 // Implements `guardscan hook`: installs, removes and reports on the managed Git pre-commit hook that scans staged changes.
 /* eslint-disable no-console -- Hook commands report the managed hook path and its state. */
+import { GIT_LOCATION_ENV } from '../core/trusted-git';
 import { execFileSync } from 'child_process';
 import { Command, Option } from 'commander';
 import * as fs from 'fs';
@@ -41,12 +42,9 @@ interface HookLocation {
 
 // Hook management targets the checkout at cwd; an inherited repository location (for example from a
 // running hook) must not redirect it to another repository. Runtime config such as core.hooksPath is kept.
-const LOCATION_ENV = ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
-  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_IMPLICIT_WORK_TREE', 'GIT_PREFIX'];
-
 function git(args: string[], cwd: string): string {
   const env = {...process.env};
-  for (const name of LOCATION_ENV) {delete env[name];}
+  for (const name of GIT_LOCATION_ENV) {delete env[name];}
   return execFileSync('git', args, {cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: false})
     .replace(/\r?\n$/, '');
 }

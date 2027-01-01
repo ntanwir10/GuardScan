@@ -34,6 +34,8 @@ export interface Config {
   offlineMode: boolean;
   autoUpdate?: boolean;
   customRules?: {enabled: boolean; required: boolean};
+  /** Broad heuristic scanners that run only when asked for. */
+  optionalChecks?: {api: boolean; compliance: boolean};
   /** The project's own SPDX license, overriding manifest detection for license checks. */
   projectLicense?: string;
   createdAt: string;
@@ -524,7 +526,7 @@ const TOP_LEVEL_KEYS = [
   'clientId', 'provider', 'apiKey', 'apiEndpoint', 'allowRemoteSelfHosted', 'model', 'embeddingFallback',
   'telemetryEnabled', 'offlineMode', 'autoUpdate', 'createdAt', 'lastUsed', 'retry', 'circuitBreaker',
   'rateLimit', 'cache', 'vulnerabilities', 'observability', 'budget', 'modelRouting', 'customRules',
-  'projectLicense',
+  'projectLicense', 'optionalChecks',
 ] as const;
 
 /** Validate persisted YAML before it can influence privacy or network behavior. */
@@ -570,6 +572,13 @@ export function parseConfig(value: unknown): Config {
     config.customRules = {
       enabled: optionalValue(section, 'enabled', isBoolean, false, 'configuration.customRules'),
       required: optionalValue(section, 'required', isBoolean, false, 'configuration.customRules'),
+    };
+  }
+  if (input.optionalChecks !== undefined) {
+    const section = sectionRecord(input.optionalChecks, 'optionalChecks', ['api', 'compliance']);
+    config.optionalChecks = {
+      api: optionalValue(section, 'api', isBoolean, false, 'configuration.optionalChecks'),
+      compliance: optionalValue(section, 'compliance', isBoolean, false, 'configuration.optionalChecks'),
     };
   }
   if (isOneOf(input.embeddingFallback, ['ollama', 'lmstudio', 'none'])) {
