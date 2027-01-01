@@ -147,10 +147,47 @@ function dependencyKey(ecosystem: unknown, name: unknown, version: unknown, lock
   return JSON.stringify([ecosystem, name, version, lockfile]);
 }
 
+/** History of a shallow clone: what its oldest commits really change, and where the scan root and HEAD are. */
+interface ShallowHistory {
+  changes: ReadonlyMap<string, ReadonlySet<string>>;
+  head: string;
+  /** The scan root below the repository root, ending in `/`, or empty. Patches name files from the repository root. */
+  prefix: string;
+}
+
+/**
+ * When HEAD is the oldest commit of a shallow clone, its patch is the whole committed tree. The tree comparison has then
+ * already judged the same credentials, with more context than a patch gives. Accept its verdict for a rule in a file only
+ * if it saw exactly as many findings there and none is new.
+ */
+function unchangedInTree(
+  findings: readonly ScanFinding[], states: ReadonlyMap<string, BaselineFindingState>, {head, prefix}: ShallowHistory
+): (finding: ScanFinding) => boolean {
+  const key = (finding: ScanFinding, file: unknown): string => JSON.stringify([finding.ruleId, file]);
+  const tree = new Map<string, {count: number; added: boolean}>();
+  const history = new Map<string, number>();
+  for (const finding of findings) {
+    if (finding.file === `commit:${head}`) {
+      const name = key(finding, finding.metadata?.historyFile);
+      history.set(name, (history.get(name) ?? 0) + 1);
+    } else if (!finding.file.startsWith('commit:')) {
+      const name = key(finding, prefix + finding.file);
+      const seen = tree.get(name) ?? {count: 0, added: false};
+      tree.set(name, {count: seen.count + 1, added: seen.added || states.get(finding.fingerprint) !== 'unchanged'});
+    }
+  }
+  return finding => {
+    if (finding.file !== `commit:${head}`) {return false;}
+    const name = key(finding, finding.metadata?.historyFile);
+    const seen = tree.get(name);
+    return seen !== undefined && !seen.added && seen.count === history.get(name);
+  };
+}
+
 /** Mark each finding of `head` as new or unchanged against `base`, a scan of the files under `baseRoot`. */
 function classifyFindings(
   head: ScanEngineResult, headRoot: string, {result: base, inventory}: BaseScan, baseRoot: string,
-  renames: ReadonlyMap<string, string>, addedCommits: ReadonlySet<string>, shallow: ReadonlyMap<string, ReadonlySet<string>>
+  renames: ReadonlyMap<string, string>, addedCommits: ReadonlySet<string>, shallow: ShallowHistory
 ): {states: Map<string, BaselineFindingState>; absent: number} {
   const known = new Map<string, number>();
   const baseDigests = new Set<string>();
@@ -166,20 +203,8 @@ function classifyFindings(
     dependencyKey(item.ecosystem, item.name, item.exactVersion, item.lockfilePath)));
   const states = new Map<string, BaselineFindingState>();
   const headLine = lineReader(headRoot);
-  for (const finding of head.findings) {
-    if (finding.file.startsWith('commit:')) {
-      // The base copy has no history. A commit this change adds also shows lines it did not add, and can repeat a
-      // credential the base already had.
-      const digests = secretCredentialDigests(finding);
-      const commit = finding.file.slice('commit:'.length);
-      const source = finding.metadata?.historyFile;
-      // Git escapes unusual names in a patch, so a name with a backslash is not proof that the file is unchanged.
-      const sameAsBase = typeof source === 'string' && !source.includes('\\') && shallow.get(commit)?.has(source) === false;
-      const old = !addedCommits.has(commit) || finding.metadata?.historyLineAdded === false || sameAsBase ||
-        (digests.length > 0 && digests.every(digest => baseDigests.has(digest)));
-      states.set(finding.fingerprint, old ? 'unchanged' : 'new');
-      continue;
-    }
+  const isHistory = (finding: ScanFinding): boolean => finding.file.startsWith('commit:');
+  for (const finding of head.findings.filter(item => !isHistory(item))) {
     const baseFile = renames.get(finding.file) ?? finding.file;
     if (finding.scanners.includes('dependencies')) {
       const {ecosystem, package: name, version} = finding.metadata ?? {};
@@ -190,6 +215,21 @@ function classifyFindings(
     const count = known.get(key) ?? 0;
     if (count > 0) {known.set(key, count - 1);}
     states.set(finding.fingerprint, count > 0 ? 'unchanged' : 'new');
+  }
+  const judgedInTree = unchangedInTree(head.findings, states, shallow);
+  for (const finding of head.findings.filter(isHistory)) {
+    // The base copy has no history. A commit this change adds also shows lines it did not add, and can repeat a
+    // credential the base already had.
+    const digests = secretCredentialDigests(finding);
+    const commit = finding.file.slice('commit:'.length);
+    const source = finding.metadata?.historyFile;
+    const changed = shallow.changes.get(commit);
+    // Git escapes unusual names in a patch, so a name with a backslash is not proof that the file is unchanged.
+    const sameAsBase = changed !== undefined && typeof source === 'string' && !source.includes('\\') &&
+      (!changed.has(source) || judgedInTree(finding));
+    const old = !addedCommits.has(commit) || finding.metadata?.historyLineAdded === false || sameAsBase ||
+      (digests.length > 0 && digests.every(digest => baseDigests.has(digest)));
+    states.set(finding.fingerprint, old ? 'unchanged' : 'new');
   }
   return {states, absent: [...known.values()].reduce((total, count) => total + count, 0)};
 }
@@ -206,19 +246,22 @@ export function markNewFindings(result: ScanEngineResult, comparison: ScanBaseli
 export async function compareWithBaseCommit(
   root: string, comparison: ComparisonBase, head: ScanEngineResult,
   scanBase: (baseRoot: string, renames: ReadonlyMap<string, string>) => Promise<BaseScan>
-
 ): Promise<ScanBaseline> {
   const baseRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-base-')));
   try {
     let renames: Map<string, string>;
     let addedCommits: Set<string>;
-    let shallow: Map<string, Set<string>>;
+    let shallow: ShallowHistory;
     try {
       writeBaseTree(root, comparison.baseCommit, baseRoot);
       renames = renamedFiles(root, comparison);
       addedCommits = new Set(readLocalGit(root, ['rev-list', `${comparison.baseCommit}..${comparison.headCommit}`])
         .toString('ascii').split('\n').filter(Boolean).map(commit => commit.slice(0, 8)));
-      shallow = shallowChanges(root, comparison, addedCommits);
+      shallow = {
+        changes: shallowChanges(root, comparison, addedCommits),
+        head: comparison.headCommit.slice(0, 8),
+        prefix: readLocalGit(root, ['rev-parse', '--show-prefix']).toString('utf8').replace(/\r?\n$/, ''),
+      };
     } catch {
       throw comparisonError('The base commit could not be read. Fetch it and its files before using --new-since.');
     }

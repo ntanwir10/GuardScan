@@ -276,24 +276,39 @@ it('tells an unchanged private key inside a string from a rotated one', () => {
   expect(states()).toEqual(['new']);
 }, 60_000);
 
-it('does not report untouched files as added by the oldest commit of a shallow clone', () => {
-  const account = JSON.stringify({type: 'service_account', project_id: 'fixture', client_email: 'a@example.test'}, null, 2);
-  write('account.json', account);
+it('does not report old credentials as added by the oldest commit of a shallow clone', () => {
+  const account = (project: string, type = 'service_account'): string =>
+    JSON.stringify({type, project_id: project, client_email: 'a@example.test'}, null, 2);
+  const label = ['RSA', 'PRIVATE KEY-----'].join(' ');
+  const embedded = (fill: string, note: string): string =>
+    `// ${note}\nexport const pem = \`-----BEGIN ${label}\n${`${fill.repeat(64)}\n`.repeat(3)}-----END ${label}\`;\n`;
+  write('app/account.json', account('one'));
+  write('app/key.js', embedded('A', 'one'));
   const base = commit('base');
-  write('README.md', 'change\n');
-  const clean = commit('docs');
-  write('dist/account.json', account);
-  const leaked = commit('add a credential in a directory the tree scan skips');
   git(repo, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
-  for (const [head, status] of [[clean, 0], [leaked, 1]] as const) {
-    const clone = path.join(scratch, `clone-${status}`);
+  let clones = 0;
+  const expectStatus = (message: string, status: number): void => {
+    const head = commit(message);
+    const clone = path.join(scratch, `clone-${clones++}`);
     fs.mkdirSync(clone);
     git(clone, 'init', '-q');
     git(clone, 'remote', 'add', 'origin', pathToFileURL(repo).href);
     for (const sha of [head, base]) {git(clone, 'fetch', '-q', '--depth=1', 'origin', sha);}
     git(clone, 'checkout', '-q', head);
-    const result = run(['security', '--ci', '--new-since', base], clone);
-    expect(result.report.security.findings.some(finding => finding.file.startsWith('commit:') && finding.severity === 'critical')).toBe(true);
-    expect({head, status: result.status}).toEqual({head, status});
-  }
-}, 60_000);
+    for (const directory of [clone, path.join(clone, 'app')]) {
+      const result = run(['security', '--ci', '--new-since', base], directory);
+      expect(result.report.security.findings.some(finding => finding.file.startsWith('commit:') && finding.severity === 'critical')).toBe(true);
+      expect({message, directory, status: result.status}).toEqual({message, directory, status});
+    }
+  };
+  write('README.md', 'change\n');
+  expectStatus('leave the files alone', 0);
+  write('app/account.json', account('two'));
+  write('app/key.js', embedded('A', 'two'));
+  expectStatus('edit beside the credentials', 0);
+  write('app/key.js', embedded('B', 'two'));
+  expectStatus('rotate the embedded key', 1);
+  write('app/key.js', embedded('A', 'two'));
+  write('app/dist/account.json', account('two'));
+  expectStatus('add a credential in a directory the tree scan skips', 1);
+}, 90_000);
