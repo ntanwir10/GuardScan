@@ -6,8 +6,9 @@ import { GuardScanError } from '../utils/error-handler';
 import { secretCredentialDigests } from './finding-occurrence';
 import type { PackageInventory } from './package-inventory';
 import type { BaselineFindingState, ScanBaseline } from './scan-baseline';
-import { annotateBaselineFindings } from './scan-engine';
+import { annotateBaselineFindings, toSecretScanFinding } from './scan-engine';
 import type { ScanEngineResult, ScanFile, ScanFinding } from './scan-engine';
+import { secretsDetector } from './secrets-detector';
 import { blobSizes, readGitBlobs } from './staged-secrets';
 import { GIT_OBJECT_ID, readLocalGit, resolveGitCommit } from './trusted-git';
 
@@ -94,18 +95,29 @@ function renamedFiles(root: string, {baseCommit, headCommit}: ComparisonBase): M
   return names;
 }
 
+/** Files that differ between two commits, with each one's name in the older commit. */
+type ChangedFiles = ReadonlyMap<string, string>;
+
 /**
- * Git shows the oldest commit of a shallow clone as if it added every file. For those commits, the files that really
- * differ from the base, by 8-character commit ID. Empty in a full clone.
+ * Git shows the oldest commits of a shallow clone as if they added every file. For each of those this change adds, by
+ * 8-character commit ID, the files that really differ from the base. Empty in a full clone.
  */
-function shallowChanges(root: string, {baseCommit}: ComparisonBase, addedCommits: ReadonlySet<string>): Map<string, Set<string>> {
-  const changes = new Map<string, Set<string>>();
+function shallowChanges(root: string, {baseCommit}: ComparisonBase, addedCommits: ReadonlySet<string>): Map<string, ChangedFiles> {
+  const changes = new Map<string, ChangedFiles>();
   const file = path.resolve(root, readLocalGit(root, ['rev-parse', '--git-path', 'shallow']).toString('utf8').trim());
   if (!fs.existsSync(file)) {return changes;}
   for (const commit of fs.readFileSync(file, 'utf8').split('\n')) {
     if (!GIT_OBJECT_ID.test(commit) || !addedCommits.has(commit.slice(0, 8))) {continue;}
-    const names = readLocalGit(root, ['-c', 'diff.relative=false', 'diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', baseCommit, commit, '--']);
-    changes.set(commit.slice(0, 8), new Set(names.toString('utf8').split('\0')));
+    const fields = readLocalGit(root, [
+      '-c', 'diff.relative=false', 'diff', '--name-status', '-z', '--no-ext-diff', '--find-renames', baseCommit, commit, '--',
+    ]).toString('utf8').split('\0');
+    const files = new Map<string, string>();
+    for (let index = 0; index + 1 < fields.length;) {
+      const renamed = /^[RC]/.test(fields[index]);
+      files.set(fields[index + (renamed ? 2 : 1)], fields[index + 1]);
+      index += renamed ? 3 : 2;
+    }
+    changes.set(commit.slice(0, 8), files);
   }
   return changes;
 }
@@ -113,13 +125,23 @@ function shallowChanges(root: string, {baseCommit}: ComparisonBase, addedCommits
 const PRIVATE_KEY_RULE = 'guardscan.secret.private-key';
 
 /**
- * Reads the source line of a finding, so that a moved line matches and a changed one does not. A private key without
- * a digest (one inside a string, for example) is read to its END line, since its first line says nothing about the key.
+ * The source line of a finding. A private key without a digest (one inside a string, for example) is read to its END
+ * line, since its first line says nothing about the key.
  */
+function findingText(finding: ScanFinding, lines: readonly string[]): string {
+  const start = (finding.line ?? 0) - 1;
+  if (finding.ruleId === PRIVATE_KEY_RULE && secretCredentialDigests(finding).length === 0) {
+    const end = lines.findIndex((text, index) => index >= start && text.includes('-----END '));
+    return lines.slice(start, end < 0 ? undefined : end + 1).map(text => text.trim()).join('\n');
+  }
+  return (lines[start] ?? '').trim();
+}
+
+/** Reads the text of a finding from its file, so that a moved line matches and a changed one does not. */
 function lineReader(root: string): (finding: ScanFinding) => string {
   const files = new Map<string, string[]>();
   return finding => {
-    const {file, line, ruleId} = finding;
+    const {file, line} = finding;
     if (!line || file.startsWith('<') || file.startsWith('commit:')) {return '';}
     let lines = files.get(file);
     if (!lines) {
@@ -130,11 +152,7 @@ function lineReader(root: string): (finding: ScanFinding) => string {
       }
       files.set(file, lines);
     }
-    if (ruleId === PRIVATE_KEY_RULE && secretCredentialDigests(finding).length === 0) {
-      const end = lines.findIndex((text, index) => index >= line - 1 && text.includes('-----END '));
-      return lines.slice(line - 1, end < 0 ? undefined : end + 1).map(text => text.trim()).join('\n');
-    }
-    return (lines[line - 1] ?? '').trim();
+    return findingText(finding, lines);
   };
 }
 
@@ -147,47 +165,44 @@ function dependencyKey(ecosystem: unknown, name: unknown, version: unknown, lock
   return JSON.stringify([ecosystem, name, version, lockfile]);
 }
 
-/** History of a shallow clone: what its oldest commits really change, and where the scan root and HEAD are. */
-interface ShallowHistory {
-  changes: ReadonlyMap<string, ReadonlySet<string>>;
-  head: string;
-  /** The scan root below the repository root, ending in `/`, or empty. Patches name files from the repository root. */
-  prefix: string;
-}
-
 /**
- * When HEAD is the oldest commit of a shallow clone, its patch is the whole committed tree. The tree comparison has then
- * already judged the same credentials, with more context than a patch gives. Accept its verdict for a rule in a file only
- * if it saw exactly as many findings there and none is new.
+ * Whether a file in the oldest commit of a shallow clone holds only credentials its base version has. Git's patch for
+ * that commit cannot tell, because it shows the whole file as added.
  */
-function unchangedInTree(
-  findings: readonly ScanFinding[], states: ReadonlyMap<string, BaselineFindingState>, {head, prefix}: ShallowHistory
-): (finding: ScanFinding) => boolean {
-  const key = (finding: ScanFinding, file: unknown): string => JSON.stringify([finding.ruleId, file]);
-  const tree = new Map<string, {count: number; added: boolean}>();
-  const history = new Map<string, number>();
-  for (const finding of findings) {
-    if (finding.file === `commit:${head}`) {
-      const name = key(finding, finding.metadata?.historyFile);
-      history.set(name, (history.get(name) ?? 0) + 1);
-    } else if (!finding.file.startsWith('commit:')) {
-      const name = key(finding, prefix + finding.file);
-      const seen = tree.get(name) ?? {count: 0, added: false};
-      tree.set(name, {count: seen.count + 1, added: seen.added || states.get(finding.fingerprint) !== 'unchanged'});
+function credentialsInBase(root: string, baseCommit: string): (commit: string, file: string, baseFile: string, ruleId: string) => boolean {
+  const verdicts = new Map<string, boolean>();
+  const credentials = (commit: string, file: string, ruleId: string): string[] => {
+    const text = readLocalGit(root, ['cat-file', 'blob', `${commit}:${file}`]).toString('utf8');
+    const lines = text.split('\n');
+    return secretsDetector.scanContent(file, text).map(secret => toSecretScanFinding(secret, root))
+      .filter(finding => finding.ruleId === ruleId).map(finding => identity(finding, '', findingText(finding, lines)));
+  };
+  return (commit, file, baseFile, ruleId) => {
+    const key = JSON.stringify([commit, file, ruleId]);
+    let verdict = verdicts.get(key);
+    if (verdict === undefined) {
+      try {
+        const remaining = credentials(baseCommit, baseFile, ruleId);
+        const current = credentials(commit, file, ruleId);
+        verdict = current.length > 0 && current.every(credential => {
+          const index = remaining.indexOf(credential);
+          if (index >= 0) {remaining.splice(index, 1);}
+          return index >= 0;
+        });
+      } catch {
+        // No such file in the base, or Git cannot read one of them: count its credentials as new.
+        verdict = false;
+      }
+      verdicts.set(key, verdict);
     }
-  }
-  return finding => {
-    if (finding.file !== `commit:${head}`) {return false;}
-    const name = key(finding, finding.metadata?.historyFile);
-    const seen = tree.get(name);
-    return seen !== undefined && !seen.added && seen.count === history.get(name);
+    return verdict;
   };
 }
 
 /** Mark each finding of `head` as new or unchanged against `base`, a scan of the files under `baseRoot`. */
 function classifyFindings(
   head: ScanEngineResult, headRoot: string, {result: base, inventory}: BaseScan, baseRoot: string,
-  renames: ReadonlyMap<string, string>, addedCommits: ReadonlySet<string>, shallow: ShallowHistory
+  renames: ReadonlyMap<string, string>, addedCommits: ReadonlySet<string>, shallow: ReadonlyMap<string, ChangedFiles>, baseCommit: string
 ): {states: Map<string, BaselineFindingState>; absent: number} {
   const known = new Map<string, number>();
   const baseDigests = new Set<string>();
@@ -216,17 +231,19 @@ function classifyFindings(
     if (count > 0) {known.set(key, count - 1);}
     states.set(finding.fingerprint, count > 0 ? 'unchanged' : 'new');
   }
-  const judgedInTree = unchangedInTree(head.findings, states, shallow);
+  const unchangedCredentials = credentialsInBase(headRoot, baseCommit);
   for (const finding of head.findings.filter(isHistory)) {
     // The base copy has no history. A commit this change adds also shows lines it did not add, and can repeat a
     // credential the base already had.
     const digests = secretCredentialDigests(finding);
     const commit = finding.file.slice('commit:'.length);
     const source = finding.metadata?.historyFile;
-    const changed = shallow.changes.get(commit);
+    const changed = shallow.get(commit);
     // Git escapes unusual names in a patch, so a name with a backslash is not proof that the file is unchanged.
-    const sameAsBase = changed !== undefined && typeof source === 'string' && !source.includes('\\') &&
-      (!changed.has(source) || judgedInTree(finding));
+    const comparable = changed !== undefined && typeof source === 'string' && !source.includes('\\');
+    const baseSource = comparable ? changed.get(source) : undefined;
+    const sameAsBase = comparable &&
+      (baseSource === undefined || unchangedCredentials(commit, source, baseSource, finding.ruleId));
     const old = !addedCommits.has(commit) || finding.metadata?.historyLineAdded === false || sameAsBase ||
       (digests.length > 0 && digests.every(digest => baseDigests.has(digest)));
     states.set(finding.fingerprint, old ? 'unchanged' : 'new');
@@ -251,21 +268,17 @@ export async function compareWithBaseCommit(
   try {
     let renames: Map<string, string>;
     let addedCommits: Set<string>;
-    let shallow: ShallowHistory;
+    let shallow: Map<string, ChangedFiles>;
     try {
       writeBaseTree(root, comparison.baseCommit, baseRoot);
       renames = renamedFiles(root, comparison);
       addedCommits = new Set(readLocalGit(root, ['rev-list', `${comparison.baseCommit}..${comparison.headCommit}`])
         .toString('ascii').split('\n').filter(Boolean).map(commit => commit.slice(0, 8)));
-      shallow = {
-        changes: shallowChanges(root, comparison, addedCommits),
-        head: comparison.headCommit.slice(0, 8),
-        prefix: readLocalGit(root, ['rev-parse', '--show-prefix']).toString('utf8').replace(/\r?\n$/, ''),
-      };
+      shallow = shallowChanges(root, comparison, addedCommits);
     } catch {
       throw comparisonError('The base commit could not be read. Fetch it and its files before using --new-since.');
     }
-    const {states, absent} = classifyFindings(head, root, await scanBase(baseRoot, renames), baseRoot, renames, addedCommits, shallow);
+    const {states, absent} = classifyFindings(head, root, await scanBase(baseRoot, renames), baseRoot, renames, addedCommits, shallow, comparison.baseCommit);
     const added = [...states.values()].filter(state => state === 'new').length;
     return {
       summary: {

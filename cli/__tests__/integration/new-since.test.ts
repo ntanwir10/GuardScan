@@ -287,13 +287,14 @@ it('does not report old credentials as added by the oldest commit of a shallow c
   const base = commit('base');
   git(repo, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
   let clones = 0;
-  const expectStatus = (message: string, status: number): void => {
+  const expectStatus = (message: string, status: number, depth = 1): void => {
     const head = commit(message);
     const clone = path.join(scratch, `clone-${clones++}`);
     fs.mkdirSync(clone);
     git(clone, 'init', '-q');
     git(clone, 'remote', 'add', 'origin', pathToFileURL(repo).href);
-    for (const sha of [head, base]) {git(clone, 'fetch', '-q', '--depth=1', 'origin', sha);}
+    git(clone, 'fetch', '-q', `--depth=${depth}`, 'origin', head);
+    git(clone, 'fetch', '-q', '--depth=1', 'origin', base);
     git(clone, 'checkout', '-q', head);
     for (const directory of [clone, path.join(clone, 'app')]) {
       const result = run(['security', '--ci', '--new-since', base], directory);
@@ -306,9 +307,18 @@ it('does not report old credentials as added by the oldest commit of a shallow c
   write('app/account.json', account('two'));
   write('app/key.js', embedded('A', 'two'));
   expectStatus('edit beside the credentials', 0);
+  write('README.md', 'later\n');
+  expectStatus('leave the edit in the oldest fetched commit', 0, 2);
+  git(repo, 'mv', 'app/key.js', 'app/renamed.js');
+  commit('rename the key file');
+  write('README.md', 'after the rename\n');
+  expectStatus('leave the rename in the oldest fetched commit', 0, 2);
+  git(repo, 'mv', 'app/renamed.js', 'app/key.js');
   write('app/key.js', embedded('B', 'two'));
   expectStatus('rotate the embedded key', 1);
+  git(repo, 'rm', '-q', 'app/key.js');
+  expectStatus('delete the rotated key, leaving it in the oldest fetched commit', 1, 2);
   write('app/key.js', embedded('A', 'two'));
   write('app/dist/account.json', account('two'));
   expectStatus('add a credential in a directory the tree scan skips', 1);
-}, 90_000);
+}, 150_000);
