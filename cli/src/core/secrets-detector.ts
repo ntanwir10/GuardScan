@@ -50,7 +50,8 @@ function historyLines(diff: string): {path?: string; added: boolean}[] {
       combined = !line.startsWith('diff --git ');
       path = undefined;
     } else if (!hunk && /^(?:---|\+\+\+) /.test(line)) {
-      const name = line.slice(4).replace(/^"(.*)"$/, '$1').trim();
+      // Git ends a name that contains a space with a tab. Any other whitespace belongs to the name.
+      const name = line.slice(4).replace(/\t$/, '').replace(/^"(.*)"$/, '$1');
       if (name !== '/dev/null') {path = name.replace(/^[ab]\//, '');}
     } else if (line.startsWith('@@')) {
       hunk = true;

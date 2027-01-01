@@ -44,12 +44,12 @@ function commit(message: string): string {
   return git(repo, 'rev-parse', 'HEAD');
 }
 
-function run(args: string[], cwd = repo): {status: number | null; text: string; report: GuardScanResultEnvelope} {
+function run(args: string[], cwd = repo, env: Record<string, string> = {}): {status: number | null; text: string; report: GuardScanResultEnvelope} {
   const output = path.join(scratch, 'report.json');
   fs.rmSync(output, {force: true});
   const child = spawnSync(process.execPath, [cli, ...args, '--offline', ...(args.includes('--cve') ? [] : ['--no-cve']), '--format', 'json', '--output', output], {
     cwd, encoding: 'utf8', timeout: 30_000,
-    env: {...process.env, GUARDSCAN_HOME: path.join(scratch, 'state'), GUARDSCAN_NO_TELEMETRY: 'true'},
+    env: {...process.env, GUARDSCAN_HOME: path.join(scratch, 'state'), GUARDSCAN_NO_TELEMETRY: 'true', ...env},
   });
   const report = fs.existsSync(output) ? JSON.parse(fs.readFileSync(output, 'utf8')) as GuardScanResultEnvelope : undefined;
   if (report) {expect({valid: validateJson(report), errors: validateJson.errors}).toEqual({valid: true, errors: null});}
@@ -322,3 +322,41 @@ it('does not report old credentials as added by the oldest commit of a shallow c
   write('app/dist/account.json', account('two'));
   expectStatus('add a credential in a directory the tree scan skips', 1);
 }, 150_000);
+
+it('leaves the staged changes alone when a Git hook runs it', () => {
+  write('.gitignore', 'ignored/\n');
+  write('a.js', 'export const a = 1;\n');
+  write('ignored/tracked.js', EVAL);
+  const base = commit('base');
+  write('a.js', 'export const a = 2;\n');
+  git(repo, 'add', 'a.js');
+  const staged = git(repo, 'ls-files', '-s');
+  const result = run(['security', '--ci', '--new-since', base], repo, {
+    GIT_DIR: path.join(repo, '.git'), GIT_INDEX_FILE: path.join(repo, '.git', 'index'),
+  });
+  expect({status: result.status, added: added(result.report)}).toEqual({status: 0, added: []});
+  expect(git(repo, 'ls-files', '-s')).toBe(staged);
+}, 60_000);
+
+(process.platform === 'win32' ? it.skip : it)('reports new problems in files with misleading names', () => {
+  write('README.md', 'base\n');
+  const base = commit('base');
+  write('commit:payload.js', EVAL);
+  commit('a file named like a history finding');
+  const named = run(['security', '--ci', '--new-since', base]);
+  expect({status: named.status, added: added(named.report)}).toEqual({status: 1, added: ['commit:payload.js:1']});
+  git(repo, 'rm', '-q', 'commit:payload.js');
+  write('secret ', `AWS=${keys[0]}\n`);
+  commit('a file name that ends in a space');
+  git(repo, 'rm', '-q', 'secret ');
+  const head = commit('delete it');
+  git(repo, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+  const clone = path.join(scratch, 'clone');
+  fs.mkdirSync(clone);
+  git(clone, 'init', '-q');
+  git(clone, 'remote', 'add', 'origin', pathToFileURL(repo).href);
+  git(clone, 'fetch', '-q', '--depth=2', 'origin', head);
+  git(clone, 'fetch', '-q', '--depth=1', 'origin', base);
+  git(clone, 'checkout', '-q', head);
+  expect(run(['security', '--ci', '--new-since', base], clone).status).toBe(1);
+}, 60_000);

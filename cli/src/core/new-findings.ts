@@ -10,7 +10,7 @@ import { annotateBaselineFindings, toSecretScanFinding } from './scan-engine';
 import type { ScanEngineResult, ScanFile, ScanFinding } from './scan-engine';
 import { secretsDetector } from './secrets-detector';
 import { blobSizes, readGitBlobs } from './staged-secrets';
-import { GIT_OBJECT_ID, readLocalGit, resolveGitCommit } from './trusted-git';
+import { GIT_OBJECT_ID, isolateGitLocation, readLocalGit, resolveGitCommit } from './trusted-git';
 
 // Larger files are left out of the base copy, so any findings in them count as new.
 const MAX_BASE_FILE_BYTES = 16 * 1024 * 1024;
@@ -80,8 +80,9 @@ function writeBaseTree(root: string, commit: string, target: string): void {
     fs.writeFileSync(file, content, {mode: 0o600});
   }
   // Walkers keep ignored directories that Git tracks, so the copy needs an index. Objects are not needed for that.
-  readLocalGit(target, ['init', '-q', '--template=', ...(commit.length === 64 ? ['--object-format=sha256'] : [])]);
-  readLocalGit(target, ['update-index', '-z', '--index-info'], index.map(entry => `${entry}\0`).join(''));
+  const noHooks = ['-c', `core.hooksPath=${path.join(target, '.git', 'no-hooks')}`];
+  readLocalGit(target, [...noHooks, 'init', '-q', '--template=', ...(commit.length === 64 ? ['--object-format=sha256'] : [])]);
+  readLocalGit(target, [...noHooks, 'update-index', '-z', '--index-info'], index.map(entry => `${entry}\0`).join(''));
 }
 
 /** New path to old path, for files Git detects as renamed between the two commits. */
@@ -122,6 +123,11 @@ function shallowChanges(root: string, {baseCommit}: ComparisonBase, addedCommits
   return changes;
 }
 
+/** A finding from a commit's patch. The path alone is no proof: `commit:name` is also a valid file name. */
+function isHistoryFinding(finding: ScanFinding): boolean {
+  return finding.file.startsWith('commit:') && typeof finding.metadata?.historyLineAdded === 'boolean';
+}
+
 const PRIVATE_KEY_RULE = 'guardscan.secret.private-key';
 
 /**
@@ -142,7 +148,7 @@ function lineReader(root: string): (finding: ScanFinding) => string {
   const files = new Map<string, string[]>();
   return finding => {
     const {file, line} = finding;
-    if (!line || file.startsWith('<') || file.startsWith('commit:')) {return '';}
+    if (!line || isHistoryFinding(finding)) {return '';}
     let lines = files.get(file);
     if (!lines) {
       try {
@@ -218,8 +224,7 @@ function classifyFindings(
     dependencyKey(item.ecosystem, item.name, item.exactVersion, item.lockfilePath)));
   const states = new Map<string, BaselineFindingState>();
   const headLine = lineReader(headRoot);
-  const isHistory = (finding: ScanFinding): boolean => finding.file.startsWith('commit:');
-  for (const finding of head.findings.filter(item => !isHistory(item))) {
+  for (const finding of head.findings.filter(item => !isHistoryFinding(item))) {
     const baseFile = renames.get(finding.file) ?? finding.file;
     if (finding.scanners.includes('dependencies')) {
       const {ecosystem, package: name, version} = finding.metadata ?? {};
@@ -232,18 +237,16 @@ function classifyFindings(
     states.set(finding.fingerprint, count > 0 ? 'unchanged' : 'new');
   }
   const unchangedCredentials = credentialsInBase(headRoot, baseCommit);
-  for (const finding of head.findings.filter(isHistory)) {
+  for (const finding of head.findings.filter(isHistoryFinding)) {
     // The base copy has no history. A commit this change adds also shows lines it did not add, and can repeat a
     // credential the base already had.
     const digests = secretCredentialDigests(finding);
     const commit = finding.file.slice('commit:'.length);
     const source = finding.metadata?.historyFile;
     const changed = shallow.get(commit);
-    // Git escapes unusual names in a patch, so a name with a backslash is not proof that the file is unchanged.
-    const comparable = changed !== undefined && typeof source === 'string' && !source.includes('\\');
-    const baseSource = comparable ? changed.get(source) : undefined;
-    const sameAsBase = comparable &&
-      (baseSource === undefined || unchangedCredentials(commit, source, baseSource, finding.ruleId));
+    // Read both versions even if Git lists no change, so a name this misread counts as new. Git escapes unusual names.
+    const sameAsBase = changed !== undefined && typeof source === 'string' && !source.includes('\\') &&
+      unchangedCredentials(commit, source, changed.get(source) ?? source, finding.ruleId);
     const old = !addedCommits.has(commit) || finding.metadata?.historyLineAdded === false || sameAsBase ||
       (digests.length > 0 && digests.every(digest => baseDigests.has(digest)));
     states.set(finding.fingerprint, old ? 'unchanged' : 'new');
@@ -265,6 +268,7 @@ export async function compareWithBaseCommit(
   scanBase: (baseRoot: string, renames: ReadonlyMap<string, string>) => Promise<BaseScan>
 ): Promise<ScanBaseline> {
   const baseRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-base-')));
+  const endIsolation = isolateGitLocation(baseRoot);
   try {
     let renames: Map<string, string>;
     let addedCommits: Set<string>;
@@ -288,6 +292,7 @@ export async function compareWithBaseCommit(
       states,
     };
   } finally {
+    endIsolation();
     fs.rmSync(baseRoot, {recursive: true, force: true});
   }
 }
