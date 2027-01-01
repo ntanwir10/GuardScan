@@ -5,6 +5,21 @@ All notable changes to GuardScan will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0](https://github.com/ntanwir10/GuardScan/compare/v1.3.2...v1.4.0) (2027-01-01)
+
+
+### Features
+
+* **action:** fail pull requests only on findings they add. Set the `new-only` input to `false` to count every finding ([#114](https://github.com/ntanwir10/GuardScan/issues/114)) ([e0e4b9f](https://github.com/ntanwir10/GuardScan/commit/e0e4b9f88160873cc064f64fb188b742f77cdf2c))
+* **cli:** add `--new-since` to `scan` and `security`, to fail only on findings added since a Git ref ([#114](https://github.com/ntanwir10/GuardScan/issues/114)) ([e0e4b9f](https://github.com/ntanwir10/GuardScan/commit/e0e4b9f88160873cc064f64fb188b742f77cdf2c))
+* **cli:** cap pattern guesses in test and example files at low severity. Recognised keys, malware markers and vulnerable packages keep their severity, and `--full-test-severity` restores the old behavior ([#114](https://github.com/ntanwir10/GuardScan/issues/114)) ([e0e4b9f](https://github.com/ntanwir10/GuardScan/commit/e0e4b9f88160873cc064f64fb188b742f77cdf2c))
+* **cli:** turn the API and compliance checks off by default. Turn them on with `--api` and `--compliance`. Pipelines that failed only on these findings will now pass ([#114](https://github.com/ntanwir10/GuardScan/issues/114)) ([e0e4b9f](https://github.com/ntanwir10/GuardScan/commit/e0e4b9f88160873cc064f64fb188b742f77cdf2c))
+
+
+### Bug Fixes
+
+* **cli:** stop blaming a commit for an old secret in Git history that is only next to a changed line ([#114](https://github.com/ntanwir10/GuardScan/issues/114)) ([e0e4b9f](https://github.com/ntanwir10/GuardScan/commit/e0e4b9f88160873cc064f64fb188b742f77cdf2c))
+
 ## [1.3.2](https://github.com/ntanwir10/GuardScan/compare/v1.3.1...v1.3.2) (2026-12-31)
 
 
