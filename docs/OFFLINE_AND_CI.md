@@ -230,7 +230,7 @@ jobs:
       actions: read            # also needed for upload-sarif in private repositories
     steps:
       - uses: actions/checkout@v5
-      - uses: ntanwir10/GuardScan@v1.3.2 # x-release-please-version
+      - uses: ntanwir10/GuardScan@v1.4.0 # x-release-please-version
         with:
           fail-on: high
 ```
