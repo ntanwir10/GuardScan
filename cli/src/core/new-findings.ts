@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { GuardScanError } from '../utils/error-handler';
 import { secretCredentialDigests } from './finding-occurrence';
+import type { PackageInventory } from './package-inventory';
 import type { BaselineFindingState, ScanBaseline } from './scan-baseline';
 import { annotateBaselineFindings } from './scan-engine';
 import type { ScanEngineResult, ScanFinding } from './scan-engine';
@@ -12,6 +13,12 @@ import { GIT_OBJECT_ID, readLocalGit, resolveGitCommit } from './trusted-git';
 
 // Larger files are left out of the base copy, so any findings in them count as new.
 const MAX_BASE_FILE_BYTES = 16 * 1024 * 1024;
+
+/** A scan of the base copy, and its dependencies when the command reports vulnerable ones. */
+export interface BaseScan {
+  result: ScanEngineResult;
+  inventory?: PackageInventory;
+}
 
 export interface ComparisonBase {
   baseCommit: string;
@@ -104,9 +111,13 @@ function identity(finding: ScanFinding, file: string, text: string): string {
   return JSON.stringify([finding.ruleId, file, finding.description, text, [...secretCredentialDigests(finding)].sort()]);
 }
 
+function dependencyKey(ecosystem: unknown, name: unknown, version: unknown, lockfile: string): string {
+  return JSON.stringify([ecosystem, name, version, lockfile]);
+}
+
 /** Mark each finding of `head` as new or unchanged against `base`, a scan of the files under `baseRoot`. */
 function classifyFindings(
-  head: ScanEngineResult, headRoot: string, base: ScanEngineResult, baseRoot: string,
+  head: ScanEngineResult, headRoot: string, {result: base, inventory}: BaseScan, baseRoot: string,
   renames: ReadonlyMap<string, string>, addedCommits: ReadonlySet<string>
 ): {states: Map<string, BaselineFindingState>; absent: number} {
   const known = new Map<string, number>();
@@ -117,6 +128,10 @@ function classifyFindings(
     known.set(key, (known.get(key) ?? 0) + 1);
     for (const digest of secretCredentialDigests(finding)) {baseDigests.add(digest);}
   }
+  // Whether a change adds a vulnerable package depends only on the versions in the base, so its advisories are not
+  // looked up: that would need the network or a snapshot for a directory that is about to be deleted.
+  const baseDependencies = new Set(inventory?.coordinates.map(item =>
+    dependencyKey(item.ecosystem, item.name, item.exactVersion, item.lockfilePath)));
   const states = new Map<string, BaselineFindingState>();
   const headLine = lineReader(headRoot);
   for (const finding of head.findings) {
@@ -129,7 +144,13 @@ function classifyFindings(
       states.set(finding.fingerprint, old ? 'unchanged' : 'new');
       continue;
     }
-    const key = identity(finding, renames.get(finding.file) ?? finding.file, headLine(finding));
+    const baseFile = renames.get(finding.file) ?? finding.file;
+    if (finding.scanners.includes('dependencies')) {
+      const {ecosystem, package: name, version} = finding.metadata ?? {};
+      states.set(finding.fingerprint, baseDependencies.has(dependencyKey(ecosystem, name, version, baseFile)) ? 'unchanged' : 'new');
+      continue;
+    }
+    const key = identity(finding, baseFile, headLine(finding));
     const count = known.get(key) ?? 0;
     if (count > 0) {known.set(key, count - 1);}
     states.set(finding.fingerprint, count > 0 ? 'unchanged' : 'new');
@@ -147,7 +168,7 @@ export function markNewFindings(result: ScanEngineResult, comparison: ScanBaseli
  * counts as new, so an incomplete base scan makes the gate stricter and never hides a finding.
  */
 export async function compareWithBaseCommit(
-  root: string, comparison: ComparisonBase, head: ScanEngineResult, scanBase: (baseRoot: string) => Promise<ScanEngineResult>
+  root: string, comparison: ComparisonBase, head: ScanEngineResult, scanBase: (baseRoot: string) => Promise<BaseScan>
 ): Promise<ScanBaseline> {
   const baseRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-base-')));
   try {

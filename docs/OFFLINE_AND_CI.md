@@ -58,6 +58,7 @@ guardscan security --ci --fail-on high --new-since origin/main
 GuardScan copies the files of the base commit from Git to a private temporary directory, scans them with the same options, and deletes the copy. The base is the merge base of the ref and `HEAD`, or the ref itself when a shallow clone does not show one. `--fail-on` and `--max-findings` then count only new findings. The report still lists every finding, marked `new` or `unchanged`, and JSON has the totals in `baseline`.
 
 - A finding is unchanged when its rule, file, description and source line are the same as in the base. Moving a line or renaming a file keeps it unchanged. Editing the line makes it new.
+- A vulnerable dependency is unchanged when the base has the same package version in the same lockfile, even if the advisory is newer.
 - A changed credential is always new. Findings in Git history are new only for lines added by commits that the base does not contain.
 - A finding that the base scan could not see counts as new, so a gap makes the gate stricter. Install-script findings can depend on an installed `node_modules`, which the base copy does not have.
 - A ref that is not available locally exits `2`. Fetch it first.

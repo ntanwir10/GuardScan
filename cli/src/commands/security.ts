@@ -135,16 +135,19 @@ export async function securityCommand(options: SecurityOptions): Promise<void> {
     const unreviewed = await scanEngine.runSecurityScan(scanOptions);
     const comparison = comparisonBase && await compareWithBaseCommit(repoInfo.path, comparisonBase, unreviewed, async baseRoot => {
       const baseFiles = await new LOCCounter(baseRoot).count(options.files);
-      return scanEngine.runSecurityScan({
+      const baseInventory = inventory ? collectPackageInventory(baseRoot) : undefined;
+      const result = await scanEngine.runSecurityScan({
         ...scanOptions,
         repoPath: baseRoot,
         files: baseFiles.fileBreakdown,
         skippedFiles: baseFiles.skippedFiles,
         includeGitHistory: false,
         reportOutputPath: undefined,
-        packageInventory: inventory ? collectPackageInventory(baseRoot) : undefined,
+        includeVulnerabilities: false,
+        packageInventory: baseInventory,
         licenseReport: undefined,
       });
+      return {result, inventory: baseInventory};
     });
     const scanResult = markNewFindings(reviewScanSuppressions(unreviewed, reviewedPolicy), comparison);
 

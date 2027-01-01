@@ -6,7 +6,10 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
+import { CisaKevCatalogStore, CisaKevClient } from '../../src/core/cisa-kev';
+import { collectPackageInventory } from '../../src/core/package-inventory';
 import type { GuardScanResultEnvelope } from '../../src/core/scan-engine';
+import { VulnerabilitySnapshotStore } from '../../src/core/vulnerability-cache';
 
 const cli = path.resolve(__dirname, '../../dist/index.js');
 const validateJson = addFormats(new Ajv({strict: true}))
@@ -44,7 +47,7 @@ function commit(message: string): string {
 function run(args: string[], cwd = repo): {status: number | null; text: string; report: GuardScanResultEnvelope} {
   const output = path.join(scratch, 'report.json');
   fs.rmSync(output, {force: true});
-  const child = spawnSync(process.execPath, [cli, ...args, '--offline', '--no-cve', '--format', 'json', '--output', output], {
+  const child = spawnSync(process.execPath, [cli, ...args, '--offline', ...(args.includes('--cve') ? [] : ['--no-cve']), '--format', 'json', '--output', output], {
     cwd, encoding: 'utf8', timeout: 30_000,
     env: {...process.env, GUARDSCAN_HOME: path.join(scratch, 'state'), GUARDSCAN_NO_TELEMETRY: 'true'},
   });
@@ -181,4 +184,64 @@ it('does not let added content pass for a diff header', () => {
   expect(report.security.findings.filter(finding => finding.file.startsWith('commit:')).map(finding => finding.metadata?.historyFile))
     .toEqual(expect.arrayContaining(['a.txt']));
   expect(report.security.findings.some(finding => finding.metadata?.historyFile === 'tests/fake.test.js')).toBe(false);
+}, 60_000);
+
+it('reports a private key that was rotated and then deleted, although its first line never changed', () => {
+  const pem = (fill: string): string => {
+    const label = ['RSA', 'PRIVATE KEY-----'].join(' ');
+    return `-----BEGIN ${label}\n${`${fill.repeat(64)}\n`.repeat(3)}-----END ${label}\n`;
+  };
+  write('server.pem', pem('A'));
+  const base = commit('base');
+  write('server.pem', pem('B'));
+  const rotated = commit('rotate').slice(0, 8);
+  git(repo, 'rm', '-q', 'server.pem');
+  const deleted = commit('delete').slice(0, 8);
+  const {status, report} = run(['security', '--ci', '--new-since', base]);
+  const states = Object.fromEntries(report.security.findings
+    .filter(finding => finding.ruleId === 'guardscan.secret.private-key').map(finding => [finding.file, finding.baselineState]));
+  expect(states).toMatchObject({[`commit:${rotated}`]: 'new', [`commit:${deleted}`]: 'unchanged'});
+  expect(status).toBe(1);
+}, 60_000);
+
+it.each(['security', 'scan'])('%s counts only vulnerable packages the change adds, offline and without storing the base', command => {
+  const install = (...names: string[]): void => {
+    const dependencies = Object.fromEntries(names.map(name => [name, '1.0.0']));
+    write('package.json', JSON.stringify({name: 'fixture', version: '1.0.0', dependencies}));
+    write('package-lock.json', JSON.stringify({lockfileVersion: 3, packages: {
+      '': {dependencies}, ...Object.fromEntries(names.map(name => [`node_modules/${name}`, {version: '1.0.0', license: 'MIT'}])),
+    }}));
+  };
+  const cache = path.join(scratch, 'state', '.guardscan', 'cache', 'vulnerabilities');
+  const snapshot = (): void => {
+    const inventory = collectPackageInventory(repo);
+    new VulnerabilitySnapshotStore(cache).save(inventory, inventory.coordinates.map(coordinate => ({
+      coordinate, vulnerability: {
+        id: `CVE-2099-${coordinate.name === 'old-package' ? '0001' : '0002'}`, modified: new Date().toISOString(),
+        summary: 'Synthetic advisory', database_specific: {severity: 'HIGH'},
+        affected: [{package: {ecosystem: 'npm', name: coordinate.name}, versions: ['1.0.0']}],
+      },
+    })), 'https://api.osv.dev');
+  };
+  new CisaKevCatalogStore(path.join(cache, 'cisa-kev')).save({
+    title: 'Fixture', catalogVersion: 'fixture', dateReleased: new Date().toISOString(), count: 0, vulnerabilities: [],
+  }, new CisaKevClient().endpoint);
+  install('old-package');
+  const base = commit('base');
+  write('readme.md', 'change\n');
+  commit('unrelated');
+  snapshot();
+  const stored = fs.readdirSync(cache).sort();
+  const states = (report: GuardScanResultEnvelope): Record<string, string | undefined> => Object.fromEntries(report.security.findings
+    .filter(finding => finding.ruleId.startsWith('CVE-')).map(finding => [finding.ruleId, finding.baselineState]));
+  const same = run([command, '--ci', '--cve', '--new-since', base]);
+  expect({status: same.status, states: states(same.report)}).toEqual({status: 0, states: {'CVE-2099-0001': 'unchanged'}});
+  expect(fs.readdirSync(cache).sort()).toEqual(stored);
+
+  install('old-package', 'new-package');
+  commit('add a vulnerable package');
+  snapshot();
+  const added = run([command, '--ci', '--cve', '--new-since', base]);
+  expect({status: added.status, states: states(added.report)})
+    .toEqual({status: 1, states: {'CVE-2099-0001': 'unchanged', 'CVE-2099-0002': 'new'}});
 }, 60_000);

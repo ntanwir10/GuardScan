@@ -60,6 +60,15 @@ function historyLines(diff: string): {path?: string; added: boolean}[] {
   });
 }
 
+/** A rotated key can keep its BEGIN line, so look for an added line in the rest of the block within the hunk. */
+function privateKeyBodyAdded(text: string[], lines: {added: boolean}[], begin: number): boolean {
+  for (let index = begin; index < text.length && /^[-+ \\]/.test(text[index]); index++) {
+    if (lines[index].added && /^\+[ \t]*[A-Za-z0-9+/=]+[ \t]*\r?$/.test(text[index])) {return true;}
+    if (!text[index].startsWith('-') && text[index].includes('-----END ')) {return false;}
+  }
+  return false;
+}
+
 // Tokens with a distinctive prefix. Group 1 is the random part. Lengths are minimums, so a longer future format still matches.
 const SERVICE_TOKEN_PATTERNS: readonly {
   pattern: RegExp; type: string; severity: SecretFinding['severity']; recommendation: string;
@@ -224,7 +233,9 @@ export class SecretsDetector {
           const commitFindings = this.scanContent(`commit:${commit.substring(0, 8)}`, diff, true);
           const lines = commitFindings.length > 0 ? historyLines(diff) : [];
           for (const finding of commitFindings) {
-            finding.history = lines[finding.line - 1];
+            const history = lines[finding.line - 1];
+            finding.history = finding.type === 'Private Key' && history && !history.added
+              ? {...history, added: privateKeyBodyAdded(diff.split('\n'), lines, finding.line)} : history;
             findings.push(finding);
           }
         } catch {

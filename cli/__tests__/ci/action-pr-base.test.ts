@@ -89,6 +89,28 @@ function findBase(cwd: string, env: Record<string, string>, help = '--new-since 
   });
 });
 
+(process.platform === 'win32' ? it.skip : it).each([
+  ['  --api   x\\n  --compliance   y', '--api --compliance'],
+  ['  --offline   x', ''],
+])('passes the optional checks only to a CLI that has them', (help, expected) => {
+  const script = action.runs.steps.find(item => item.name === 'Run GuardScan')!.run!;
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'guardscan-action-run-'));
+  try {
+    const result = spawnSync('bash', ['-c',
+      `guardscan() { if [ "$2" = --help ]; then printf '${help}\\n'; else echo "ARGS $*"; fi; }\n${script}`], {
+      encoding: 'utf8', env: {
+        ...process.env, GITHUB_WORKSPACE: workspace, GITHUB_OUTPUT: path.join(workspace, 'output'), INPUT_COMMAND: 'security',
+        INPUT_SARIF_FILE: 'r.sarif', INPUT_FAIL_ON: 'high', INPUT_OFFLINE: 'false', INPUT_BASELINE_REF: '', NEW_SINCE: '',
+        INPUT_API: 'true', INPUT_COMPLIANCE: 'true',
+      },
+    });
+    expect({status: result.status, stderr: result.stderr}).toEqual({status: 0, stderr: ''});
+    expect(result.stdout.trim().split('--fail-on high')[1].trim()).toBe(expected);
+  } finally {
+    fs.rmSync(workspace, {recursive: true, force: true});
+  }
+});
+
 it('compares only pull_request events, by default', () => {
   expect(action.inputs['new-only'].default).toBe('true');
   expect(action.inputs.api.default).toBe('false');

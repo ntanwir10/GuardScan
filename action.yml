@@ -151,8 +151,13 @@ runs:
         if [ "$INPUT_OFFLINE" = true ]; then args+=(--offline --no-cve); fi
         if [ -n "$INPUT_BASELINE_REF" ]; then args+=(--baseline-ref "$INPUT_BASELINE_REF"); fi
         if [ -n "$NEW_SINCE" ]; then args+=(--new-since "$NEW_SINCE"); fi
-        if [ "$INPUT_API" = true ]; then args+=(--api); fi
-        if [ "$INPUT_COMPLIANCE" = true ]; then args+=(--compliance); fi
+        help="$(guardscan "$INPUT_COMMAND" --help)"
+        for check in api compliance; do
+          name="INPUT_$(printf '%s' "$check" | tr '[:lower:]' '[:upper:]')"
+          [ "${!name}" = true ] || continue
+          # Releases before these options ran both checks in every scan.
+          if [[ "$help" == *"--$check "* ]]; then args+=("--$check"); fi
+        done
         guardscan "${args[@]}"
         code=$?
         echo "exit-code=$code" >> "$GITHUB_OUTPUT"
